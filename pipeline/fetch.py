@@ -114,11 +114,13 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         # en-orig is the untranslated speech-recognition track. The plain
         # "en" auto track is often refused with 429 while en-orig downloads
         # fine, and a failed track aborts the rest - so en-orig goes first
-        # and is already on disk when "en" fails.
+        # and is already on disk when "en" fails. Some videos have no
+        # en-orig but list their original track as en-US, which also
+        # downloads fine, so it goes before "en" too.
         cmd = _base_cmd(cookies_browser) + [
             "--skip-download",
             "--write-sub", "--write-auto-sub",
-            "--sub-lang", "en-orig,en",
+            "--sub-lang", "en-orig,en-US,en",
             "--sub-format", "vtt",
             "-o", str(tmpdir / "%(id)s"),
             url,
