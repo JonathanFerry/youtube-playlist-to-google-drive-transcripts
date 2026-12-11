@@ -1,4 +1,4 @@
-# youtube-playlist-to-drive-transcripts
+# youtube-playlist-to-google-drive-transcripts
 
 Mirrors a YouTube playlist into Google Drive as searchable transcript
 documents.
