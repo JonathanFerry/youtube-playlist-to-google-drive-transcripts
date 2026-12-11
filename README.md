@@ -8,6 +8,10 @@ processed — everything already captured is skipped. Transcripts are never
 deleted: videos removed from the playlist keep their documents, which
 matters when a creator later makes a video private or takes it down.
 
+Specified and QA'd by Jonathan Ferry; the code was written with
+[Claude Code](https://claude.com/claude-code), with every change reviewed and
+approved before merging.
+
 ## What it does
 
 - Reads a public or unlisted YouTube playlist
