@@ -32,3 +32,6 @@ t_res.py
 ALERT.txt
 transcript-report.md
 .locks/
+
+# Run logs (machine-local; may name playlists and videos)
+logs/
