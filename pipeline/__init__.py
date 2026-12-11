@@ -1,1 +1,1 @@
-"""playlist-to-drive core modules."""
+"""youtube-playlist-to-drive-transcripts core modules."""
