@@ -1,5 +1,9 @@
 # youtube-playlist-to-google-drive-transcripts
 
+[![tests](https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/actions/workflows/tests.yml/badge.svg)](https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/JonathanFerry/youtube-playlist-to-google-drive-transcripts)](https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/releases/latest)
+[![license](https://img.shields.io/github/license/JonathanFerry/youtube-playlist-to-google-drive-transcripts)](LICENSE)
+
 Mirrors a YouTube playlist into Google Drive as searchable transcript
 documents.
 
@@ -8,9 +12,27 @@ processed — everything already captured is skipped. Transcripts are never
 deleted: videos removed from the playlist keep their documents, which
 matters when a creator later makes a video private or takes it down.
 
-Specified and QA'd by Jonathan Ferry; the code was written with
-[Claude Code](https://claude.com/claude-code), with every change reviewed and
-approved before merging.
+Specified and QA'd by Jonathan Ferry; built with
+[Claude Code](https://claude.com/claude-code).
+
+## What you get
+
+One document per video in your Drive folder, named after the video
+(invented sample):
+
+```text
+Title: How Rivers Carve Canyons
+Video ID: aBcDeFgHiJk
+URL: https://www.youtube.com/watch?v=aBcDeFgHiJk
+Words: 1842
+Source: YouTube captions via yt-dlp
+------------------------------------------------------------
+Most of the canyon you see today was cut in the last five million years. The river didn't do it alone, though: every flood carried sand and boulders that worked like sandpaper on the riverbed...
+```
+
+The header lets the tool, or anyone reading, match a document back to its
+video. The body is one flowing paragraph with the caption duplication
+removed, so it reads like a transcript rather than subtitles.
 
 ## What it does
 
