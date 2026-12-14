@@ -6,8 +6,8 @@ Reads jobs.toml, so no folder identifiers live in source. The manifest
 name is derived from the job name the same way run_queue.py derives it,
 which keeps the two in step.
 
-    python dedupe_all.py            # dry run
-    python dedupe_all.py --apply    # trash duplicates
+    python tools/dedupe_all.py          # dry run
+    python tools/dedupe_all.py --apply  # trash duplicates
 """
 
 
