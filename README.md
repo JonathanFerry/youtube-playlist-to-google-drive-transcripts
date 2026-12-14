@@ -141,6 +141,17 @@ Left at the editor defaults it is invisible when rendered, but Ctrl/Cmd+A
 selects it, and the toolbar then shows blank font and size fields because
 the selection spans mixed values. Styling ranges include it.
 
-## Licence
+## Forking and contributions
 
-MIT
+Fork it, change it, build on it: that's what it's for. I'm not taking pull
+requests or issues; this repository stays a working personal tool.
+
+Transcripts belong to the people who made the videos. Use this on
+playlists you have a right to archive, and keep the output for your own
+reference.
+
+## License and credit
+
+[Apache License 2.0](LICENSE). If you redistribute this code or a
+derivative, keep the [NOTICE](NOTICE) file with it. To cite it, use
+GitHub's **Cite this repository** button ([CITATION.cff](CITATION.cff)).

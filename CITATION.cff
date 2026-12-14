@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use or build on this software, please cite it as below."
+title: "youtube-playlist-to-google-drive-transcripts"
+abstract: >-
+  Mirrors a YouTube playlist into Google Drive as searchable transcript documents.
+  Incremental, resumable, and never deletes. Specified and QA'd by Jonathan Ferry;
+  built with Claude Code.
+type: software
+authors:
+  - family-names: Ferry
+    given-names: Jonathan
+repository-code: "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
+license: Apache-2.0
+version: 1.0.0
+date-released: "2026-12-14"
+keywords:
+  - youtube
+  - google-drive
+  - transcripts
+  - yt-dlp
+  - python

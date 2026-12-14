@@ -35,3 +35,17 @@ transcript-report.md
 
 # Run logs (machine-local; may name playlists and videos)
 logs/
+
+# Credentials anywhere in the tree, not only the root
+**/credentials*.json
+**/client_secret*.json
+**/token*.json
+
+# Local tool caches
+.mypy_cache/
+.ruff_cache/
+
+# Claude Code: personal settings and worktrees (CLAUDE.md is shared)
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
