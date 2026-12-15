@@ -56,10 +56,10 @@ def load(path: Path = CONFIG_PATH) -> Config:
         raise SystemExit("config.toml: source.playlist_url is empty")
     if not cfg.folder_id:
         raise SystemExit("config.toml: destination.folder_id is empty")
-    if cfg.file_format not in ("txt", "gdoc"):
+    if cfg.file_format not in ("txt", "md", "gdoc"):
         raise SystemExit(
             f'config.toml: destination.file_format is "{cfg.file_format}"; '
-            'expected "txt" or "gdoc"'
+            'expected "txt", "md" or "gdoc"'
         )
 
     return cfg

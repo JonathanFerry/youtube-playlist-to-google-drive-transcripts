@@ -41,7 +41,8 @@ removed, so it reads like a transcript rather than subtitles.
 - Collapses YouTube's rolling-caption duplication, where each cue repeats
   the tail of the previous one and naive extraction triples the text
 - Uploads to a Drive folder with a provenance header, as plain text by
-  default or as a Google Doc if you prefer browser-readable output
+  default, as Markdown (`file_format = "md"`), or as a Google Doc if you
+  prefer browser-readable output
 - Applies consistent typography at write time
 - Syncs document titles when a video is renamed on YouTube
 - Detects documents deleted from Drive and reprocesses them

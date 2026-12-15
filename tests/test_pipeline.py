@@ -39,6 +39,38 @@ check("trailing underscore preserved", t == "Episode 5_", f"got {t!r}")
 doc = fmt.build_document("T", "abc12345678", "", "src")
 check("empty body still yields a header", "Words: 0" in doc)
 
+# Markdown documents: front matter that survives awkward titles, a heading,
+# and a body the shared parser reads back out unchanged.
+tricky = 'Debate: Is "X" a #1 Problem? | Part 2'
+md = fmt.build_markdown(tricky, "-a_b1234567", "one  two\nthree", fmt.SOURCE_CAPTIONS)
+check("markdown starts with front matter", md.startswith("---\nTitle: "))
+check("markdown has a heading", f"\n# {tricky}\n" in md)
+hdr = fmt.parse_header(md)
+check("markdown title round-trips", hdr.get("Title") == tricky, f"got {hdr.get('Title')!r}")
+check("markdown video id round-trips", hdr.get("Video ID") == "-a_b1234567")
+check("markdown words counted", hdr.get("Words") == "3")
+fields, body = fmt.split_document(md)
+check("markdown body splits cleanly", body == "one two three", f"got {body!r}")
+
+# A txt document converts to Markdown with nothing lost.
+txt = fmt.build_document(tricky, "abc12345678", "alpha beta: gamma", fmt.SOURCE_CAPTIONS)
+fields, body = fmt.split_document(txt)
+check("txt body splits cleanly", body == "alpha beta: gamma", f"got {body!r}")
+check("txt fields parse", fields.get("Video ID") == "abc12345678" and fields.get("Title") == tricky)
+conv = fmt.build_markdown(fields["Title"], fields["Video ID"], body, fields["Source"])
+check("converted markdown keeps word count", fmt.parse_header(conv).get("Words") == fields.get("Words"))
+
+# Front matter must be valid YAML, which a title with ": " breaks unless quoted.
+try:
+    import yaml
+    fm = yaml.safe_load(md.split("---\n")[1])
+    check("front matter is valid YAML", fm["Title"] == tricky and fm["Video ID"] == "-a_b1234567")
+except ImportError:
+    pass
+
+# Text with no recognisable header is never mistaken for a transcript.
+check("unrecognised text yields nothing", fmt.split_document("just some words") == ({}, ""))
+
 # audit classify on placeholder titles
 r, rec = audit.classify({"status": "unavailable", "title": "[Private video]",
                          "note": "Please sign in. Use --cookies-from-browser"})
