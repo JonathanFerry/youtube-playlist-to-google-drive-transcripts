@@ -88,6 +88,22 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     return videos
 
 
+def unique(videos: list[Video]) -> tuple[list[Video], int]:
+    """Drop repeat entries of the same video, keeping the first.
+
+    A playlist can list one video more than once. Each entry would
+    otherwise be processed and uploaded, leaving two copies in Drive with
+    the manifest pointing at only the second. Returns the unique videos and
+    how many repeats were dropped.
+    """
+    seen, out = set(), []
+    for v in videos:
+        if v.video_id not in seen:
+            seen.add(v.video_id)
+            out.append(v)
+    return out, len(videos) - len(out)
+
+
 def _why(stderr: str) -> str:
     low = stderr.lower()
     if "private" in low:
