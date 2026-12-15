@@ -21,6 +21,7 @@ its own paragraph on import to Google Docs.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 
@@ -73,16 +74,89 @@ def build_document(title: str, video_id: str, body: str, source: str) -> str:
     return "\n".join(header) + "\n" + flowing + "\n"
 
 
+# Markdown documents carry the same five fields as YAML front matter, with
+# the same key names, so one parser reads both formats. String values are
+# written as JSON strings, which are valid YAML double-quoted scalars: a
+# title such as "Debate: Is X?" would otherwise break a YAML reader.
+FRONT_MATTER = "---"
+
+
+def build_markdown(title: str, video_id: str, body: str, source: str) -> str:
+    """Assemble a Markdown document: front matter, a heading, the body."""
+    clean_title = normalize_title(title)
+    flowing = WS.sub(" ", body).strip()
+    words = len(flowing.split())
+    q = lambda v: json.dumps(v, ensure_ascii=False)
+
+    header = [
+        FRONT_MATTER,
+        f"Title: {q(clean_title)}",
+        f"Video ID: {q(video_id)}",
+        f"URL: {q('https://www.youtube.com/watch?v=' + video_id)}",
+        f"Words: {words}",
+        f"Source: {q(source)}",
+        FRONT_MATTER,
+        "",
+        f"# {clean_title}",
+        "",
+    ]
+    return "\n".join(header) + "\n" + flowing + "\n"
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        try:
+            return json.loads(value)
+        except ValueError:
+            pass
+    return value
+
+
 def parse_header(text: str) -> dict:
-    """Read a header back out of an existing document."""
+    """Read a header back out of an existing document, txt or Markdown."""
     fields = {}
-    for line in text.splitlines():
+    lines = text.lstrip("\ufeff").splitlines()
+    in_front = bool(lines) and lines[0].strip() == FRONT_MATTER
+    for line in lines[1:] if in_front else lines:
         if line.startswith(DELIMITER[:20]):
+            break
+        if in_front and line.strip() == FRONT_MATTER:
             break
         if ": " in line:
             key, _, value = line.partition(": ")
-            fields[key.strip()] = value.strip()
+            fields[key.strip()] = _unquote(value)
     return fields
+
+
+def split_document(text: str) -> tuple[dict, str]:
+    """A document's header fields and its body, whichever format it is.
+
+    Returns ({}, "") when the text has neither header shape, so a caller
+    never mistakes an unrecognised file for an empty transcript.
+    """
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    lines = text.split("\n")
+    if lines and lines[0].strip() == FRONT_MATTER:
+        try:
+            end = lines.index(FRONT_MATTER, 1)
+        except ValueError:
+            return {}, ""
+        rest = lines[end + 1:]
+        while rest and not rest[0].strip():
+            rest.pop(0)
+        if rest and rest[0].startswith("# "):
+            rest.pop(0)
+    else:
+        try:
+            end = next(i for i, l in enumerate(lines) if l.startswith(DELIMITER[:20]))
+        except StopIteration:
+            return {}, ""
+        rest = lines[end + 1:]
+    fields = parse_header(text)
+    if not fields.get("Title") and not fields.get("Video ID"):
+        return {}, ""
+    return fields, WS.sub(" ", "\n".join(rest)).strip()
 
 
 # Typography, applied at upload so no repair pass is ever needed.
