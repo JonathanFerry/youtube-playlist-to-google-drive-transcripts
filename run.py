@@ -150,7 +150,10 @@ def _run(args, cfg, dry) -> int:
         print(f"ERROR: {exc}")
         return 1
 
-    print(f"Playlist has {len(videos)} videos.\n")
+    videos, repeats = fetch.unique(videos)
+    print(f"Playlist has {len(videos)} videos."
+          + (f" ({repeats} repeated entr{'y' if repeats == 1 else 'ies'} skipped)" if repeats else "")
+          + "\n")
     manifest.mark_seen([v.video_id for v in videos])
     playlist_ids = {v.video_id for v in videos}
 
