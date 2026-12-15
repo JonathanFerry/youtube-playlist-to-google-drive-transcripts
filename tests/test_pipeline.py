@@ -71,6 +71,12 @@ except ImportError:
 # Text with no recognisable header is never mistaken for a transcript.
 check("unrecognised text yields nothing", fmt.split_document("just some words") == ({}, ""))
 
+# A video listed twice in a playlist must be processed once, not uploaded twice.
+from pipeline.fetch import Video, unique
+vids, repeats = unique([Video("a", "A"), Video("b", "B"), Video("a", "A again"), Video("c", "C")])
+check("repeated playlist entries dropped", [v.video_id for v in vids] == ["a", "b", "c"] and repeats == 1)
+check("first occurrence kept", vids[0].title == "A")
+
 # audit classify on placeholder titles
 r, rec = audit.classify({"status": "unavailable", "title": "[Private video]",
                          "note": "Please sign in. Use --cookies-from-browser"})
