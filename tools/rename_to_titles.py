@@ -23,28 +23,25 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
-import re
 import time
 
 from pipeline.auth import drive_service, docs_service
+from pipeline import format as fmt
 from pipeline.drive import list_docs, read_header
 from pipeline.resilience import with_retry
 
-TITLE_RE = re.compile(r"^Title:\s*(.+?)\s*$", re.M)
 
 
 def wanted_name(header: str, current: str) -> str | None:
     """The filename this file should have, or None if it cannot be told."""
-    m = TITLE_RE.search(header)
-    if not m:
-        return None
-    title = m.group(1).strip()
+    title = fmt.parse_header(header).get("Title", "").strip()
     if not title:
         return None
     # Drive accepts everything except a forward slash, which it treats as
     # a path separator. Nothing else needs stripping.
     title = title.replace("/", "-")
-    return title if title.endswith(".txt") else f"{title}.txt"
+    ext = ".md" if current.endswith(".md") else ".txt"
+    return title if title.endswith(ext) else f"{title}{ext}"
 
 
 def rename(drive, file_id: str, name: str) -> None:
@@ -103,9 +100,10 @@ def main() -> int:
         # from silently taking the first one's name.
         key = want.lower()
         if key in seen:
-            m = re.search(r"^Video ID:\s*(\S+)", head, re.M)
-            if m:
-                want = f"{want[:-4]} [{m.group(1)}].txt"
+            vid = fmt.parse_header(head).get("Video ID", "")
+            if vid:
+                stem, dot, ext = want.rpartition(".")
+                want = f"{stem} [{vid}].{ext}"
         seen[key] = True
 
         if want == f["name"]:

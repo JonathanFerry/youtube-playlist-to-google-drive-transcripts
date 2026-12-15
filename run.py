@@ -83,7 +83,8 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None):
         return base, None
 
     title = fmt.normalize_title(video.title)
-    text = fmt.build_document(title, video.video_id, body, fmt.SOURCE_CAPTIONS)
+    build = fmt.build_markdown if cfg.file_format == "md" else fmt.build_document
+    text = build(title, video.video_id, body, fmt.SOURCE_CAPTIONS)
 
     if dry_run:
         base.status, base.source, base.word_count = COMPLETED, "captions", stats["words"]
@@ -92,7 +93,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None):
 
     as_doc = cfg.file_format == "gdoc"
     file_id = drive_mod.upload_document(drive, cfg.folder_id, title, text,
-                                        as_doc=as_doc)
+                                        file_format=cfg.file_format)
     if as_doc:
         # Typography is a Docs concept. A plain-text file has none, which
         # is the point of uploading it that way.
@@ -270,7 +271,7 @@ def _run(args, cfg, dry) -> int:
             if e.title != wanted:
                 try:
                     drive_mod.rename(drive, e.drive_file_id, wanted,
-                                     as_doc=cfg.file_format == "gdoc")
+                                     file_format=cfg.file_format)
                     if cfg.file_format == "gdoc":
                         # Rewriting the in-body Title line needs the Docs
                         # API. A plain-text file would have to be

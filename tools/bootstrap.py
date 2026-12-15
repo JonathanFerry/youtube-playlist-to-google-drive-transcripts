@@ -28,13 +28,11 @@ import sys
 
 from pipeline import config as config_mod
 from pipeline.auth import drive_service, docs_service
+from pipeline import format as fmt
 from pipeline.drive import list_docs, read_header
 from pipeline.manifest import Manifest, Entry, COMPLETED
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
-WORDS_RE = re.compile(r"^Words:\s*(\d+)", re.M)
-SOURCE_RE = re.compile(r"^Source:\s*(.+)$", re.M)
-TITLE_RE = re.compile(r"^Title:\s*(.+)$", re.M)
 HEADER_PARAGRAPHS = 8   # read enough to cover header + delimiter
 
 
@@ -126,8 +124,7 @@ def main() -> int:
                     cfg.playlist_url, cfg.cookies_from_browser
                 )
 
-            tm = TITLE_RE.search(head)
-            doc_title = tm.group(1).strip() if tm else f["name"]
+            doc_title = fmt.parse_header(head).get("Title", "").strip() or f["name"]
             vid = title_index.get(norm_title(doc_title), "")
 
             if not vid:
@@ -139,9 +136,9 @@ def main() -> int:
             continue
         seen_ids[vid] = f["name"]
 
-        words = WORDS_RE.search(head)
-        source = SOURCE_RE.search(head)
-        source_text = source.group(1).strip() if source else ""
+        hdr = fmt.parse_header(head)
+        words_text = hdr.get("Words", "")
+        source_text = hdr.get("Source", "")
         kind = "asr" if "whisper" in source_text.lower() else "captions"
 
         manifest.record(Entry(
@@ -150,7 +147,7 @@ def main() -> int:
             title=f["name"],
             drive_file_id=f["id"],
             source=kind,
-            word_count=int(words.group(1)) if words else 0,
+            word_count=int(words_text) if words_text.isdigit() else 0,
             note="bootstrapped from existing Drive document",
         ))
         matched += 1
