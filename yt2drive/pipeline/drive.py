@@ -248,16 +248,26 @@ def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) ->
     document would also rewrite the same words if they appear in the
     transcript itself. Returns False, changing nothing, when the header
     line is not there as expected (for example, edited by hand).
+
+    Safe to retry: each attempt reads the document again and works out
+    the edit from what is there now. If an earlier attempt's edit landed
+    but its reply was lost, the line already reads new_title and nothing
+    more is sent. The edit names the revision it was worked out from, so
+    the Docs API refuses it if the document changed in between.
     """
     if old_title == new_title:
         return True
-    doc = with_retry(
-        lambda: docs_api.documents().get(documentId=file_id).execute(), label="docs get"
-    )
-    for el in doc.get("body", {}).get("content", [])[:8]:
-        runs = el.get("paragraph", {}).get("elements", [])
-        text = "".join(r.get("textRun", {}).get("content", "") for r in runs)
-        if text.rstrip("\n") == f"Title: {old_title}":
+    want, have = f"Title: {new_title}", f"Title: {old_title}"
+
+    def attempt() -> bool:
+        doc = docs_api.documents().get(documentId=file_id).execute()
+        for el in doc.get("body", {}).get("content", [])[:8]:
+            runs = el.get("paragraph", {}).get("elements", [])
+            text = "".join(r.get("textRun", {}).get("content", "") for r in runs).rstrip("\n")
+            if text == want:
+                return True
+            if text != have:
+                continue
             start = el["startIndex"] + len("Title: ")
             end = el["endIndex"] - 1  # keep the paragraph's newline
             requests = [{"insertText": {"location": {"index": start}, "text": new_title}}]
@@ -265,16 +275,14 @@ def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) ->
                 requests.insert(
                     0, {"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}}
                 )
-            with_retry(
-                lambda: (
-                    docs_api.documents()
-                    .batchUpdate(documentId=file_id, body={"requests": requests})
-                    .execute()
-                ),
-                label="title",
-            )
+            body: dict = {"requests": requests}
+            if doc.get("revisionId"):
+                body["writeControl"] = {"requiredRevisionId": doc["revisionId"]}
+            docs_api.documents().batchUpdate(documentId=file_id, body=body).execute()
             return True
-    return False
+        return False
+
+    return with_retry(attempt, label="title")
 
 
 def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
