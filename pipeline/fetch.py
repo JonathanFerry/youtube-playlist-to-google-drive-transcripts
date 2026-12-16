@@ -35,11 +35,8 @@ class NoCaptions(Exception):
 class RateLimited(Exception):
     """YouTube is throttling. Says nothing about the video itself.
 
-    Distinct from Unavailable because it is transient and the video is
-    fine. Conflating the two is actively harmful over a long run: a
-    sustained throttle would mark hundreds of good videos unavailable,
-    and since 'unavailable' is a legitimate per-video outcome it would
-    never trip the circuit breaker.
+    Kept apart from Unavailable because it is transient: it counts as a
+    failure for the circuit breaker, while 'unavailable' does not.
     """
 
 

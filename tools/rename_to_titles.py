@@ -8,11 +8,11 @@ pipes and question marks were stripped on the way through. Drive has no
 such restriction, so the stripping bought nothing and lost information.
 
 Each file's own header records the title it was made from, so this needs
-no manifest and works on any folder — including ones this tool did not
+no manifest and works on any folder, including ones this tool did not
 create.
 
-    python tools/rename_to_titles.py --folder-id XXX
-    python tools/rename_to_titles.py --folder-id XXX --apply
+    python -m tools.rename_to_titles --folder-id XXX
+    python -m tools.rename_to_titles --folder-id XXX --apply
 """
 
 from __future__ import annotations

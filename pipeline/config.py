@@ -134,8 +134,8 @@ def validate(cfg: Config) -> Config:
     if cfg.file_format not in FORMATS:
         _fail(f'destination.file_format is "{cfg.file_format}"; expected "txt", "md" or "gdoc"')
     if cfg.delete_removed:
-        # Never implemented, deliberately: a video pulled from YouTube
-        # makes its transcript the only surviving copy.
+        # Not supported: a video pulled from YouTube makes its transcript
+        # the only surviving copy.
         _fail(
             "behaviour.delete_removed = true is not supported; "
             "removed videos always keep their transcripts"

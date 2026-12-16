@@ -2,12 +2,11 @@
 """
 dedupe.py - move verified duplicate transcripts in a Drive folder to Trash.
 
-Duplicates arise when two pipeline instances process the same playlist
-into the same folder concurrently. Each writes a complete transcript, so
-the folder ends up holding two copies of the same video.
+Duplicates arise when two runs write the same playlist into the same
+folder at once: each writes a complete transcript for every video.
 
-A title cannot identify a video: two different interviews can share one.
-So a file is only proposed for Trash when ALL of these hold:
+Two different videos can share a title, so a file is only proposed for
+Trash when all of these hold:
 
   - the manifest belongs to this folder;
   - the file is NOT referenced by the manifest (every tracked file is

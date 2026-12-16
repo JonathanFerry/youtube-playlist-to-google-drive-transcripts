@@ -382,10 +382,8 @@ def _run(args, cfg, dry) -> int:
             unsaved = f"{exc} (while recording {video.video_id})"
             break
         except Exception as exc:
-            # Broad on purpose: one unexpected failure must not end a
-            # run of several thousand items. The failure is recorded in
-            # the manifest and counted by the circuit breaker, so it is
-            # visible and bounded rather than silent.
+            # One unexpected failure must not end a long run. It is
+            # recorded in the manifest and counted by the circuit breaker.
             entry = Entry(
                 video_id=video.video_id, status=FAILED, title=video.title, note=str(exc)[:200]
             )
@@ -467,7 +465,7 @@ def _run(args, cfg, dry) -> int:
     # Recorded only now, so new entries get their stamp too.
     manifest.mark_seen(sorted(playlist_ids))
 
-    # Videos in the manifest but no longer in the playlist. Reported only —
+    # Videos in the manifest but no longer in the playlist. Reported only;
     # their transcripts may be the last surviving record.
     dropped = [
         e

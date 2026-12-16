@@ -1,15 +1,10 @@
 """
 resilience.py - retry, backoff, and a circuit breaker.
 
-A long run fails in two very different ways, and conflating them ruins
-the run. A video that is private or deleted will never succeed, and
-retrying wastes time. A quota error or a 503 says nothing about the
-video at all, and marking it failed is simply wrong.
-
-Worse, quota exhaustion is not a single failure: it fails every
-remaining item in quick succession. Without a circuit breaker, one
-exhausted quota at item 200 marks the next 780 as failed and the
-manifest becomes useless for resuming.
+Transient API errors (rate limits, 5xx) are retried with backoff;
+permanent ones are raised at once. The circuit breaker stops a run when
+failures look systemic, such as exhausted quota, so the manifest stays
+accurate for resuming instead of filling with failed entries.
 """
 
 from __future__ import annotations
@@ -75,9 +70,7 @@ def with_retry(fn, *args, label: str = "", **kwargs):
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
-            # Broad on purpose: this decides whether an error is worth
-            # retrying, and anything not transient is re-raised below
-            # rather than swallowed.
+            # Anything not transient is re-raised below.
             last = exc
             if not is_transient(exc):
                 raise
@@ -103,13 +96,10 @@ def with_retry(fn, *args, label: str = "", **kwargs):
 class CircuitBreaker:
     """Stop a long run when failures stop looking like bad luck.
 
-    Two triggers. Consecutive failures catch a systemic break — expired
-    credentials, network loss, exhausted quota. A total-failure ceiling
-    catches slow bleeds that never trip the consecutive count.
-
-    Videos that are legitimately unprocessable — no captions, private,
-    deleted — are NOT failures and never move the needle. Otherwise a
-    playlist with many dead entries would trip the breaker spuriously.
+    Consecutive failures catch a systemic break (expired credentials,
+    network loss, exhausted quota); a total-failure ceiling catches a
+    slow trickle that never trips the consecutive count. Videos with no
+    captions, or that are private or deleted, are not failures.
     """
 
     def __init__(self, consecutive_limit: int = 5, total_limit: int = 50):

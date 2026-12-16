@@ -13,15 +13,15 @@ is not a transcript; recording it as one would make the next run skip
 the real video.
 
 Legacy documents whose header ID is malformed can be matched to the
-playlist by title, but a title cannot identify a video, so those matches
+playlist by title, but two videos can share a title, so those matches
 are only suggested unless --accept-title-matches is given. An existing
 manifest record that points at another file is never replaced.
 
 Read-only against Drive. Writes only manifest.json, and only with --apply.
 
-    python bootstrap.py                    # dry run, current config folder
-    python bootstrap.py --apply            # write the manifest
-    python bootstrap.py --folder-id XXX    # override the config folder
+    python -m tools.bootstrap                    # dry run, current config folder
+    python -m tools.bootstrap --apply            # write the manifest
+    python -m tools.bootstrap --folder-id XXX    # override the config folder
 """
 
 from __future__ import annotations
@@ -155,10 +155,9 @@ def _bootstrap(args, cfg, folder_id) -> int:
             and not VIDEO_ID_RE.search(fields.get("URL", ""))
             and not VALID_ID.fullmatch(fields.get("Video ID", ""))
         ):
-            # Header ID is malformed — the original extraction stripped
-            # leading underscores, producing 10-character IDs. Matching the
-            # title against the playlist can suggest the right ID, but a
-            # title is not an identity: two videos can share one.
+            # Malformed header ID (for example, a stripped leading
+            # underscore). A title match can suggest the right ID, but two
+            # videos can share a title, so it is only a suggestion.
             if title_index is None:
                 print("  (malformed header found; fetching playlist to suggest matches)")
                 title_index = playlist_titles(cfg.playlist_url, cfg.cookies_from_browser)

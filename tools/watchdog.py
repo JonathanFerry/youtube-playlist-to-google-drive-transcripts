@@ -41,16 +41,10 @@ def alive(pattern: str) -> bool:
 
 
 def alert(title: str, message: str, speak: str) -> None:
-    """Raise an alert through several channels, none of which can be
-    silently lost.
+    """Alert through a marker file, the log, a notification and speech.
 
-    Audio alone is not enough: an alert fired correctly and went unnoticed
-    because the machine's output volume was zero, so both the notification
-    sound and the spoken message were silent. A banner can also be
-    suppressed by Focus, or simply missed while away from the desk.
-
-    So: a marker file that persists until deleted, the log, a notification,
-    and speech. The marker is the one that survives everything.
+    Sound and banners can be muted or missed, so ALERT.txt in the state
+    directory is written first and stays until deleted.
     """
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{stamp}] {title}: {message}"

@@ -132,8 +132,8 @@ def snapshot() -> None:
                 print(f"                 {'  '.join(detail)}")
         print(f"  {'TOTAL':14s} {grand_seen:5d} seen   {grand_ok:5d} documents")
 
-    # Pick the most recently written log, not a fixed name — the queue is
-    # often restarted into a new log file and a stale one reads as current.
+    # Use the most recently written log rather than a fixed name: a
+    # restarted queue usually writes to a new file.
     logs = sorted(Path("/tmp").glob("queue*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     for log in logs:
         pos = log_position(log)

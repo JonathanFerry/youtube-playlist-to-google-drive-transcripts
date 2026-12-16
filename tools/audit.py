@@ -53,11 +53,9 @@ def classify(entry: dict) -> tuple[str, bool]:
 
     The title is checked before the note. YouTube replaces the title of a
     video you cannot see with a literal '[Private video]' or '[Deleted
-    video]', which is authoritative — whereas yt-dlp's error text for the
-    same video says "Please sign in", suggesting cookies would help. They
-    do not: cookies for your account cannot open a video private to
-    someone else's. Reading the note first reported three dead videos as
-    recoverable and sent us chasing them.
+    video]', which is authoritative. yt-dlp's error text for the same
+    video says "Please sign in", suggesting cookies would help, but your
+    cookies cannot open a video private to someone else's account.
     """
     status = entry.get("status", "?")
     note = (entry.get("note") or "").lower()

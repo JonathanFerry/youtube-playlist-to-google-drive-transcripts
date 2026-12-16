@@ -1,10 +1,8 @@
 """
-format.py - the canonical transcript format, defined exactly once.
+format.py - the transcript format.
 
-Every write path imports from here: new documents, renames, header
-updates. There is deliberately no second definition, because the two
-defects found while building this both came from format decisions made
-at the write site and repaired downstream.
+Every write path (new documents, renames, header updates) builds its
+text here, so the header layout is defined in one module.
 
 Header:
     Title: ...
@@ -58,7 +56,7 @@ def normalize_title(title: str) -> str:
 
 
 def build_document(title: str, video_id: str, body: str, source: str) -> str:
-    """Assemble the full document text. The only place this is done."""
+    """Assemble the full plain-text document."""
     clean_title = normalize_title(title)
     flowing = WS.sub(" ", body).strip()
     words = len(flowing.split())
@@ -181,7 +179,7 @@ def typography_requests(end_index: int) -> list[dict]:
 
     Colour is CLEARED rather than set. Listing a property in the fields
     mask while omitting it from textStyle resets it to the inherited
-    default — so the colour picker shows default black and the highlight
+    default, so the colour picker shows default black and the highlight
     picker shows None, rather than an explicit value that merely looks
     identical. Apps Script cannot do this; the raw API can.
     """

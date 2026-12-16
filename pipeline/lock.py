@@ -1,33 +1,15 @@
 """
 lock.py - one writer per destination folder.
 
-Two supervisors once ran the same playlists into the same folders
-concurrently and produced 3,166 duplicate documents. Nothing was lost —
-both wrote complete transcripts — but every folder held two copies of
-everything.
+An exclusive per-folder lock held for the whole run, so two writers can
+never duplicate every document in a folder. It is an operating-system
+lock on an open file (flock on macOS and Linux, msvcrt on Windows), which
+the OS grants to one holder and releases when that process exits, so a
+crashed run never blocks the next one. The pid and label written into
+the file are informational.
 
-The cause was a process check that could not see the process it was
-looking for. A file had been renamed while its process was running, so
-the running command line still carried the old name and a pgrep for the
-new one never matched. A second supervisor was started on the belief the
-first had died, then a third.
-
-Detecting that reliably is hard. Making the second instance refuse to
-start is easy, and does not depend on anyone reading a status display
-correctly.
-
-The lock is an operating-system lock held on an open file for the whole
-run (flock on macOS/Linux, msvcrt on Windows). Checking for a file and
-then writing it is not a lock: two runs that start together can both see
-no file and both proceed. The OS grants this one to a single holder and
-releases it when that process exits, however it exits, so a crashed run
-never leaves a lock that blocks the next one. The pid and label written
-into the file are for the error message only.
-
-Keyed by destination folder rather than playlist, because the damage
-comes from two writers sharing a folder. Every command that changes a
-folder or its manifest takes it: run, bootstrap, dedupe, conversion,
-renames and typography. A local lock cannot coordinate two computers.
+Every command that changes a folder or its manifest takes it. A local
+lock cannot coordinate two computers.
 """
 
 from __future__ import annotations

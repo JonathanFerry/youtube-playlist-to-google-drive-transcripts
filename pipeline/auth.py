@@ -45,10 +45,8 @@ _profile: str | None = None
 def _profile_from_config() -> str:
     """Read auth.account straight from config.toml.
 
-    Deliberately not via pipeline.config: the profile has to resolve for
-    every entry point, including the tools that never load config. Making
-    it a side effect of config.load() meant seven of eleven tools silently
-    acted as the wrong account — including one that trashes files.
+    Read directly rather than through pipeline.config, because tools that
+    never call config.load() must still act as the configured account.
     """
     path = BASE_DIR / "config.toml"
     if not path.exists():

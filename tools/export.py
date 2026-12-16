@@ -159,8 +159,8 @@ def main() -> int:
             write_atomically(target, text)
             written += 1
         except Exception as exc:
-            # Broad on purpose: one unexportable document must not end a
-            # run of thousands. The failure is listed in the summary.
+            # One unexportable document must not end the export; it is
+            # listed in the summary.
             failed.append((stem, str(exc)[:90]))
 
         if i % 100 == 0:

@@ -5,7 +5,7 @@
 
 [auth]
 # Which stored Google account to act as. Each profile keeps its own token,
-# so switching is a config change — no deleting files, and switching back
+# so switching is a config change (no deleting files), and switching back
 # does not re-prompt. Any name works; the first run for a new name opens a
 # browser once.
 account = "default"
@@ -16,7 +16,7 @@ account = "default"
 # email = "you@example.com"
 
 [source]
-# YouTube playlist to mirror. Must be public or unlisted — a private
+# YouTube playlist to mirror. Must be public or unlisted: a private
 # playlist returns HTTP 403 without authentication.
 playlist_url = "https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID"
 
@@ -26,15 +26,15 @@ playlist_url = "https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID"
 cookies_from_browser = ""
 
 [destination]
-# Google Drive folder ID — the string after /folders/ in the folder URL.
+# Google Drive folder ID: the string after /folders/ in the folder URL.
 folder_id = "YOUR_FOLDER_ID"
 
-# "txt"  — upload as plain text. What a machine wants: no conversion, no
-#          markup, readable by anything without a parser.
-# "md"   — upload as Markdown: the same text with YAML front matter and a
-#          heading. Still plain text on disk; rendered by Markdown tools.
-# "gdoc" — convert to a Google Doc. Readable in a browser and formattable,
-#          but a consumer has to export it back to text first.
+# "txt":  upload as plain text: no conversion, no markup, readable by
+#         anything without a parser.
+# "md":   upload as Markdown: the same text with YAML front matter and a
+#         heading. Still plain text on disk; rendered by Markdown tools.
+# "gdoc": convert to a Google Doc. Readable in a browser and formattable,
+#         but a consumer has to export it back to text first.
 file_format = "txt"
 
 [behaviour]

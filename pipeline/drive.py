@@ -87,7 +87,7 @@ def upload_document(
     downstream consumer wants: no conversion, readable without a parser.
     "md" uploads the same text as Markdown (front matter plus a heading),
     still plain text on disk but rendered by Markdown-aware tools.
-    "gdoc" converts to a Google Doc — readable in a browser and
+    "gdoc" converts to a Google Doc: readable in a browser and
     formattable, at the cost of exporting it back to text later.
 
     With a video_id, a failed create is never blindly retried: the folder
@@ -278,11 +278,7 @@ def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) ->
 
 
 def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
-    """Every Google Doc in a folder, paginated.
-
-    Lived in two places before — bootstrap and dedupe each had a copy —
-    which is one copy too many for a Drive operation.
-    """
+    """Every transcript file in a folder (Google Docs, .txt and .md), paginated."""
     fields = (
         "nextPageToken, files(id,name,mimeType,modifiedTime,appProperties"
         + (",createdTime" if with_created else "")

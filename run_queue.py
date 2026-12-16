@@ -11,7 +11,7 @@ and safe as file names, and two jobs may not share a destination folder.
 
 A job that stops early stops the QUEUE, not just itself. run.py exits 2
 when its circuit breaker trips or quota runs out, and that almost always
-means something systemic — expired credentials, exhausted quota, no
+means something systemic: expired credentials, exhausted quota, no
 network. Continuing would burn through the remaining playlists producing
 the same failure thousands of times. A job that finishes with a few
 failed items (exit 4) does not stop the queue; it is reported.
