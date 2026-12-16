@@ -20,13 +20,7 @@ Exit status: 0 done, 1 a document could not be checked or styled,
 3 another run holds the folder.
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import sys
@@ -34,8 +28,8 @@ import sys
 from pipeline import config as config_mod
 from pipeline import drive as drive_mod
 from pipeline import format as fmt
-from pipeline.auth import drive_service, docs_service
-from pipeline.drive import list_docs, DOC_MIME
+from pipeline.auth import docs_service, drive_service
+from pipeline.drive import DOC_MIME, list_docs
 from pipeline.lock import run_locked
 
 
@@ -58,8 +52,7 @@ def audit(docs_api, file_id: str) -> list[str]:
         style = para.get("paragraphStyle", {})
         if style.get("lineSpacing", fmt.LINE_SPACING) != fmt.LINE_SPACING:
             issues.add("line spacing")
-        for key, want in (("spaceAbove", fmt.SPACE_ABOVE_PT),
-                          ("spaceBelow", fmt.SPACE_BELOW_PT)):
+        for key, want in (("spaceAbove", fmt.SPACE_ABOVE_PT), ("spaceBelow", fmt.SPACE_BELOW_PT)):
             if style.get(key, {}).get("magnitude", 0) != want:
                 issues.add("paragraph spacing")
 
@@ -93,8 +86,7 @@ def main() -> int:
     cfg = config_mod.load()
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
-        return run_locked(folder_id, "normalize_typography",
-                          lambda: _normalize(args, folder_id))
+        return run_locked(folder_id, "normalize_typography", lambda: _normalize(args, folder_id))
     return _normalize(args, folder_id)
 
 
@@ -103,8 +95,9 @@ def _normalize(args, folder_id) -> int:
 
     name = drive.files().get(fileId=folder_id, fields="name").execute()["name"]
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {name}")
-    print(f"  target: {fmt.FONT_FAMILY} {fmt.FONT_SIZE_PT}pt, "
-          f"single spacing, no paragraph spacing\n")
+    print(
+        f"  target: {fmt.FONT_FAMILY} {fmt.FONT_SIZE_PT}pt, single spacing, no paragraph spacing\n"
+    )
 
     listed = list_docs(drive, folder_id)
     files = [f for f in listed if f.get("mimeType") == DOC_MIME]

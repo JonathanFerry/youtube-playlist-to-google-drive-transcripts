@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,7 +56,7 @@ class Entry:
     status: str
     title: str = ""
     drive_file_id: str = ""
-    source: str = ""          # "captions" | "asr" | "bootstrap"
+    source: str = ""  # "captions" | "asr" | "bootstrap"
     word_count: int = 0
     processed_at: str = ""
     last_seen_in_playlist: str = ""

@@ -1,33 +1,15 @@
 """
 lock.py - one writer per destination folder.
 
-Two supervisors once ran the same playlists into the same folders
-concurrently and produced 3,166 duplicate documents. Nothing was lost —
-both wrote complete transcripts — but every folder held two copies of
-everything.
+An exclusive per-folder lock held for the whole run, so two writers can
+never duplicate every document in a folder. It is an operating-system
+lock on an open file (flock on macOS and Linux, msvcrt on Windows), which
+the OS grants to one holder and releases when that process exits, so a
+crashed run never blocks the next one. The pid and label written into
+the file are informational.
 
-The cause was a process check that could not see the process it was
-looking for. A file had been renamed while its process was running, so
-the running command line still carried the old name and a pgrep for the
-new one never matched. A second supervisor was started on the belief the
-first had died, then a third.
-
-Detecting that reliably is hard. Making the second instance refuse to
-start is easy, and does not depend on anyone reading a status display
-correctly.
-
-The lock is an operating-system lock held on an open file for the whole
-run (flock on macOS/Linux, msvcrt on Windows). Checking for a file and
-then writing it is not a lock: two runs that start together can both see
-no file and both proceed. The OS grants this one to a single holder and
-releases it when that process exits, however it exits, so a crashed run
-never leaves a lock that blocks the next one. The pid and label written
-into the file are for the error message only.
-
-Keyed by destination folder rather than playlist, because the damage
-comes from two writers sharing a folder. Every command that changes a
-folder or its manifest takes it: run, bootstrap, dedupe, conversion,
-renames and typography. A local lock cannot coordinate two computers.
+Every command that changes a folder or its manifest takes it. A local
+lock cannot coordinate two computers.
 """
 
 from __future__ import annotations
@@ -38,11 +20,14 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pipeline import log as plog
 from pipeline import paths
+
+log = plog.get("lock")
 
 LOCK_DIR = paths.STATE_DIR / ".locks"
 
-if os.name == "nt":                     # pragma: no cover - not exercised in CI
+if os.name == "nt":  # pragma: no cover - not exercised in CI
     import msvcrt
 
     def _try_lock(fd: int) -> bool:
@@ -96,7 +81,7 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True   # exists, owned by someone else
+        return True  # exists, owned by someone else
 
 
 def _read_owner(fd: int) -> dict:
@@ -145,15 +130,21 @@ class FolderLock:
 
         previous = _read_owner(fd)
         if previous.get("pid"):
-            print(f"  reclaiming stale lock from pid {previous['pid']} (no longer running)")
+            log.info(f"  reclaiming stale lock from pid {previous['pid']} (no longer running)")
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, json.dumps({
-            "pid": os.getpid(),
-            "label": self.label,
-            "folder_id": self.folder_id,
-            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }, indent=2).encode("utf-8"))
+        os.write(
+            fd,
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "label": self.label,
+                    "folder_id": self.folder_id,
+                    "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                },
+                indent=2,
+            ).encode("utf-8"),
+        )
         self._fd = fd
         return self
 
@@ -177,11 +168,31 @@ class FolderLock:
         return None
 
 
+def held_locks(lock_dir: Path | None = None) -> list[dict]:
+    """The lock files whose writing process is still running. Read only.
+
+    Each dict holds pid, label, folder_id and started, as written by
+    FolderLock. Nothing is locked or removed here, so a run starting at
+    the same moment is never disturbed.
+    """
+    lock_dir = LOCK_DIR if lock_dir is None else lock_dir
+    held = []
+    for path in sorted(lock_dir.glob("*.lock")) if lock_dir.is_dir() else []:
+        try:
+            info = json.loads(path.read_text(encoding="utf-8") or "{}")
+            pid = int(info.get("pid", 0) or 0)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if pid > 0 and _pid_alive(pid):
+            held.append({**info, "pid": pid, "path": path})
+    return held
+
+
 def run_locked(folder_id: str, label: str, fn) -> int:
     """Run fn() holding the folder's lock. Returns 3 if another writer has it."""
     try:
         with FolderLock(folder_id, label):
             return fn()
     except AlreadyRunning as exc:
-        print(f"\nREFUSING TO START\n\n{exc}\n")
+        log.error(f"\nREFUSING TO START\n\n{exc}\n")
         return 3

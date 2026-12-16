@@ -21,7 +21,10 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
+from pipeline import log as plog
 from pipeline import paths
+
+log = plog.get("auth")
 
 # drive covers metadata reads too, so drive.metadata.readonly is not asked
 # for. Saved tokens refresh with the scopes recorded in them (see below).
@@ -38,17 +41,15 @@ CREDENTIALS_PATH = BASE_DIR / "credentials.json"
 # One token per named profile, so switching which Google account the tool
 # acts as is a config change rather than deleting a file and re-authorising.
 # Tokens for every profile persist, so switching back does not re-prompt.
-_TOKEN_PATH = BASE_DIR / "token.json"          # legacy, still honoured
+_TOKEN_PATH = BASE_DIR / "token.json"  # legacy, still honoured
 _profile: str | None = None
 
 
 def _profile_from_config() -> str:
     """Read auth.account straight from config.toml.
 
-    Deliberately not via pipeline.config: the profile has to resolve for
-    every entry point, including the tools that never load config. Making
-    it a side effect of config.load() meant seven of eleven tools silently
-    acted as the wrong account — including one that trashes files.
+    Read directly rather than through pipeline.config, because tools that
+    never call config.load() must still act as the configured account.
     """
     path = BASE_DIR / "config.toml"
     if not path.exists():
@@ -60,9 +61,12 @@ def _profile_from_config() -> str:
         with path.open("rb") as fh:
             raw = tomllib.load(fh)
     except tomllib.TOMLDecodeError as exc:
-        raise SystemExit(f"config.toml is not valid TOML: {exc}")
-    account = raw.get("auth", {}).get("account", "default") \
-        if isinstance(raw.get("auth", {}), dict) else None
+        raise SystemExit(f"config.toml is not valid TOML: {exc}") from None
+    account = (
+        raw.get("auth", {}).get("account", "default")
+        if isinstance(raw.get("auth", {}), dict)
+        else None
+    )
     if not isinstance(account, str):
         raise SystemExit(f"config.toml: auth.account must be a string, got {account!r}")
     return account.strip() or "default"
@@ -122,7 +126,7 @@ def get_credentials() -> Credentials:
             # A revoked or expired refresh token, a network failure, or an
             # unwritable token file. Anything else is a bug in this code and
             # should surface rather than be papered over with a login prompt.
-            print(f"Token refresh failed ({exc}); re-authorizing.")
+            log.warning(f"Token refresh failed ({exc}); re-authorizing.")
             creds = None
 
     if not CREDENTIALS_PATH.exists():
@@ -133,7 +137,7 @@ def get_credentials() -> Credentials:
         )
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
-    print(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
+    log.info(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
     creds = flow.run_local_server(port=0)
     _write_token(tp, creds)
     return creds

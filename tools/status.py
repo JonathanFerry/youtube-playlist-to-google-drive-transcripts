@@ -5,7 +5,9 @@ status.py - one-glance progress across all runs.
     python -m tools.status          # snapshot
     python -m tools.status --watch  # refresh every 60s
 
-Needs pgrep (macOS, Linux) to show running processes.
+Needs pgrep (macOS, Linux) to show running processes. Folder locks held
+by running commands are listed from the lock files. Run logs are read
+from logs/ in the state directory, or /tmp/queue*.log owned by you.
 
 Checks the supervisor separately from the worker. The log alone will not
 tell you the chain is broken: a dead supervisor still leaves its current
@@ -13,16 +15,11 @@ child running, so everything looks fine until that child finishes and
 nothing follows it.
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import time
@@ -30,23 +27,27 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from pipeline import lock
 from pipeline.paths import STATE_DIR
 
+WORKER = "run.py --apply|yt2drive sync --apply"
+SUPERVISOR = "run_queue.py --apply|yt2drive queue --apply"
 
 
 def manifest_paths() -> list[Path]:
     """Only the configured manifests: never a glob over *.json, which also
     matches credentials.json and every token-<profile>.json."""
     from tools.audit import default_manifests
-    return [STATE_DIR / n for n in dict.fromkeys(default_manifests())
-            if (STATE_DIR / n).exists()]
+
+    return [STATE_DIR / n for n in dict.fromkeys(default_manifests()) if (STATE_DIR / n).exists()]
 
 
 def running(pattern: str) -> str | None:
     """Return the pid of a matching process, or None."""
     try:
-        out = subprocess.run(["pgrep", "-f", pattern],
-                             capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(
+            ["pgrep", "-f", pattern], capture_output=True, text=True
+        ).stdout.strip()
         return out.splitlines()[0] if out else None
     except (OSError, IndexError):
         return None
@@ -54,12 +55,13 @@ def running(pattern: str) -> str | None:
 
 def current_manifest() -> str:
     """Which manifest the running worker is writing to."""
-    pid = running("run.py --apply")
+    pid = running(WORKER)
     if not pid:
         return ""
     try:
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", pid],
-                             capture_output=True, text=True).stdout
+        cmd = subprocess.run(
+            ["ps", "-o", "command=", "-p", pid], capture_output=True, text=True
+        ).stdout
         m = re.search(r"--manifest\s+(\S+)", cmd)
         return m.group(1) if m else ""
     except (OSError, AttributeError):
@@ -82,6 +84,22 @@ def log_position(log_path: Path) -> str:
         return ""
 
 
+def run_logs() -> list[Path]:
+    """Queue logs in the state directory, plus /tmp/queue*.log owned by this user.
+
+    /tmp is shared, so a file there written by another user is ignored.
+    """
+    found = list((STATE_DIR / "logs").glob("*.log"))
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    for p in Path("/tmp").glob("queue*.log"):
+        try:
+            if uid is None or p.stat().st_uid == uid:
+                found.append(p)
+        except OSError:
+            pass
+    return found
+
+
 def summarise(path: Path) -> dict:
     try:
         d = json.loads(path.read_text())
@@ -97,12 +115,18 @@ def summarise(path: Path) -> dict:
 
 def snapshot() -> None:
     print("=" * 74)
-    print(f"youtube-playlist-to-google-drive-transcripts status   {datetime.now():%Y-%m-%d %H:%M:%S}")
+    print(
+        f"youtube-playlist-to-google-drive-transcripts status   {datetime.now():%Y-%m-%d %H:%M:%S}"
+    )
     print("=" * 74)
 
-    worker = running("run.py --apply")
-    supervisor = running("run_queue.py --apply")
+    worker = running(WORKER)
+    supervisor = running(SUPERVISOR)
     active = current_manifest()
+    locks = lock.held_locks()
+    if worker and not active:
+        labels = [h.get("label", "") for h in locks if str(h.get("label", "")).endswith(".json")]
+        active = labels[0] if len(labels) == 1 else ""
 
     print("\nPROCESSES")
     print(f"  worker      {'running  ' + (active or '') if worker else 'NOT RUNNING'}")
@@ -111,7 +135,10 @@ def snapshot() -> None:
         print("    ^ the current job will finish, but nothing will start after it")
     if not worker and not supervisor:
         print("    ^ everything has stopped")
-
+    if locks:
+        print("\nFOLDER LOCKS")
+        for h in locks:
+            print(f"  pid {h['pid']:<7} {h.get('label') or '?':24s} since {h.get('started', '?')}")
 
     manifests = manifest_paths()
     if manifests:
@@ -127,17 +154,18 @@ def snapshot() -> None:
             grand_seen += s["total"]
             mark = " <-- active" if p.name == active else ""
             pct = 100 * ok / s["total"] if s["total"] else 0
-            print(f"  {p.stem:14s} {s['total']:5d} seen   {ok:5d} ok ({pct:4.1f}%)"
-                  f"   last {s['updated']}{mark}")
+            print(
+                f"  {p.stem:14s} {s['total']:5d} seen   {ok:5d} ok ({pct:4.1f}%)"
+                f"   last {s['updated']}{mark}"
+            )
             detail = [f"{k}={v}" for k, v in sorted(c.items()) if k != "completed"]
             if detail:
                 print(f"                 {'  '.join(detail)}")
         print(f"  {'TOTAL':14s} {grand_seen:5d} seen   {grand_ok:5d} documents")
 
-    # Pick the most recently written log, not a fixed name — the queue is
-    # often restarted into a new log file and a stale one reads as current.
-    logs = sorted(Path("/tmp").glob("queue*.log"), key=lambda p: p.stat().st_mtime,
-                  reverse=True)
+    # Use the most recently written log rather than a fixed name: a
+    # restarted queue usually writes to a new file.
+    logs = sorted(run_logs(), key=lambda p: p.stat().st_mtime, reverse=True)
     for log in logs:
         pos = log_position(log)
         if pos:
@@ -150,8 +178,7 @@ def snapshot() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--watch", action="store_true",
-                    help="refresh every 60 seconds")
+    ap.add_argument("--watch", action="store_true", help="refresh every 60 seconds")
     ap.add_argument("--interval", type=int, default=60)
     args = ap.parse_args()
 
@@ -161,7 +188,7 @@ def main() -> int:
 
     try:
         while True:
-            print("\033[2J\033[H", end="")   # clear screen
+            print("\033[2J\033[H", end="")  # clear screen
             snapshot()
             print(f"refreshing every {args.interval}s — Ctrl-C to stop")
             time.sleep(args.interval)

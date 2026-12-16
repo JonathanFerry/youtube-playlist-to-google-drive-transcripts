@@ -8,29 +8,24 @@ pipes and question marks were stripped on the way through. Drive has no
 such restriction, so the stripping bought nothing and lost information.
 
 Each file's own header records the title it was made from, so this needs
-no manifest and works on any folder — including ones this tool did not
+no manifest and works on any folder, including ones this tool did not
 create.
 
-    python tools/rename_to_titles.py --folder-id XXX
-    python tools/rename_to_titles.py --folder-id XXX --apply
+    python -m tools.rename_to_titles --folder-id XXX
+    python -m tools.rename_to_titles --folder-id XXX --apply
 """
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import argparse
+import sys
 import time
 
-from pipeline.auth import drive_service, docs_service
 from pipeline import format as fmt
+from pipeline.auth import drive_service
 from pipeline.drive import DOC_MIME, MD_MIMES, list_docs, read_header
 from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
-
 
 
 def wanted_name(header: str, current: str, mime: str = "") -> str | None:
@@ -53,9 +48,11 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
 
 def rename(drive, file_id: str, name: str) -> None:
     with_retry(
-        lambda: drive.files().update(
-            fileId=file_id, body={"name": name},
-            supportsAllDrives=True).execute(),
+        lambda: (
+            drive.files()
+            .update(fileId=file_id, body={"name": name}, supportsAllDrives=True)
+            .execute()
+        ),
         label="rename",
     )
 
@@ -73,12 +70,20 @@ def main() -> int:
 
 
 def _rename_all(args) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
 
-    meta = with_retry(lambda: drive.files().get(
-        fileId=args.folder_id,
-        fields="name,capabilities(canEdit,canAddChildren)",
-        supportsAllDrives=True).execute(), label="meta")
+    meta = with_retry(
+        lambda: (
+            drive.files()
+            .get(
+                fileId=args.folder_id,
+                fields="name,capabilities(canEdit,canAddChildren)",
+                supportsAllDrives=True,
+            )
+            .execute()
+        ),
+        label="meta",
+    )
 
     can_edit = meta.get("capabilities", {}).get("canEdit")
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {meta.get('name')}")
@@ -98,7 +103,7 @@ def _rename_all(args) -> int:
         if i % 200 == 0:
             print(f"  ...read {i}/{len(files)}", flush=True)
         try:
-            head = read_header(drive, docs_api, f["id"], f.get("mimeType", ""))
+            head = read_header(drive, f["id"], f.get("mimeType", ""))
         except Exception as exc:
             unreadable.append((f["name"], str(exc)[:60]))
             continue
@@ -115,8 +120,11 @@ def _rename_all(args) -> int:
             vid = fmt.parse_header(head).get("Video ID", "")
             if vid:
                 stem, dot, ext = want.rpartition(".")
-                want = f"{stem} [{vid}].{ext}" if dot and f.get("mimeType") != DOC_MIME \
+                want = (
+                    f"{stem} [{vid}].{ext}"
+                    if dot and f.get("mimeType") != DOC_MIME
                     else f"{want} [{vid}]"
+                )
         seen[key] = True
 
         if want == f["name"]:

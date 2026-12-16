@@ -13,24 +13,18 @@ is not a transcript; recording it as one would make the next run skip
 the real video.
 
 Legacy documents whose header ID is malformed can be matched to the
-playlist by title, but a title cannot identify a video, so those matches
+playlist by title, but two videos can share a title, so those matches
 are only suggested unless --accept-title-matches is given. An existing
 manifest record that points at another file is never replaced.
 
 Read-only against Drive. Writes only manifest.json, and only with --apply.
 
-    python bootstrap.py                    # dry run, current config folder
-    python bootstrap.py --apply            # write the manifest
-    python bootstrap.py --folder-id XXX    # override the config folder
+    python -m tools.bootstrap                    # dry run, current config folder
+    python -m tools.bootstrap --apply            # write the manifest
+    python -m tools.bootstrap --folder-id XXX    # override the config folder
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import re
@@ -38,11 +32,11 @@ import subprocess
 import sys
 
 from pipeline import config as config_mod
-from pipeline.auth import drive_service, docs_service
 from pipeline import format as fmt
+from pipeline.auth import drive_service
 from pipeline.drive import list_docs, read_header
 from pipeline.lock import run_locked
-from pipeline.manifest import Manifest, Entry, COMPLETED
+from pipeline.manifest import COMPLETED, Entry, Manifest
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -107,27 +101,31 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="write manifest.json")
     ap.add_argument("--folder-id", default="", help="override config folder")
     ap.add_argument("--manifest", default="manifest.json")
-    ap.add_argument("--accept-title-matches", action="store_true",
-                    help="also record legacy documents matched only by title")
+    ap.add_argument(
+        "--accept-title-matches",
+        action="store_true",
+        help="also record legacy documents matched only by title",
+    )
     args = ap.parse_args()
 
     cfg = config_mod.load()
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
-        return run_locked(folder_id, f"bootstrap {args.manifest}",
-                          lambda: _bootstrap(args, cfg, folder_id))
+        return run_locked(
+            folder_id, f"bootstrap {args.manifest}", lambda: _bootstrap(args, cfg, folder_id)
+        )
     return _bootstrap(args, cfg, folder_id)
 
 
 def _bootstrap(args, cfg, folder_id) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
     meta = drive.files().get(fileId=folder_id, fields="name").execute()
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} folder: {meta['name']}")
     print(f"          id: {folder_id}\n")
 
     files = list_docs(drive, folder_id)
-    print(f"Found {len(files)} Google Docs.\n")
+    print(f"Found {len(files)} transcript files.\n")
     if not files:
         print("Nothing to bootstrap. An empty manifest is correct for a new folder.")
 
@@ -135,14 +133,13 @@ def _bootstrap(args, cfg, folder_id) -> int:
     matched, duplicates, unparsed, conflicts = 0, [], [], []
     recovered = []
     seen_ids: dict[str, str] = {}
-    title_index: dict[str, str] | None = None   # built lazily, only if needed
+    title_index: dict[str, str] | None = None  # built lazily, only if needed
 
     for i, f in enumerate(files, 1):
         if i % 25 == 0:
             print(f"  ...{i}/{len(files)}")
         try:
-            text = read_header(drive, docs_api, f["id"],
-                               f.get("mimeType", ""), max_chars=0)
+            text = read_header(drive, f["id"], f.get("mimeType", ""), max_chars=0)
         except Exception as exc:
             unparsed.append((f["name"], f"read error: {exc}"))
             continue
@@ -153,17 +150,17 @@ def _bootstrap(args, cfg, folder_id) -> int:
             continue
 
         vid, problem = verified_video_id(fields, body)
-        if problem and not VIDEO_ID_RE.search(fields.get("URL", "")) \
-                and not VALID_ID.fullmatch(fields.get("Video ID", "")):
-            # Header ID is malformed — the original extraction stripped
-            # leading underscores, producing 10-character IDs. Matching the
-            # title against the playlist can suggest the right ID, but a
-            # title is not an identity: two videos can share one.
+        if (
+            problem
+            and not VIDEO_ID_RE.search(fields.get("URL", ""))
+            and not VALID_ID.fullmatch(fields.get("Video ID", ""))
+        ):
+            # Malformed header ID (for example, a stripped leading
+            # underscore). A title match can suggest the right ID, but two
+            # videos can share a title, so it is only a suggestion.
             if title_index is None:
                 print("  (malformed header found; fetching playlist to suggest matches)")
-                title_index = playlist_titles(
-                    cfg.playlist_url, cfg.cookies_from_browser
-                )
+                title_index = playlist_titles(cfg.playlist_url, cfg.cookies_from_browser)
             doc_title = fields.get("Title", "").strip() or f["name"]
             vid = title_index.get(norm_title(doc_title), "")
             if not vid or not body:
@@ -192,21 +189,28 @@ def _bootstrap(args, cfg, folder_id) -> int:
         # The header title, not the filename: the filename carries the
         # extension, and the next run would see that as a rename.
         title = fields.get("Title", "").strip() or re.sub(r"\.(txt|md)$", "", f["name"])
-        manifest.record(Entry(
-            video_id=vid,
-            status=COMPLETED,
-            title=fmt.normalize_title(title),
-            drive_file_id=f["id"],
-            source=kind,
-            word_count=len(body.split()),
-            note="bootstrapped from existing Drive document",
-        ))
+        manifest.record(
+            Entry(
+                video_id=vid,
+                status=COMPLETED,
+                title=fmt.normalize_title(title),
+                drive_file_id=f["id"],
+                source=kind,
+                word_count=len(body.split()),
+                note="bootstrapped from existing Drive document",
+            )
+        )
         matched += 1
 
     print(f"\nMatched to a video ID : {matched}")
-    print(f"  title-only matches  : {len(recovered)} "
-          + ("(recorded, --accept-title-matches)" if args.accept_title_matches
-             else "(suggested only; not recorded)"))
+    print(
+        f"  title-only matches  : {len(recovered)} "
+        + (
+            "(recorded, --accept-title-matches)"
+            if args.accept_title_matches
+            else "(suggested only; not recorded)"
+        )
+    )
     print(f"Kept existing record  : {len(conflicts)}")
     print(f"Could not parse       : {len(unparsed)}")
     print(f"Duplicate video IDs   : {len(duplicates)}")

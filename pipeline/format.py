@@ -1,10 +1,8 @@
 """
-format.py - the canonical transcript format, defined exactly once.
+format.py - the transcript format.
 
-Every write path imports from here: new documents, renames, header
-updates. There is deliberately no second definition, because the two
-defects found while building this both came from format decisions made
-at the write site and repaired downstream.
+Every write path (new documents, renames, header updates) builds its
+text here, so the header layout is defined in one module.
 
 Header:
     Title: ...
@@ -27,22 +25,21 @@ import unicodedata
 
 DELIMITER = "-" * 60
 SOURCE_CAPTIONS = "YouTube captions via yt-dlp"
-SOURCE_ASR = "Whisper large-v3-turbo (no YouTube captions available)"
 
 
 # Download tools substitute fullwidth Unicode homoglyphs for characters
 # that are illegal in filenames, rather than stripping them. Map them back
 # so titles match the source and sort predictably.
 HOMOGLYPHS = {
-    "\uff1a": ":",   # ：
-    "\uff1f": "?",   # ？
-    "\uff0f": "/",   # ／
+    "\uff1a": ":",  # ：
+    "\uff1f": "?",  # ？
+    "\uff0f": "/",  # ／
     "\uff3c": "\\",  # ＼
-    "\uff5c": "|",   # ｜
-    "\uff1c": "<",   # ＜
-    "\uff1e": ">",   # ＞
-    "\uff0a": "*",   # ＊
-    "\uff02": '"',   # ＂
+    "\uff5c": "|",  # ｜
+    "\uff1c": "<",  # ＜
+    "\uff1e": ">",  # ＞
+    "\uff0a": "*",  # ＊
+    "\uff02": '"',  # ＂
 }
 
 WS = re.compile(r"\s+")
@@ -58,7 +55,7 @@ def normalize_title(title: str) -> str:
 
 
 def build_document(title: str, video_id: str, body: str, source: str) -> str:
-    """Assemble the full document text. The only place this is done."""
+    """Assemble the full plain-text document."""
     clean_title = normalize_title(title)
     flowing = WS.sub(" ", body).strip()
     words = len(flowing.split())
@@ -81,20 +78,23 @@ def build_document(title: str, video_id: str, body: str, source: str) -> str:
 FRONT_MATTER = "---"
 
 
+def _q(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
 def build_markdown(title: str, video_id: str, body: str, source: str) -> str:
     """Assemble a Markdown document: front matter, a heading, the body."""
     clean_title = normalize_title(title)
     flowing = WS.sub(" ", body).strip()
     words = len(flowing.split())
-    q = lambda v: json.dumps(v, ensure_ascii=False)
 
     header = [
         FRONT_MATTER,
-        f"Title: {q(clean_title)}",
-        f"Video ID: {q(video_id)}",
-        f"URL: {q('https://www.youtube.com/watch?v=' + video_id)}",
+        f"Title: {_q(clean_title)}",
+        f"Video ID: {_q(video_id)}",
+        f"URL: {_q('https://www.youtube.com/watch?v=' + video_id)}",
         f"Words: {words}",
-        f"Source: {q(source)}",
+        f"Source: {_q(source)}",
         FRONT_MATTER,
         "",
         f"# {clean_title}",
@@ -142,17 +142,17 @@ def split_document(text: str) -> tuple[dict, str]:
             end = lines.index(FRONT_MATTER, 1)
         except ValueError:
             return {}, ""
-        rest = lines[end + 1:]
+        rest = lines[end + 1 :]
         while rest and not rest[0].strip():
             rest.pop(0)
         if rest and rest[0].startswith("# "):
             rest.pop(0)
     else:
         try:
-            end = next(i for i, l in enumerate(lines) if l.startswith(DELIMITER[:20]))
+            end = next(i for i, line in enumerate(lines) if line.startswith(DELIMITER[:20]))
         except StopIteration:
             return {}, ""
-        rest = lines[end + 1:]
+        rest = lines[end + 1 :]
     fields = parse_header(text)
     if not fields.get("Title") and not fields.get("Video ID"):
         return {}, ""
@@ -168,7 +168,7 @@ def split_document(text: str) -> tuple[dict, str]:
 # have to be set together.
 FONT_FAMILY = "Times New Roman"
 FONT_SIZE_PT = 12
-LINE_SPACING = 100      # percent; 100 = single
+LINE_SPACING = 100  # percent; 100 = single
 SPACE_ABOVE_PT = 0
 SPACE_BELOW_PT = 0
 
@@ -178,29 +178,33 @@ def typography_requests(end_index: int) -> list[dict]:
 
     Colour is CLEARED rather than set. Listing a property in the fields
     mask while omitting it from textStyle resets it to the inherited
-    default — so the colour picker shows default black and the highlight
+    default, so the colour picker shows default black and the highlight
     picker shows None, rather than an explicit value that merely looks
     identical. Apps Script cannot do this; the raw API can.
     """
     span = {"startIndex": 1, "endIndex": end_index}
     return [
-        {"updateTextStyle": {
-            "range": span,
-            "textStyle": {
-                "weightedFontFamily": {"fontFamily": FONT_FAMILY},
-                "fontSize": {"magnitude": FONT_SIZE_PT, "unit": "PT"},
-            },
-            # foregroundColor and backgroundColor are named but unset,
-            # which clears them.
-            "fields": "weightedFontFamily,fontSize,foregroundColor,backgroundColor",
-        }},
-        {"updateParagraphStyle": {
-            "range": span,
-            "paragraphStyle": {
-                "lineSpacing": LINE_SPACING,
-                "spaceAbove": {"magnitude": SPACE_ABOVE_PT, "unit": "PT"},
-                "spaceBelow": {"magnitude": SPACE_BELOW_PT, "unit": "PT"},
-            },
-            "fields": "lineSpacing,spaceAbove,spaceBelow",
-        }},
+        {
+            "updateTextStyle": {
+                "range": span,
+                "textStyle": {
+                    "weightedFontFamily": {"fontFamily": FONT_FAMILY},
+                    "fontSize": {"magnitude": FONT_SIZE_PT, "unit": "PT"},
+                },
+                # foregroundColor and backgroundColor are named but unset,
+                # which clears them.
+                "fields": "weightedFontFamily,fontSize,foregroundColor,backgroundColor",
+            }
+        },
+        {
+            "updateParagraphStyle": {
+                "range": span,
+                "paragraphStyle": {
+                    "lineSpacing": LINE_SPACING,
+                    "spaceAbove": {"magnitude": SPACE_ABOVE_PT, "unit": "PT"},
+                    "spaceBelow": {"magnitude": SPACE_BELOW_PT, "unit": "PT"},
+                },
+                "fields": "lineSpacing,spaceAbove,spaceBelow",
+            }
+        },
     ]

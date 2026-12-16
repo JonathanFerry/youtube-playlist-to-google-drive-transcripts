@@ -39,8 +39,8 @@ import html
 import re
 from dataclasses import dataclass, field
 
-WINDOW = 12            # how many recent output lines are compared
-ADJACENT = 0.5         # seconds: cues this close count as adjacent
+WINDOW = 12  # how many recent output lines are compared
+ADJACENT = 0.5  # seconds: cues this close count as adjacent
 MIN_OVERLAP_WORDS = 2  # overlap merges need at least this many shared words
 
 TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")
@@ -60,7 +60,7 @@ class Cue:
     start: float
     end: float
     lines: list[str] = field(default_factory=list)
-    timed: bool = False   # raw text carried inline word timings
+    timed: bool = False  # raw text carried inline word timings
 
 
 def _seconds(h, m, s, ms) -> float:
@@ -109,7 +109,7 @@ def _cue_from_block(block: list[str]) -> Cue | None:
         if m:
             start = _seconds(*m.groups()[:4])
             end = _seconds(*m.groups()[4:])
-            raw = block[i + 1:]
+            raw = block[i + 1 :]
             text = [c for c in (_clean_line(t) for t in raw) if c]
             return Cue(start, end, text, any(TIMING_TAG.search(t) for t in raw))
     return None
@@ -122,7 +122,7 @@ def _words(line: str) -> list[str]:
 
 def _contains(outer: list[str], inner: list[str]) -> bool:
     n = len(inner)
-    return n > 0 and any(outer[i:i + n] == inner for i in range(len(outer) - n + 1))
+    return n > 0 and any(outer[i : i + n] == inner for i in range(len(outer) - n + 1))
 
 
 @dataclass
@@ -142,8 +142,10 @@ def _dedup(cues: list[Cue]) -> list[str]:
             recent = [ln for ln in out[-WINDOW:] if ln.last_end >= cue.start - ADJACENT]
 
             # 1 and 2: already shown, or wholly inside an adjacent line.
-            match = next((ln for ln in reversed(recent)
-                          if ln.words == words or _contains(ln.words, words)), None)
+            match = next(
+                (ln for ln in reversed(recent) if ln.words == words or _contains(ln.words, words)),
+                None,
+            )
             if match is not None:
                 match.last_end = max(match.last_end, cue.end)
                 continue
@@ -177,7 +179,7 @@ def _drop_words(text: str, k: int) -> str:
         if EDGE_PUNCT.sub("", tok.lower()):
             seen += 1
             if seen == k:
-                return " ".join(tokens[i + 1:])
+                return " ".join(tokens[i + 1 :])
     return ""
 
 

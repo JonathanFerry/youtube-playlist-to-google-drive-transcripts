@@ -35,27 +35,33 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import run                                       # noqa: E402
-from pipeline import config, drive as drive_mod, fetch, lock, manifest  # noqa: E402
-from pipeline import format as fmt               # noqa: E402
-from tests.fakes import FakeDrive, FakeDocs      # noqa: E402
-from tools import dedupe                         # noqa: E402
+import run  # noqa: E402
+from pipeline import config, fetch, lock, manifest  # noqa: E402
+from pipeline import drive as drive_mod
+from pipeline import format as fmt  # noqa: E402
+from tests.fakes import FakeDocs, FakeDrive  # noqa: E402
+from tools import dedupe  # noqa: E402
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 
 
 def captions(video_id, *_):
     """Generated rolling captions, a different sentence per video."""
-    words = {A: "rivers carve canyons over millions of years",
-             B: "a second interview that happens to share the title",
-             C: "a third video added later as a google doc"}[video_id].split()
+    words = {
+        A: "rivers carve canyons over millions of years",
+        B: "a second interview that happens to share the title",
+        C: "a third video added later as a google doc",
+    }[video_id].split()
     half = len(words) // 2
     first, second = " ".join(words[:half]), " ".join(words[half:])
     # Auto-captions carry inline word timings; that is how they are recognised.
-    timed = words[0] + "".join(f"<00:00:00.{i}00><c> {w}</c>"
-                               for i, w in enumerate(words[1:half], 1))
-    return ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \n" + timed + "\n\n"
-            "00:00:02.000 --> 00:00:04.000\n" + first + "\n" + second + "\n")
+    timed = words[0] + "".join(
+        f"<00:00:00.{i}00><c> {w}</c>" for i, w in enumerate(words[1:half], 1)
+    )
+    return (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \n" + timed + "\n\n"
+        "00:00:02.000 --> 00:00:04.000\n" + first + "\n" + second + "\n"
+    )
 
 
 def main() -> int:
@@ -89,31 +95,40 @@ def main() -> int:
     print(f"Python {platform.python_version()}, commit {commit()}\n")
 
     # 1 ---------------------------------------------------------------
-    playlist[:] = [fetch.Video(A, "Interview"), fetch.Video(A, "Interview"),
-                   fetch.Video(B, "Interview")]
+    playlist[:] = [
+        fetch.Video(A, "Interview"),
+        fetch.Video(A, "Interview"),
+        fetch.Video(B, "Interview"),
+    ]
     rc = sync()
     files = drive.live()
     print("1. First run: playlist lists A, A, B; A and B are both titled 'Interview'")
     print(f"   exit {rc}; files in Drive: {len(files)}; uploads: {drive.creates}")
     for f in files:
         head, body = fmt.split_document(f["content"])
-        print(f"   {f['name']:15s} Video ID {head['Video ID']}  \"{body[:44]}\"")
+        print(f'   {f["name"]:15s} Video ID {head["Video ID"]}  "{body[:44]}"')
 
     # 2 ---------------------------------------------------------------
     a_file = entries()[A]["drive_file_id"]
     playlist[:] = [fetch.Video(A, "Interview (2019)")]
     before = drive.creates
     rc = sync()
-    with patch.object(sys, "argv", ["dedupe", "--manifest", "demo.json", "--folder-id", "F"]), \
-            redirect_stdout(io.StringIO()) as out:
+    with (
+        patch.object(sys, "argv", ["dedupe", "--manifest", "demo.json", "--folder-id", "F"]),
+        redirect_stdout(io.StringIO()) as out,
+    ):
         dedupe_rc = dedupe.main()
     proposed = next(line for line in out.getvalue().splitlines() if "verified copies" in line)
     print("\n2. Second run: A renamed on YouTube, B removed from the playlist")
-    print(f"   exit {rc}; new uploads: {drive.creates - before}; "
-          f"A's file ID unchanged: {entries()[A]['drive_file_id'] == a_file}; "
-          f"A's file now named: {drive.store[a_file]['name']!r}")
-    print(f"   B still in Drive: {entries()[B]['drive_file_id'] in {f['id'] for f in drive.live()}}; "
-          f"cleanup preview (exit {dedupe_rc}): {proposed.strip()}")
+    print(
+        f"   exit {rc}; new uploads: {drive.creates - before}; "
+        f"A's file ID unchanged: {entries()[A]['drive_file_id'] == a_file}; "
+        f"A's file now named: {drive.store[a_file]['name']!r}"
+    )
+    print(
+        f"   B still in Drive: {entries()[B]['drive_file_id'] in {f['id'] for f in drive.live()}}; "
+        f"cleanup preview (exit {dedupe_rc}): {proposed.strip()}"
+    )
 
     # 3 ---------------------------------------------------------------
     playlist.append(fetch.Video(C, "Added later"))
@@ -125,9 +140,11 @@ def main() -> int:
     done = entries()[C]
     print("\n3. Recovery: C uploads as a Google Doc; styling fails once")
     print(f"   run 1 exit {rc1}: status {pending['status']!r}, file {pending['drive_file_id']}")
-    print(f"   run 2 exit {rc2}: status {done['status']!r}, file {done['drive_file_id']}; "
-          f"uploads for C: {drive.creates - before}; styled: "
-          f"{[fid for fid, _ in docs.batches]}")
+    print(
+        f"   run 2 exit {rc2}: status {done['status']!r}, file {done['drive_file_id']}; "
+        f"uploads for C: {drive.creates - before}; styled: "
+        f"{[fid for fid, _ in docs.batches]}"
+    )
 
     for p in patches:
         p.stop()
@@ -137,8 +154,13 @@ def main() -> int:
 
 def commit() -> str:
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
-                              capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
 

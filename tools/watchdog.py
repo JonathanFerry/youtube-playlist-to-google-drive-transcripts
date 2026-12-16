@@ -22,41 +22,35 @@ state directory (pipeline/paths.py); the desktop notification and speech are mac
 skipped quietly elsewhere.
 """
 
-
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import argparse
+import shlex
 import subprocess
 import time
 from datetime import datetime
-from pathlib import Path
 
 from pipeline.paths import STATE_DIR
+from tools.status import WORKER
+
+# Any supervisor command line, not only one started with --apply.
+ANY_SUPERVISOR = "run_queue.py|yt2drive queue"
 
 STALL_MINUTES = 20
+LOG_DIR = STATE_DIR / "logs"
 
 
 def alive(pattern: str) -> bool:
-    return bool(subprocess.run(["pgrep", "-f", pattern],
-                               capture_output=True, text=True).stdout.strip())
+    return bool(
+        subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.strip()
+    )
 
 
 def alert(title: str, message: str, speak: str) -> None:
-    """Raise an alert through several channels, none of which can be
-    silently lost.
+    """Alert through a marker file, the log, a notification and speech.
 
-    Audio alone is not enough: an alert fired correctly and went unnoticed
-    because the machine's output volume was zero, so both the notification
-    sound and the spoken message were silent. A banner can also be
-    suppressed by Focus, or simply missed while away from the desk.
-
-    So: a marker file that persists until deleted, the log, a notification,
-    and speech. The marker is the one that survives everything.
+    Sound and banners can be muted or missed, so ALERT.txt in the state
+    directory is written first and stays until deleted.
     """
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{stamp}] {title}: {message}"
@@ -70,10 +64,22 @@ def alert(title: str, message: str, speak: str) -> None:
         pass
 
     try:
-        subprocess.run([
-            "osascript", "-e",
-            f'display notification "{message}" with title "{title}" sound name "Basso"'
-        ], capture_output=True, timeout=10)
+        subprocess.run(
+            [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title (item 2 of argv) "
+                'sound name "Basso"',
+                "-e",
+                "end run",
+                message,
+                title,
+            ],
+            capture_output=True,
+            timeout=10,
+        )
         subprocess.run(["say", speak], capture_output=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         # Notification and speech are conveniences; the marker file
@@ -84,6 +90,7 @@ def alert(title: str, message: str, speak: str) -> None:
 def newest_manifest_age() -> float:
     """Minutes since any manifest was last written."""
     from tools.status import manifest_paths
+
     files = manifest_paths()
     if not files:
         return 0.0
@@ -93,29 +100,38 @@ def newest_manifest_age() -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--interval", type=int, default=120,
-                    help="seconds between checks (default 120)")
-    ap.add_argument("--stall", type=int, default=STALL_MINUTES,
-                    help="minutes without a manifest write before alerting")
+    ap.add_argument(
+        "--interval", type=int, default=120, help="seconds between checks (default 120)"
+    )
+    ap.add_argument(
+        "--stall",
+        type=int,
+        default=STALL_MINUTES,
+        help="minutes without a manifest write before alerting",
+    )
     args = ap.parse_args()
 
-    print(f"watchdog started {datetime.now():%H:%M:%S} — checking every "
-          f"{args.interval}s, stall threshold {args.stall} min")
+    print(
+        f"watchdog started {datetime.now():%H:%M:%S} — checking every "
+        f"{args.interval}s, stall threshold {args.stall} min"
+    )
     print("Ctrl-C stops watching. The runs are unaffected.\n", flush=True)
 
     warned = set()
     try:
         while True:
-            worker = alive("run.py --apply")
-            supervisor = alive("run_queue.py")
+            worker = alive(WORKER)
+            supervisor = alive(ANY_SUPERVISOR)
             age = newest_manifest_age()
             stamp = datetime.now().strftime("%H:%M:%S")
 
             if not worker and not supervisor:
                 if "done" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          "All processes stopped — finished or crashed",
-                          "transcript pipeline has stopped")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        "All processes stopped — finished or crashed",
+                        "transcript pipeline has stopped",
+                    )
                     warned.add("done")
                     print("  check: python -m tools.status", flush=True)
                 time.sleep(args.interval)
@@ -123,29 +139,40 @@ def main() -> int:
 
             if worker and not supervisor:
                 if "chain" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          "Supervisor died — nothing will run after this job",
-                          "supervisor died. the queue is broken")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        "Supervisor died — nothing will run after this job",
+                        "supervisor died. the queue is broken",
+                    )
                     warned.add("chain")
-                    print("  re-arm: nohup python -u run_queue.py "
-                          "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
-                          "| head -1) > /tmp/queue_next.log 2>&1 &", flush=True)
+                    print(
+                        f"  re-arm: mkdir -p {shlex.quote(str(LOG_DIR))} && "
+                        "nohup python -u run_queue.py "
+                        "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
+                        f"| head -1) > {shlex.quote(str(LOG_DIR / 'queue_next.log'))} 2>&1 &",
+                        flush=True,
+                    )
             else:
                 warned.discard("chain")
 
             if worker and age > args.stall:
                 if "stall" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          f"No manifest write for {age:.0f} minutes — possibly hung",
-                          "the run appears to be stalled")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        f"No manifest write for {age:.0f} minutes — possibly hung",
+                        "the run appears to be stalled",
+                    )
                     warned.add("stall")
             elif age < args.stall / 2:
                 warned.discard("stall")
 
             state = "ok" if (worker and supervisor) else "DEGRADED"
-            print(f"[{stamp}] {state}  worker={'y' if worker else 'n'} "
-                  f"supervisor={'y' if supervisor else 'n'} "
-                  f"last write {age:.0f} min ago", flush=True)
+            print(
+                f"[{stamp}] {state}  worker={'y' if worker else 'n'} "
+                f"supervisor={'y' if supervisor else 'n'} "
+                f"last write {age:.0f} min ago",
+                flush=True,
+            )
 
             time.sleep(args.interval)
     except KeyboardInterrupt:

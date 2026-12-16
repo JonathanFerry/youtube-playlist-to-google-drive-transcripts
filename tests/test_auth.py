@@ -1,0 +1,135 @@
+"""Account profiles, tokens and the auth check."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import run
+from pipeline import auth, config
+from tests.support import (
+    A,
+    Base,
+    MockedServices,
+    txt,
+)
+from tools import (
+    check_auth,
+)
+
+
+class TokenScopes(unittest.TestCase):
+    """A token granted the older, larger scope set refreshes without consent."""
+
+    def test_existing_token_refreshes_without_a_new_consent(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        old_scopes = auth.SCOPES + ["https://www.googleapis.com/auth/drive.metadata.readonly"]
+        token = root / "token.json"
+        token.write_text(
+            json.dumps(
+                {
+                    "token": "old",
+                    "refresh_token": "r",
+                    "client_id": "c",
+                    "client_secret": "s",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "scopes": old_scopes,
+                    "expiry": "2020-01-01T00:00:00Z",
+                }
+            )
+        )
+        sent = []
+
+        def transport(url, method="GET", body=None, headers=None, **_):
+            sent.append(body)
+            return NS(
+                status=200,
+                headers={},
+                data=json.dumps(
+                    {"access_token": "new", "expires_in": 3600, "scope": " ".join(old_scopes)}
+                ).encode(),
+            )
+
+        self.enterContext(patch.object(auth, "_TOKEN_PATH", token))
+        self.enterContext(patch.object(auth, "_profile", "default"))
+        self.enterContext(patch.object(auth, "Request", return_value=transport))
+        self.enterContext(
+            patch.object(auth, "InstalledAppFlow", side_effect=AssertionError("consent prompt"))
+        )
+        creds = auth.get_credentials()
+        self.assertEqual(creds.token, "new")
+        self.assertEqual(len(sent), 1)
+        from urllib.parse import parse_qs
+
+        scope = parse_qs(sent[0].decode())["scope"][0]
+        self.assertEqual(sorted(scope.split()), sorted(old_scopes))
+        self.assertEqual(json.loads(token.read_text())["token"], "new")
+
+
+class Identity(Base):
+    """A run that expects one email refuses a token for another."""
+
+    def test_wrong_signed_in_account_refuses_before_writing(self):
+        cfg = config.Config(
+            "p", "", "F", "txt", "work", False, True, 60, account_email="someone.else@example.com"
+        )
+        args = NS(manifest="m.json", limit=0, apply=True)
+        with (
+            patch.object(run, "drive_service", return_value=self.drive),
+            patch.object(run, "docs_service", return_value=self.docs),
+            patch.object(run.fetch, "playlist") as listing,
+        ):
+            rc = run._run(args, cfg, False)
+        self.assertEqual(rc, 1)
+        listing.assert_not_called()
+        self.assertEqual(self.drive.creates, 0)
+        self.assertIn("REFUSING", self.out.getvalue())
+
+    def test_profile_names_are_checked(self):
+        for name in ("../x", "a b", ""):
+            with self.subTest(name):
+                if name:
+                    with self.assertRaises(SystemExit):
+                        auth.set_profile(name)
+        auth._profile = None
+
+
+class AuthCheck(Base):
+    """Say what was checked and what was skipped."""
+
+    def run_check(self, email=""):
+
+        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60, account_email=email)
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(check_auth, "drive_service", return_value=self.drive),
+            patch.object(check_auth, "docs_service", return_value=self.docs),
+            patch.object(sys, "argv", ["check_auth"]),
+        ):
+            rc = check_auth.main()
+        auth._profile = None
+        return rc
+
+    def test_skips_are_reported_not_passed(self):
+        self.drive.add("One.txt", txt("One", A))
+        self.assertEqual(self.run_check(), 0)
+        self.assertIn("skipped  Docs API read", self.out.getvalue())
+        self.assertIn("2 skipped", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_wrong_account_fails(self):
+        self.assertEqual(self.run_check("other@example.com"), 1)
+
+
+class ProfileConfig(MockedServices):
+    """Profile names read from config.toml."""
+
+    def test_bad_profile_config_stops(self):
+        self.cfgfile.write_text("[auth\n", encoding="utf-8")
+        with self.assertRaises((ValueError, SystemExit)):
+            auth._profile_from_config()

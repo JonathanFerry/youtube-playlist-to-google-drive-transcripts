@@ -1,0 +1,59 @@
+"""The transcript header and Markdown front matter."""
+
+from __future__ import annotations
+
+import pytest
+
+from pipeline import format as fmt
+
+TRICKY = 'Debate: Is "X" a #1 Problem? | Part 2'
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("A_B test", "A_B test"),
+        ("A：B", "A:B"),
+        ("  a   b  ", "a b"),
+        ("Episode 5_", "Episode 5_"),
+    ],
+)
+def test_normalize_title(raw, expected):
+    assert fmt.normalize_title(raw) == expected
+
+
+def test_empty_body_still_has_a_header():
+    assert "Words: 0" in fmt.build_document("T", "abc12345678", "", "src")
+
+
+def test_markdown_round_trips():
+    md = fmt.build_markdown(TRICKY, "-a_b1234567", "one  two\nthree", fmt.SOURCE_CAPTIONS)
+    assert md.startswith("---\nTitle: ")
+    assert f"\n# {TRICKY}\n" in md
+    hdr = fmt.parse_header(md)
+    assert hdr["Title"] == TRICKY
+    assert hdr["Video ID"] == "-a_b1234567"
+    assert hdr["Words"] == "3"
+    assert fmt.split_document(md)[1] == "one two three"
+
+
+def test_front_matter_is_valid_yaml():
+    yaml = pytest.importorskip("yaml")
+    md = fmt.build_markdown(TRICKY, "-a_b1234567", "body", fmt.SOURCE_CAPTIONS)
+    fm = yaml.safe_load(md.split("---\n")[1])
+    assert fm["Title"] == TRICKY
+    assert fm["Video ID"] == "-a_b1234567"
+
+
+def test_text_document_converts_to_markdown_without_loss():
+    txt = fmt.build_document(TRICKY, "abc12345678", "alpha beta: gamma", fmt.SOURCE_CAPTIONS)
+    fields, body = fmt.split_document(txt)
+    assert body == "alpha beta: gamma"
+    assert fields["Video ID"] == "abc12345678"
+    assert fields["Title"] == TRICKY
+    conv = fmt.build_markdown(fields["Title"], fields["Video ID"], body, fields["Source"])
+    assert fmt.parse_header(conv)["Words"] == fields["Words"]
+
+
+def test_unrecognised_text_is_not_a_transcript():
+    assert fmt.split_document("just some words") == ({}, "")

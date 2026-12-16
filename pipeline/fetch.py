@@ -14,6 +14,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from pipeline import log as plog
+
+log = plog.get("fetch")
+
 TIMEOUT = 300
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
@@ -35,11 +39,8 @@ class NoCaptions(Exception):
 class RateLimited(Exception):
     """YouTube is throttling. Says nothing about the video itself.
 
-    Distinct from Unavailable because it is transient and the video is
-    fine. Conflating the two is actively harmful over a long run: a
-    sustained throttle would mark hundreds of good videos unavailable,
-    and since 'unavailable' is a legitimate per-video outcome it would
-    never trip the circuit breaker.
+    Kept apart from Unavailable because it is transient: it counts as a
+    failure for the circuit breaker, while 'unavailable' does not.
     """
 
 
@@ -84,12 +85,16 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     and the difference matters.
     """
     cmd = _base_cmd(cookies_browser) + [
-        "--flat-playlist", "--print", "%(id)s\t%(title)s", "--", url,
+        "--flat-playlist",
+        "--print",
+        "%(id)s\t%(title)s",
+        "--",
+        url,
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s")
+        raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s") from None
 
     videos, bad_ids = [], 0
     for line in proc.stdout.splitlines():
@@ -100,13 +105,12 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
                 continue
             videos.append(Video(vid.strip(), title.strip()))
     if bad_ids:
-        print(f"  skipped {bad_ids} playlist entries without a valid video ID")
+        log.warning(f"  skipped {bad_ids} playlist entries without a valid video ID")
 
     if proc.returncode != 0 and videos:
         raise PlaylistIncomplete(
             f"yt-dlp exited {proc.returncode} after listing {len(videos)} videos; "
-            "the list may be incomplete, so nothing was changed.\n"
-            + proc.stderr.strip()[-400:]
+            "the list may be incomplete, so nothing was changed.\n" + proc.stderr.strip()[-400:]
         )
     if not videos:
         raise Unavailable(
@@ -179,16 +183,21 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         # downloads fine, so it goes before "en" too.
         cmd = _base_cmd(cookies_browser) + [
             "--skip-download",
-            "--write-sub", "--write-auto-sub",
-            "--sub-lang", "en-orig,en-US,en",
-            "--sub-format", "vtt",
-            "-o", str(tmpdir / "%(id)s"),
-            "--", url,
+            "--write-sub",
+            "--write-auto-sub",
+            "--sub-lang",
+            "en-orig,en-US,en",
+            "--sub-format",
+            "vtt",
+            "-o",
+            str(tmpdir / "%(id)s"),
+            "--",
+            url,
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s")
+            raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 
         files = sorted(tmpdir.glob("*.vtt"))
         if not files:

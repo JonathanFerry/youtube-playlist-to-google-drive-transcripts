@@ -1,4 +1,4 @@
-# jobs.toml — playlists to process in series.
+# jobs.toml: playlists to process in series.
 #
 # Copy to jobs.toml and edit. jobs.toml is gitignored; this file is not,
 # so keep real identifiers out of it.

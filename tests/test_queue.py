@@ -1,0 +1,162 @@
+"""run_queue: settings per job, checked up front, never written to disk."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import run
+import run_queue
+from pipeline import lock
+from tests.support import (
+    BASE_CFG,
+    MOCK_CFG,
+    PLAYLIST,
+    Base,
+    MockedServices,
+)
+
+
+class Queue(Base):
+    """Settings per job, never written to disk."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfgfile = self.root / "config.toml"
+        self.cfgfile.write_text(BASE_CFG, encoding="utf-8")
+        self.original = self.cfgfile.read_bytes()
+        self.enterContext(patch.object(run_queue, "CONFIG_DIR", self.root))
+        self.enterContext(patch.object(run_queue, "STATE_DIR", self.root))
+        self.jobs = self.root / "jobs.toml"
+        self.enterContext(patch.object(run_queue, "JOBS_PATH", self.jobs))
+
+    def run_children(self, jobs_text, returncodes=None, extra=()):
+        self.jobs.write_text(jobs_text.replace("{P}", PLAYLIST), encoding="utf-8")
+        seen, codes = [], list(returncodes or [])
+
+        def child(cmd, *a, **kw):
+            args = run.argparse.ArgumentParser()
+            for opt in (
+                "--manifest",
+                "--account",
+                "--account-email",
+                "--playlist-url",
+                "--folder-id",
+                "--file-format",
+            ):
+                args.add_argument(opt)
+            args.add_argument("--apply", action="store_true")
+            ns, _ = args.parse_known_args(cmd[3:])
+            seen.append(ns)
+            return NS(returncode=codes.pop(0) if codes else 0)
+
+        with patch.object(run_queue.subprocess, "run", side_effect=child):
+            rc = self.cli(run_queue, "--apply", *extra)
+        return rc, seen
+
+    def test_work_home_work(self):
+        rc, seen = self.run_children(
+            '[[job]]\nname = "One"\naccount = "work"\nemail = "w@example.com"\n'
+            'folder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n'
+            '[[job]]\nname = "Three"\naccount = "work"\nfolder_id = "FOLDER0003"\nplaylist_url = "{P}3"\n'
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            [(s.account, s.account_email, s.folder_id, s.manifest, s.file_format) for s in seen],
+            [
+                ("work", "w@example.com", "FOLDER0001", "one.json", "md"),
+                ("home", "me@example.com", "FOLDER0002", "two.json", "md"),
+                ("work", None, "FOLDER0003", "three.json", "md"),
+            ],
+        )
+        self.assertEqual(self.cfgfile.read_bytes(), self.original)
+
+    def test_config_unchanged_after_a_failed_job(self):
+        rc, seen = self.run_children(
+            '[[job]]\nname = "One"\naccount = "work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n',
+            [2],
+        )
+        self.assertEqual((rc, len(seen)), (2, 1))
+        self.assertEqual(self.cfgfile.read_bytes(), self.original)
+
+    def test_partial_job_does_not_stop_the_queue(self):
+        rc, seen = self.run_children(
+            '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n',
+            [4, 0],
+        )
+        self.assertEqual((rc, len(seen)), (4, 2))
+
+    def test_bad_jobs_are_refused_before_any_run(self):
+        bad = {
+            "duplicate name": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+            '[[job]]\nname = "one"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}"\n',
+            "shared folder": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "token name": '[[job]]\nname = "token-work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "path in name": '[[job]]\nname = "../x"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "missing folder": '[[job]]\nname = "One"\nplaylist_url = "{P}"\n',
+            "unknown key": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+            "delete_removed = true\n",
+            "folder path": '[[job]]\nname = "One"\nfolder_id = "../FOLDER0001"\nplaylist_url = "{P}"\n',
+            "option as url": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\n'
+            'playlist_url = "--exec=touch x"\n',
+        }
+        for label, text in bad.items():
+            with self.subTest(label):
+                rc, seen = self.run_children(text)
+                self.assertNotIn(rc, (0, None))
+                self.assertEqual(seen, [])
+
+    @unittest.skipIf(sys.platform == "win32", "--wait-for-pid is POSIX only")
+    def test_wait_for_pid_waits_for_another_users_process(self):
+        probes = [PermissionError(), PermissionError(), ProcessLookupError()]
+        with (
+            patch.object(lock.os, "kill", side_effect=probes) as kill,
+            patch.object(run_queue.time, "sleep") as sleep,
+        ):
+            rc, seen = self.run_children(
+                '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+                extra=("--wait-for-pid", "4242"),
+            )
+        self.assertEqual((rc, len(seen)), (0, 1))
+        self.assertEqual(kill.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_malformed_config_stops_the_queue(self):
+        self.cfgfile.write_text("[auth\n", encoding="utf-8")
+        rc, seen = self.run_children(
+            '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+        )
+        self.assertNotIn(rc, (0, None))
+        self.assertEqual(seen, [])
+
+
+class QueueSettings(MockedServices):
+    """Job settings travel on the child's command line."""
+
+    def test_job_settings_stay_local(self):
+        job = {"name": "A", "account": "work", "playlist_url": "one", "folder_id": "F1"}
+        with patch.object(run_queue.subprocess, "run", return_value=NS(returncode=0)):
+            run_queue.run_job(job, 1, 1)
+        self.assertEqual(self.cfgfile.read_text(), MOCK_CFG)
+
+    def test_queue_profile_does_not_carry_over(self):
+        seen = []
+
+        def child(cmd, *args, **kwargs):
+            # Settings travel on the child's command line; config.toml is
+            # never rewritten.
+            seen.append(cmd[cmd.index("--account") + 1])
+            return NS(returncode=0)
+
+        with patch.object(run_queue.subprocess, "run", side_effect=child):
+            run_queue.run_job(
+                dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2
+            )
+            run_queue.run_job(dict(name="B", playlist_url="two", folder_id="F2"), 2, 2)
+        self.assertEqual(seen, ["work", "home"])

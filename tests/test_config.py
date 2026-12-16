@@ -1,0 +1,111 @@
+"""Configuration values and where configuration and state are kept."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pipeline import config, paths
+from tests.support import (
+    BASE_CFG,
+    MOCK_CFG,
+    Base,
+    MockedServices,
+)
+
+
+class ConfigValues(Base):
+    def load(self, extra, **overrides):
+        path = self.root / "c.toml"
+        path.write_text(BASE_CFG.replace("sync_renames = true\n", "") + extra, encoding="utf-8")
+        return config.load(path, **overrides)
+
+    def test_real_booleans_load(self):
+        self.assertFalse(self.load("").delete_removed)
+        self.assertTrue(self.load("").sync_renames)
+        self.assertFalse(self.load("sync_renames = false\n").sync_renames)
+
+    def test_bad_values_stop(self):
+        for extra in (
+            'rate_limit_per_minute = "20"\n',
+            "rate_limit_per_minute = 0\n",
+            "rate_limit_per_minute = true\n",
+            "delete_removed = true\n",
+            'delete_removed = "no"\n',
+        ):
+            with self.subTest(extra), self.assertRaises(SystemExit):
+                self.load(extra)
+
+    def test_identifiers_are_checked(self):
+        for extra in (
+            {"folder_id": "../x"},
+            {"folder_id": "x' or name contains '"},
+            {"playlist_url": "--exec=x"},
+            {"playlist_url": "https://example.com/playlist?list=PL1"},
+        ):
+            with self.subTest(extra), self.assertRaises(SystemExit):
+                self.load("", **extra)
+
+    def test_real_identifiers_pass(self):
+        for url in (
+            "https://www.youtube.com/playlist?list=PLx_y-1",
+            "https://youtube.com/playlist?list=PLx&si=abc",
+            "https://m.youtube.com/watch?v=aBcDeFgHiJk&list=PLx&index=2",
+            "https://music.youtube.com/playlist?list=OLAKx",
+        ):
+            with self.subTest(url):
+                self.assertEqual(self.load("", playlist_url=url).playlist_url, url)
+        fid = "1AbC-dEf_GhIjKlMnOpQrStUvWxYz0123"
+        self.assertEqual(self.load("", folder_id=fid).folder_id, fid)
+
+    def test_overrides_do_not_touch_the_file(self):
+        path = self.root / "c.toml"
+        path.write_text(BASE_CFG, encoding="utf-8")
+        cfg = config.load(path, account="work", folder_id="OTHERFOLDER")
+        self.assertEqual((cfg.account, cfg.folder_id), ("work", "OTHERFOLDER"))
+        self.assertEqual(path.read_text(encoding="utf-8"), BASE_CFG)
+
+
+class Paths(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", {"YT2DRIVE_HOME": ""}))
+
+    def test_existing_setup_in_the_checkout_keeps_working(self):
+
+        for name in ("config.toml", "credentials.json", "token-work.json", "manifest.json"):
+            with self.subTest(name):
+                (self.repo / name).write_text("x")
+                self.assertEqual(paths.resolve(self.repo), (self.repo, self.repo))
+                (self.repo / name).unlink()
+
+    def test_new_install_uses_the_user_directories(self):
+
+        config_dir, state_dir = paths.resolve(self.repo)
+        self.assertNotEqual(config_dir, self.repo)
+        self.assertEqual(config_dir.name, paths.APP)
+        self.assertEqual(state_dir.name, paths.APP)
+
+    def test_environment_variable_wins(self):
+
+        (self.repo / "config.toml").write_text("x")
+        home = self.repo / "elsewhere"
+        with patch.dict("os.environ", {"YT2DRIVE_HOME": str(home)}):
+            self.assertEqual(paths.resolve(self.repo), (home, home))
+
+    def test_token_directory_is_private(self):
+
+        target = self.repo / "a" / "b"
+        paths.ensure_dir(target, private=True)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+
+
+class ConfigFile(MockedServices):
+    """config.toml parsing."""
+
+    def test_quoted_false_is_rejected(self):
+        self.cfgfile.write_text(MOCK_CFG + 'sync_renames = "false"\n', encoding="utf-8")
+        with self.assertRaises((ValueError, SystemExit, TypeError)):
+            config.load(self.cfgfile)

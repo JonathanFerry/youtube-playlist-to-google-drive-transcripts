@@ -8,6 +8,7 @@ checked against the real format without any real transcript.
 
     python tests/data/make_rolling.py   # rewrites tests/data/rolling_*.vtt
 """
+
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,10 +30,13 @@ def rolling(lines, words_per_sec=2.5):
         for w in words[1:]:
             wt += 1 / words_per_sec
             tagged += f"<{ts(wt)}><c> {w}</c>"
-        out += [f"{ts(t)} --> {ts(t + dur)} align:start position:0%",
-                prev if prev else " ", tagged, ""]
-        out += [f"{ts(t + dur)} --> {ts(t + dur + 0.01)} align:start position:0%",
-                line, " ", ""]
+        out += [
+            f"{ts(t)} --> {ts(t + dur)} align:start position:0%",
+            prev if prev else " ",
+            tagged,
+            "",
+        ]
+        out += [f"{ts(t + dur)} --> {ts(t + dur + 0.01)} align:start position:0%", line, " ", ""]
         t, prev = t + dur + 0.01, line
     return "\n".join(out) + "\n"
 

@@ -3,8 +3,7 @@ message: "If you use or build on this software, please cite it as below."
 title: "youtube-playlist-to-google-drive-transcripts"
 abstract: >-
   Mirrors a YouTube playlist into Google Drive as searchable transcript documents.
-  Incremental, resumable, and never deletes. Specified and QA'd by Jonathan Ferry;
-  built with Claude Code.
+  Incremental, resumable, and never deletes.
 type: software
 authors:
   - family-names: Ferry

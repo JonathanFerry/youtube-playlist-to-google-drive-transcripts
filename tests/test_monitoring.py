@@ -1,0 +1,194 @@
+"""tools.status, tools.watchdog, folder-lock discovery and log verbosity."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+import time
+from contextlib import redirect_stdout
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import pytest
+
+import run_queue
+from pipeline import lock
+from pipeline import log as plog
+from tools import status, watchdog
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch):
+    monkeypatch.setattr(status, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(lock, "LOCK_DIR", tmp_path / ".locks")
+    monkeypatch.setattr(watchdog, "STATE_DIR", tmp_path)
+    (tmp_path / ".locks").mkdir()
+    return tmp_path
+
+
+def write_lock(state, name, pid, label):
+    (state / ".locks" / f"{name}.lock").write_text(
+        json.dumps({"pid": pid, "label": label, "started": "2026-12-16T10:00:00+00:00"})
+    )
+
+
+def test_held_locks_lists_only_live_processes(state):
+    write_lock(state, "LIVEFOLDER01", os.getpid(), "alpha.json")
+    write_lock(state, "DEADFOLDER01", 999999, "beta.json")
+    (state / ".locks" / "BROKEN00001.lock").write_text("not json")
+    with patch.object(lock, "_pid_alive", side_effect=lambda pid: pid == os.getpid()):
+        held = lock.held_locks()
+    assert [h["label"] for h in held] == ["alpha.json"]
+
+
+def test_status_shows_locks_and_the_active_manifest(state):
+    write_lock(state, "LIVEFOLDER01", os.getpid(), "alpha.json")
+    (state / "alpha.json").write_text(
+        json.dumps(
+            {
+                "entry_count": 2,
+                "updated_at": "2026-12-16T10:11:12+00:00",
+                "entries": {"a": {"status": "completed"}, "b": {"status": "failed"}},
+            }
+        )
+    )
+    logs = state / "logs"
+    logs.mkdir()
+    (logs / "queue.log").write_text("[1/4] One\n[3/4] Three\n")
+    with (
+        patch.object(status, "running", side_effect=lambda p: "123" if "run.py" in p else None),
+        patch.object(status, "current_manifest", return_value=""),
+        patch.object(status, "manifest_paths", return_value=[state / "alpha.json"]),
+        redirect_stdout(io.StringIO()) as out,
+    ):
+        status.snapshot()
+    text = out.getvalue()
+    assert "worker      running  alpha.json" in text
+    assert "nothing will start after it" in text
+    assert "FOLDER LOCKS" in text and "alpha.json" in text
+    assert "alpha              2 seen       1 ok (50.0%)" in text
+    assert "failed=1" in text
+    assert "CURRENT JOB   3/4 (75%)   [queue.log]" in text
+
+
+def test_status_ignores_tmp_logs_from_other_users(state, tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("tmp")
+    mine, theirs = tmp / "queue_a.log", tmp / "queue_b.log"
+    mine.write_text("x")
+    theirs.write_text("x")
+    real_stat = os.stat
+
+    class Fake:
+        def __init__(self, p):
+            self.p = p
+
+        def glob(self, pattern):
+            return [mine, theirs]
+
+    def owner(path, *a, **k):
+        st = real_stat(path, *a, **k)
+        if str(path) == str(theirs):
+            return os.stat_result((st.st_mode, 0, 0, 0, os.getuid() + 1, *st[5:]))
+        return st
+
+    with patch.object(status, "Path", Fake), patch("pathlib.Path.stat", lambda p: owner(p)):
+        found = status.run_logs()
+    assert mine in found and theirs not in found
+
+
+def test_log_position():
+    assert status.log_position(status.Path("/nonexistent/queue.log")) == ""
+
+
+def test_watchdog_alert_passes_text_as_arguments(state):
+    calls = []
+    with (
+        patch.object(watchdog.subprocess, "run", side_effect=lambda cmd, **k: calls.append(cmd)),
+        redirect_stdout(io.StringIO()),
+    ):
+        watchdog.alert('Title "x"', 'Message "y"', "spoken")
+    osascript = calls[0]
+    assert osascript[-2:] == ['Message "y"', 'Title "x"']
+    assert all('"y"' not in part for part in osascript[:-2])
+    assert "Message" in (state / "ALERT.txt").read_text()
+
+
+def test_watchdog_reports_a_broken_chain_once(state):
+    ticks = iter([None, KeyboardInterrupt()])
+
+    def sleep(_):
+        nxt = next(ticks)
+        if nxt:
+            raise nxt
+
+    with (
+        patch.object(watchdog, "alive", side_effect=lambda p: "run.py" in p),
+        patch.object(watchdog, "newest_manifest_age", return_value=1.0),
+        patch.object(watchdog.time, "sleep", sleep),
+        patch.object(watchdog, "alert") as alert,
+        patch("sys.argv", ["watchdog", "--interval", "1"]),
+        redirect_stdout(io.StringIO()) as out,
+    ):
+        assert watchdog.main() == 0
+    assert alert.call_count == 1
+    assert "Supervisor died" in alert.call_args.args[1]
+    assert "re-arm:" in out.getvalue() and "/tmp/" not in out.getvalue()
+
+
+def test_watchdog_alerts_when_everything_stops(state):
+    with (
+        patch.object(watchdog, "alive", return_value=False),
+        patch.object(watchdog, "newest_manifest_age", return_value=0.0),
+        patch.object(watchdog.time, "sleep", side_effect=KeyboardInterrupt),
+        patch.object(watchdog, "alert") as alert,
+        patch("sys.argv", ["watchdog"]),
+        redirect_stdout(io.StringIO()),
+    ):
+        watchdog.main()
+    assert "All processes stopped" in alert.call_args.args[1]
+
+
+@pytest.fixture
+def restore_level():
+    yield
+    plog.configure()
+
+
+@pytest.mark.parametrize(
+    ("flags", "shown"),
+    [
+        ((False, False), ["info", "warning"]),
+        ((False, True), ["warning"]),
+        ((True, False), ["debug", "info", "warning"]),
+    ],
+)
+def test_verbosity(flags, shown, restore_level):
+    plog.configure(*flags)
+    log = plog.get("test")
+    with redirect_stdout(io.StringIO()) as out:
+        log.debug("debug")
+        log.info("info")
+        log.warning("warning")
+    assert out.getvalue().split() == shown
+
+
+def test_default_level_is_info():
+    assert plog.get().getEffectiveLevel() == logging.INFO
+
+
+def test_queue_passes_verbosity_to_each_job():
+    base = NS(account="home", account_email="", file_format="txt")
+    job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
+    cmd = run_queue.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
+    assert cmd[2:4] == ["run.py", "--apply"] and cmd[-1] == "--quiet"
+    assert run_queue.child_command(job, base)[-1] != "--quiet"
+
+
+def test_newest_manifest_age(state):
+    p = state / "m.json"
+    p.write_text("{}")
+    os.utime(p, (time.time() - 600, time.time() - 600))
+    with patch("tools.status.manifest_paths", return_value=[p]):
+        assert 9 < watchdog.newest_manifest_age() < 11

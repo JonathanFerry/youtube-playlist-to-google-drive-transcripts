@@ -11,7 +11,7 @@ and safe as file names, and two jobs may not share a destination folder.
 
 A job that stops early stops the QUEUE, not just itself. run.py exits 2
 when its circuit breaker trips or quota runs out, and that almost always
-means something systemic — expired credentials, exhausted quota, no
+means something systemic: expired credentials, exhausted quota, no
 network. Continuing would burn through the remaining playlists producing
 the same failure thousands of times. A job that finishes with a few
 failed items (exit 4) does not stop the queue; it is reported.
@@ -34,18 +34,22 @@ from pathlib import Path
 
 from pipeline import config as config_mod
 from pipeline import lock, paths
+from pipeline import log as plog
 
-BASE = Path(__file__).resolve().parent      # where run.py is
+log = plog.get("queue")
+
+BASE = Path(__file__).resolve().parent  # where run.py is
 CONFIG_DIR, STATE_DIR = paths.CONFIG_DIR, paths.STATE_DIR
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-# A manifest is <name>.json in the checkout. These names would collide
-# with the default manifest or with credential and config files.
+# A manifest is <name>.json in the state directory. These names would
+# collide with the default manifest, an existing manifest, or credential
+# and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-EXIT_PARTIAL = 4   # run.py: finished, some items failed (retryable)
+EXIT_PARTIAL = 4  # run.py: finished, some items failed (retryable)
 
 
 def load_jobs() -> list[dict]:
@@ -77,17 +81,22 @@ def validate_jobs(jobs: list[dict]) -> None:
         if not JOB_NAME.fullmatch(name) or RESERVED.match(name.lower()):
             raise SystemExit(f"{where}: name {name!r} cannot be used as a manifest name")
         if name.lower() in names:
-            raise SystemExit(f"{where}: name {name!r} repeats {names[name.lower()]!r} "
-                             "(names are case-insensitive: they become manifest files)")
+            raise SystemExit(
+                f"{where}: name {name!r} repeats {names[name.lower()]!r} "
+                "(names are case-insensitive: they become manifest files)"
+            )
         names[name.lower()] = name
         folder = job["folder_id"].strip()
-        problem = (config_mod.folder_id_problem(folder)
-                   or config_mod.playlist_url_problem(job["playlist_url"].strip()))
+        problem = config_mod.folder_id_problem(folder) or config_mod.playlist_url_problem(
+            job["playlist_url"].strip()
+        )
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
-            raise SystemExit(f"{where}: {name!r} writes to the same folder as "
-                             f"{folders[folder]!r}; two jobs on one folder duplicate documents")
+            raise SystemExit(
+                f"{where}: {name!r} writes to the same folder as "
+                f"{folders[folder]!r}; two jobs on one folder duplicate documents"
+            )
         folders[folder] = name
 
 
@@ -112,17 +121,28 @@ def job_settings(job: dict, base) -> dict:
     }
 
 
-def child_command(job: dict, base) -> list[str]:
+def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     s = job_settings(job, base)
-    cmd = [sys.executable, "-u", "run.py", "--apply",
-           "--manifest", manifest_name(job),
-           "--account", s["account"],
-           "--playlist-url", s["playlist_url"],
-           "--folder-id", s["folder_id"],
-           "--file-format", s["file_format"]]
+    cmd = [
+        sys.executable,
+        "-u",
+        "run.py",
+        "--apply",
+        "--manifest",
+        manifest_name(job),
+        "--account",
+        s["account"],
+        "--playlist-url",
+        s["playlist_url"],
+        "--folder-id",
+        s["folder_id"],
+        "--file-format",
+        s["file_format"],
+    ]
     if s["account_email"]:
         cmd += ["--account-email", s["account_email"]]
-    return cmd
+    # Appended last, so "run.py --apply" stays together for tools.status.
+    return cmd + (extra or [])
 
 
 def manifest_name(job: dict) -> str:
@@ -139,99 +159,113 @@ def manifest_count(job: dict) -> int:
         return 0
 
 
-def run_job(job: dict, index: int, total: int, base=None) -> int:
+def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | None = None) -> int:
     if base is None:
         base = config_mod.load(CONFIG_DIR / "config.toml")
     settings = job_settings(job, base)
     name = job["name"]
     started = datetime.now()
 
-    print("\n" + "=" * 70)
-    print(f"JOB {index}/{total}: {name}")
-    print(f"  folder   : {job['folder_id']}")
-    print(f"  account  : {settings['account']}"
-          + (f" ({settings['account_email']})" if settings["account_email"] else ""))
-    print(f"  manifest : {manifest_name(job)} ({manifest_count(job)} existing)")
-    print(f"  started  : {started:%H:%M:%S}")
-    print("=" * 70, flush=True)
+    log.info("\n" + "=" * 70)
+    log.info(f"JOB {index}/{total}: {name}")
+    log.info(f"  folder   : {job['folder_id']}")
+    log.info(
+        f"  account  : {settings['account']}"
+        + (f" ({settings['account_email']})" if settings["account_email"] else "")
+    )
+    log.info(f"  manifest : {manifest_name(job)} ({manifest_count(job)} existing)")
+    log.info(f"  started  : {started:%H:%M:%S}")
+    log.info("=" * 70)
 
-    proc = subprocess.run(child_command(job, base), cwd=BASE)
+    proc = subprocess.run(child_command(job, base, extra), cwd=BASE)
 
     took = datetime.now() - started
-    print(f"\n--- {name} finished in {str(took).split('.')[0]} "
-          f"(exit {proc.returncode}, {manifest_count(job)} entries) ---",
-          flush=True)
+    log.info(
+        f"\n--- {name} finished in {str(took).split('.')[0]} "
+        f"(exit {proc.returncode}, {manifest_count(job)} entries) ---",
+    )
     return proc.returncode
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="actually run")
-    ap.add_argument("--wait-for-pid", type=int, default=0,
-                    help="wait for a running process to finish first")
+    ap.add_argument(
+        "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"
+    )
+    plog.add_arguments(ap)
     args = ap.parse_args()
+    plog.configure(args.verbose, args.quiet)
 
     # Both files are read and checked once, before anything runs.
     base = config_mod.load(CONFIG_DIR / "config.toml")
     jobs = load_jobs()
     if not jobs:
-        print("No jobs in jobs.toml")
+        log.info("No jobs in jobs.toml")
         return 1
 
-    print(f"{len(jobs)} jobs queued:\n")
+    log.info(f"{len(jobs)} jobs queued:\n")
     for i, j in enumerate(jobs, 1):
-        print(f"  {i}. {j['name']:12s} manifest={manifest_name(j):18s} "
-              f"account={job_settings(j, base)['account']:12s} "
-              f"({manifest_count(j)} entries so far)")
+        log.info(
+            f"  {i}. {j['name']:12s} manifest={manifest_name(j):18s} "
+            f"account={job_settings(j, base)['account']:12s} "
+            f"({manifest_count(j)} entries so far)"
+        )
 
     if not args.apply:
-        print("\nDry run. Re-run with --apply to start.")
+        log.info("\nDry run. Re-run with --apply to start.")
         return 0
 
     if args.wait_for_pid:
         if os.name == "nt":
             # On Windows os.kill(pid, 0) terminates the process instead of
             # probing it.
-            print("--wait-for-pid is not supported on Windows")
+            log.error("--wait-for-pid is not supported on Windows")
             return 1
-        print(f"\nWaiting for pid {args.wait_for_pid} to finish...", flush=True)
+        log.info(f"\nWaiting for pid {args.wait_for_pid} to finish...")
         # A process owned by another user is alive too (PermissionError).
         while lock._pid_alive(args.wait_for_pid):
             time.sleep(30)
-        print("It finished. Starting the queue.\n", flush=True)
+        log.info("It finished. Starting the queue.\n")
 
     queue_started = datetime.now()
     results = []
 
     for i, job in enumerate(jobs, 1):
-        code = run_job(job, i, len(jobs), base)
+        code = run_job(job, i, len(jobs), base, plog.child_flags(args))
         results.append((job["name"], code, manifest_count(job)))
 
         if code == EXIT_PARTIAL:
-            print(f"\n  {job['name']}: finished with failed items; they retry on the "
-                  "next run. Continuing the queue.", flush=True)
+            log.info(
+                f"\n  {job['name']}: finished with failed items; they retry on the "
+                "next run. Continuing the queue.",
+            )
         elif code != 0:
-            print("\n" + "!" * 70)
-            print(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} "
-                  f"exited {code}.")
-            print("  The run could not start or stopped early, which is")
-            print("  almost always systemic — credentials, quota, network.")
-            print("  Continuing would repeat the same failure across every")
-            print("  remaining playlist. Fix the cause, then re-run: each")
-            print("  manifest resumes where it stopped.")
-            print("!" * 70, flush=True)
+            log.error("\n" + "!" * 70)
+            log.error(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} exited {code}.")
+            log.error("  The run could not start or stopped early, which is")
+            log.error("  almost always systemic — credentials, quota, network.")
+            log.error("  Continuing would repeat the same failure across every")
+            log.error("  remaining playlist. Fix the cause, then re-run: each")
+            log.error("  manifest resumes where it stopped.")
+            log.error("!" * 70)
             break
 
-    print("\n" + "=" * 70)
-    print(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
+    log.info("\n" + "=" * 70)
+    log.info(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
     for name, code, count in results:
-        status = ("ok" if code == 0 else "finished with failures" if code == EXIT_PARTIAL
-                  else f"STOPPED (exit {code})")
-        print(f"  {name:12s} {count:6d} entries   {status}")
-    remaining = [j["name"] for j in jobs[len(results):]]
+        status = (
+            "ok"
+            if code == 0
+            else "finished with failures"
+            if code == EXIT_PARTIAL
+            else f"STOPPED (exit {code})"
+        )
+        log.info(f"  {name:12s} {count:6d} entries   {status}")
+    remaining = [j["name"] for j in jobs[len(results) :]]
     if remaining:
-        print(f"  not started: {', '.join(remaining)}")
-    print("=" * 70)
+        log.info(f"  not started: {', '.join(remaining)}")
+    log.info("=" * 70)
 
     if remaining or any(c not in (0, EXIT_PARTIAL) for _, c, _ in results):
         return 2
