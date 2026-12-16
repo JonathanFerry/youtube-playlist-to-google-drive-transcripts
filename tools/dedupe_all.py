@@ -6,8 +6,11 @@ Reads jobs.toml, so no folder identifiers live in source. The manifest
 name is derived from the job name the same way run_queue.py derives it,
 which keeps the two in step.
 
-    python tools/dedupe_all.py          # dry run
-    python tools/dedupe_all.py --apply  # trash duplicates
+    python -m tools.dedupe_all          # dry run
+    python -m tools.dedupe_all --apply  # trash verified duplicates
+
+Each folder runs the same checks as a single-folder dedupe (see
+tools/dedupe.py), with the same interpreter as this command.
 """
 
 
@@ -18,17 +21,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import argparse
 import subprocess
-import sys
 import tomllib
-from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 JOBS_PATH = BASE / "jobs.toml"
 
 
 def main() -> int:
-    apply = "--apply" in sys.argv
+    ap = argparse.ArgumentParser(description="Run dedupe for every job in jobs.toml.")
+    ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
+    apply = ap.parse_args().apply
 
     if not JOBS_PATH.exists():
         print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to jobs.toml and edit it.")
@@ -40,11 +44,9 @@ def main() -> int:
         print("no jobs defined in jobs.toml")
         return 1
 
-    py = str(BASE / ".venv" / "bin" / "python")
-
     for job in jobs:
         manifest = f"{job['name'].lower()}.json"
-        cmd = [py, "-u", str(BASE / "dedupe.py"),
+        cmd = [sys.executable, "-u", "-m", "tools.dedupe",
                "--manifest", manifest,
                "--folder-id", job["folder_id"],
                "--show", "0"]

@@ -1,10 +1,21 @@
 """
 bootstrap.py - build an initial manifest from documents already in Drive.
 
-Reads each Google Doc in the destination folder, pulls the video ID from
-the header's URL line, and records it as completed. Without this, the
-first pipeline run would treat every existing transcript as missing and
-reprocess the entire playlist.
+Reads each transcript in the destination folder and records it as
+completed. Without this, the first pipeline run would treat every
+existing transcript as missing and reprocess the entire playlist.
+
+A file is adopted only when it is a complete transcript in this tool's
+format: a header with a well-formed video ID, the matching canonical URL,
+the delimiter (or front matter), a non-empty body, and a word count that
+agrees with that body. A notes file that merely mentions a YouTube link
+is not a transcript; recording it as one would make the next run skip
+the real video.
+
+Legacy documents whose header ID is malformed can be matched to the
+playlist by title, but a title cannot identify a video, so those matches
+are only suggested unless --accept-title-matches is given. An existing
+manifest record that points at another file is never replaced.
 
 Read-only against Drive. Writes only manifest.json, and only with --apply.
 
@@ -33,7 +44,24 @@ from pipeline.drive import list_docs, read_header
 from pipeline.manifest import Manifest, Entry, COMPLETED
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
-HEADER_PARAGRAPHS = 8   # read enough to cover header + delimiter
+VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+URL_PREFIX = "https://www.youtube.com/watch?v="
+
+
+def verified_video_id(fields: dict, body: str) -> tuple[str, str]:
+    """(video_id, "") for a complete, self-consistent transcript header,
+    else ("", reason). The ID, the URL and the body must all agree."""
+    vid = fields.get("Video ID", "").strip()
+    if not VALID_ID.fullmatch(vid):
+        return "", f"malformed video ID {vid!r}"
+    if fields.get("URL", "").strip() != URL_PREFIX + vid:
+        return "", "URL does not match the video ID"
+    if not body.strip():
+        return "", "empty body"
+    words = fields.get("Words", "").strip()
+    if words and words.isdigit() and int(words) != len(body.split()):
+        return "", f"header says {words} words, body has {len(body.split())}"
+    return vid, ""
 
 
 def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, str]:
@@ -78,6 +106,8 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="write manifest.json")
     ap.add_argument("--folder-id", default="", help="override config folder")
     ap.add_argument("--manifest", default="manifest.json")
+    ap.add_argument("--accept-title-matches", action="store_true",
+                    help="also record legacy documents matched only by title")
     args = ap.parse_args()
 
     cfg = config_mod.load()
@@ -95,7 +125,7 @@ def main() -> int:
         print("Nothing to bootstrap. An empty manifest is correct for a new folder.")
 
     manifest = Manifest.load_or_new(folder_id, args.manifest)
-    matched, duplicates, unparsed = 0, [], []
+    matched, duplicates, unparsed, conflicts = 0, [], [], []
     recovered = []
     seen_ids: dict[str, str] = {}
     title_index: dict[str, str] | None = None   # built lazily, only if needed
@@ -104,41 +134,52 @@ def main() -> int:
         if i % 25 == 0:
             print(f"  ...{i}/{len(files)}")
         try:
-            head = read_header(drive, docs_api, f["id"],
-                               f.get("mimeType", ""))
+            text = read_header(drive, docs_api, f["id"],
+                               f.get("mimeType", ""), max_chars=0)
         except Exception as exc:
             unparsed.append((f["name"], f"read error: {exc}"))
             continue
 
-        m = VIDEO_ID_RE.search(head)
-        if m:
-            vid = m.group(1)
-        else:
+        fields, body = fmt.split_document(text)
+        if not fields:
+            unparsed.append((f["name"], "not a transcript (no header and delimiter)"))
+            continue
+
+        vid, problem = verified_video_id(fields, body)
+        if problem and not VIDEO_ID_RE.search(fields.get("URL", "")) \
+                and not VALID_ID.fullmatch(fields.get("Video ID", "")):
             # Header ID is malformed — the original extraction stripped
-            # leading underscores, producing 10-character IDs. Fall back to
-            # matching the document title against the playlist, which yields
-            # the correct ID rather than a salvaged wrong one.
+            # leading underscores, producing 10-character IDs. Matching the
+            # title against the playlist can suggest the right ID, but a
+            # title is not an identity: two videos can share one.
             if title_index is None:
-                print("  (malformed header found; fetching playlist to recover)")
+                print("  (malformed header found; fetching playlist to suggest matches)")
                 title_index = playlist_titles(
                     cfg.playlist_url, cfg.cookies_from_browser
                 )
-
-            doc_title = fmt.parse_header(head).get("Title", "").strip() or f["name"]
+            doc_title = fields.get("Title", "").strip() or f["name"]
             vid = title_index.get(norm_title(doc_title), "")
-
-            if not vid:
-                unparsed.append((f["name"], "no video ID, and no unique title match"))
+            if not vid or not body:
+                unparsed.append((f["name"], "no valid video ID, and no unique title match"))
                 continue
             recovered.append((f["name"], vid))
+            if not args.accept_title_matches:
+                continue
+        elif problem:
+            unparsed.append((f["name"], problem))
+            continue
+
         if vid in seen_ids:
             duplicates.append((vid, seen_ids[vid], f["name"]))
             continue
         seen_ids[vid] = f["name"]
 
-        hdr = fmt.parse_header(head)
-        words_text = hdr.get("Words", "")
-        source_text = hdr.get("Source", "")
+        existing = manifest.get(vid)
+        if existing and existing.drive_file_id and existing.drive_file_id != f["id"]:
+            conflicts.append((vid, existing.drive_file_id, f["name"]))
+            continue
+
+        source_text = fields.get("Source", "")
         kind = "asr" if "whisper" in source_text.lower() else "captions"
 
         manifest.record(Entry(
@@ -147,18 +188,21 @@ def main() -> int:
             title=f["name"],
             drive_file_id=f["id"],
             source=kind,
-            word_count=int(words_text) if words_text.isdigit() else 0,
+            word_count=len(body.split()),
             note="bootstrapped from existing Drive document",
         ))
         matched += 1
 
     print(f"\nMatched to a video ID : {matched}")
-    print(f"  of which recovered  : {len(recovered)} (via playlist title match)")
+    print(f"  title-only matches  : {len(recovered)} "
+          + ("(recorded, --accept-title-matches)" if args.accept_title_matches
+             else "(suggested only; not recorded)"))
+    print(f"Kept existing record  : {len(conflicts)}")
     print(f"Could not parse       : {len(unparsed)}")
     print(f"Duplicate video IDs   : {len(duplicates)}")
 
     if recovered:
-        print("\nRecovered by title match — header IDs are malformed and should be repaired:")
+        print("\nMatched by title only — header IDs are malformed and should be repaired:")
         for name, vid in recovered[:20]:
             print(f"  - {name[:55]} -> {vid}")
 
@@ -168,6 +212,11 @@ def main() -> int:
             print(f"  - {name[:60]} ({why})")
         if len(unparsed) > 30:
             print(f"  ... and {len(unparsed) - 30} more")
+
+    if conflicts:
+        print("\nAlready recorded against another file — existing record kept:")
+        for vid, existing_id, name in conflicts[:20]:
+            print(f"  - {vid}: manifest has {existing_id}; also found {name[:40]}")
 
     if duplicates:
         print("\nTwo documents share a video ID:")
