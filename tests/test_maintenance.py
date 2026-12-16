@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
@@ -101,6 +102,86 @@ class Maintenance(Base):
             self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
         self.assertEqual([c.args[1] for c in check.call_args_list], [d])
         self.assertEqual([fid for fid, _ in self.docs.batches], [d])
+
+    def test_typography_resolves_inherited_styles(self):
+        # A converted Doc carries no explicit styles: 1.15 spacing and
+        # Arial 11 come from NORMAL_TEXT and must still be reported.
+        d = self.drive.add("Three", txt("Three", C), DOC_MIME)
+        self.assertEqual(
+            normalize_typography.audit(self.docs, d),
+            ["font", "line spacing", "paragraph spacing", "size"],
+        )
+        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60)
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
+        self.assertEqual([fid for fid, _ in self.docs.batches], [d])
+        self.assertEqual(normalize_typography.audit(self.docs, d), [])
+        # A second pass finds nothing left to do.
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
+        self.assertEqual(len(self.docs.batches), 1)
+        self.assertIn("Already compliant : 1", self.out.getvalue())
+
+    def test_typography_compliant_named_style_needs_no_change(self):
+        d = self.drive.add("Three", txt("Three", C), DOC_MIME)
+        normal = self.docs.named_styles[0]
+        normal["paragraphStyle"].update(
+            lineSpacing=100, spaceAbove={"unit": "PT"}, spaceBelow={"unit": "PT"}
+        )
+        normal["textStyle"] = {
+            "weightedFontFamily": {"fontFamily": fmt.FONT_FAMILY},
+            "fontSize": {"magnitude": fmt.FONT_SIZE_PT, "unit": "PT"},
+        }
+        self.assertEqual(normalize_typography.audit(self.docs, d), [])
+        # A heading style inherits from NORMAL_TEXT but can override it.
+        self.docs.named_styles.append(
+            {"namedStyleType": "HEADING_1", "textStyle": {"fontSize": {"magnitude": 20}}}
+        )
+        self.docs.style(d)["paragraph"]["namedStyleType"] = "HEADING_1"
+        self.assertEqual(normalize_typography.audit(self.docs, d), ["size"])
+
+    def test_typography_final_newline_checks_explicit_values_only(self):
+        normal = normalize_typography.fmt
+        doc = {
+            "namedStyles": {"styles": [dict(self.docs.named_styles[0])]},
+            "body": {
+                "content": [
+                    {"endIndex": 1, "sectionBreak": {}},
+                    {
+                        "startIndex": 1,
+                        "endIndex": 7,
+                        "paragraph": {
+                            "paragraphStyle": {
+                                "lineSpacing": 100,
+                                "spaceAbove": {"unit": "PT"},
+                                "spaceBelow": {"unit": "PT"},
+                            },
+                            "elements": [
+                                {
+                                    "endIndex": 6,
+                                    "textRun": {
+                                        "content": "Hello",
+                                        "textStyle": {
+                                            "weightedFontFamily": {
+                                                "fontFamily": normal.FONT_FAMILY
+                                            },
+                                            "fontSize": {"magnitude": normal.FONT_SIZE_PT},
+                                        },
+                                    },
+                                },
+                                {"endIndex": 7, "textRun": {"content": "\n", "textStyle": {}}},
+                            ],
+                        },
+                    },
+                ]
+            },
+        }
+        api = unittest.mock.MagicMock()
+        api.documents().get().execute.return_value = doc
+        self.assertEqual(normalize_typography.audit(api, "d"), [])
+        last = doc["body"]["content"][1]["paragraph"]["elements"][1]["textRun"]
+        last["textStyle"] = {"weightedFontFamily": {"fontFamily": "Arial"}}
+        self.assertEqual(normalize_typography.audit(api, "d"), ["font"])
 
     def test_rename_keeps_each_files_type(self):
         self.drive.add("old one.txt", txt("New One", A))
