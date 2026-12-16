@@ -65,7 +65,7 @@ class PlaylistIncomplete(RuntimeError):
 RATE_LIMIT_MARKERS = (
     "http error 429",
     "too many requests",
-    "sign in to confirm you're not a bot",
+    "not a bot",  # "Sign in to confirm you're not a bot", either apostrophe
     "rate-limited",
     "rate limited",
 )
