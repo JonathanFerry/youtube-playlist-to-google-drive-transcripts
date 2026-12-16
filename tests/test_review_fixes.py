@@ -211,9 +211,12 @@ class Bootstrap(Base):
 
 
 BASE_CFG = ('[auth]\naccount = "home"\nemail = "me@example.com"\n'
-            '[source]\nplaylist_url = "base-playlist"\n'
-            '[destination]\nfolder_id = "BASEF"\nfile_format = "md"\n'
+            '[source]\nplaylist_url = "https://www.youtube.com/playlist?list=PLbase"\n'
+            '[destination]\nfolder_id = "BASEFOLDER"\nfile_format = "md"\n'
             '[behaviour]\nsync_renames = true\n')
+
+
+PLAYLIST = "https://www.youtube.com/playlist?list=PL"
 
 
 class Queue(Base):
@@ -229,7 +232,7 @@ class Queue(Base):
         self.enterContext(patch.object(run_queue, "JOBS_PATH", self.jobs))
 
     def run_children(self, jobs_text, returncodes=None):
-        self.jobs.write_text(jobs_text, encoding="utf-8")
+        self.jobs.write_text(jobs_text.replace("{P}", PLAYLIST), encoding="utf-8")
         seen, codes = [], list(returncodes or [])
 
         def child(cmd, *a, **kw):
@@ -248,41 +251,44 @@ class Queue(Base):
     def test_work_home_work(self):
         rc, seen = self.run_children(
             '[[job]]\nname = "One"\naccount = "work"\nemail = "w@example.com"\n'
-            'folder_id = "F1"\nplaylist_url = "p1"\n'
-            '[[job]]\nname = "Two"\nfolder_id = "F2"\nplaylist_url = "p2"\n'
-            '[[job]]\nname = "Three"\naccount = "work"\nfolder_id = "F3"\nplaylist_url = "p3"\n')
+            'folder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n'
+            '[[job]]\nname = "Three"\naccount = "work"\nfolder_id = "FOLDER0003"\nplaylist_url = "{P}3"\n')
         self.assertEqual(rc, 0)
         self.assertEqual([(s.account, s.account_email, s.folder_id, s.manifest, s.file_format)
                           for s in seen],
-                         [("work", "w@example.com", "F1", "one.json", "md"),
-                          ("home", "me@example.com", "F2", "two.json", "md"),
-                          ("work", None, "F3", "three.json", "md")])
+                         [("work", "w@example.com", "FOLDER0001", "one.json", "md"),
+                          ("home", "me@example.com", "FOLDER0002", "two.json", "md"),
+                          ("work", None, "FOLDER0003", "three.json", "md")])
         self.assertEqual(self.cfgfile.read_bytes(), self.original)
 
     def test_config_unchanged_after_a_failed_job(self):
         rc, seen = self.run_children(
-            '[[job]]\nname = "One"\naccount = "work"\nfolder_id = "F1"\nplaylist_url = "p1"\n'
-            '[[job]]\nname = "Two"\nfolder_id = "F2"\nplaylist_url = "p2"\n', [2])
+            '[[job]]\nname = "One"\naccount = "work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n', [2])
         self.assertEqual((rc, len(seen)), (2, 1))
         self.assertEqual(self.cfgfile.read_bytes(), self.original)
 
     def test_partial_job_does_not_stop_the_queue(self):
         rc, seen = self.run_children(
-            '[[job]]\nname = "One"\nfolder_id = "F1"\nplaylist_url = "p1"\n'
-            '[[job]]\nname = "Two"\nfolder_id = "F2"\nplaylist_url = "p2"\n', [4, 0])
+            '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+            '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n', [4, 0])
         self.assertEqual((rc, len(seen)), (4, 2))
 
     def test_bad_jobs_are_refused_before_any_run(self):
         bad = {
-            "duplicate name": '[[job]]\nname = "One"\nfolder_id = "F1"\nplaylist_url = "p"\n'
-                              '[[job]]\nname = "one"\nfolder_id = "F2"\nplaylist_url = "p"\n',
-            "shared folder": '[[job]]\nname = "One"\nfolder_id = "F1"\nplaylist_url = "p"\n'
-                             '[[job]]\nname = "Two"\nfolder_id = "F1"\nplaylist_url = "p"\n',
-            "token name": '[[job]]\nname = "token-work"\nfolder_id = "F1"\nplaylist_url = "p"\n',
-            "path in name": '[[job]]\nname = "../x"\nfolder_id = "F1"\nplaylist_url = "p"\n',
-            "missing folder": '[[job]]\nname = "One"\nplaylist_url = "p"\n',
-            "unknown key": '[[job]]\nname = "One"\nfolder_id = "F1"\nplaylist_url = "p"\n'
+            "duplicate name": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+                              '[[job]]\nname = "one"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}"\n',
+            "shared folder": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+                             '[[job]]\nname = "Two"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "token name": '[[job]]\nname = "token-work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "path in name": '[[job]]\nname = "../x"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "missing folder": '[[job]]\nname = "One"\nplaylist_url = "{P}"\n',
+            "unknown key": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
                            'delete_removed = true\n',
+            "folder path": '[[job]]\nname = "One"\nfolder_id = "../FOLDER0001"\nplaylist_url = "{P}"\n',
+            "option as url": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\n'
+                             'playlist_url = "--exec=touch x"\n',
         }
         for label, text in bad.items():
             with self.subTest(label):
@@ -292,16 +298,17 @@ class Queue(Base):
 
     def test_malformed_config_stops_the_queue(self):
         self.cfgfile.write_text("[auth\n", encoding="utf-8")
-        rc, seen = self.run_children('[[job]]\nname = "One"\nfolder_id = "F1"\nplaylist_url = "p"\n')
+        rc, seen = self.run_children(
+            '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n')
         self.assertNotIn(rc, (0, None))
         self.assertEqual(seen, [])
 
 
 class ConfigValues(Base):
-    def load(self, extra):
+    def load(self, extra, **overrides):
         path = self.root / "c.toml"
         path.write_text(BASE_CFG.replace("sync_renames = true\n", "") + extra, encoding="utf-8")
-        return config.load(path)
+        return config.load(path, **overrides)
 
     def test_real_booleans_load(self):
         self.assertFalse(self.load("").delete_removed)
@@ -315,11 +322,28 @@ class ConfigValues(Base):
             with self.subTest(extra), self.assertRaises(SystemExit):
                 self.load(extra)
 
+    def test_identifiers_are_checked(self):
+        for extra in ({"folder_id": "../x"}, {"folder_id": "x' or name contains '"},
+                      {"playlist_url": "--exec=x"},
+                      {"playlist_url": "https://example.com/playlist?list=PL1"}):
+            with self.subTest(extra), self.assertRaises(SystemExit):
+                self.load("", **extra)
+
+    def test_real_identifiers_pass(self):
+        for url in ("https://www.youtube.com/playlist?list=PLx_y-1",
+                    "https://youtube.com/playlist?list=PLx&si=abc",
+                    "https://m.youtube.com/watch?v=aBcDeFgHiJk&list=PLx&index=2",
+                    "https://music.youtube.com/playlist?list=OLAKx"):
+            with self.subTest(url):
+                self.assertEqual(self.load("", playlist_url=url).playlist_url, url)
+        fid = "1AbC-dEf_GhIjKlMnOpQrStUvWxYz0123"
+        self.assertEqual(self.load("", folder_id=fid).folder_id, fid)
+
     def test_overrides_do_not_touch_the_file(self):
         path = self.root / "c.toml"
         path.write_text(BASE_CFG, encoding="utf-8")
-        cfg = config.load(path, account="work", folder_id="X")
-        self.assertEqual((cfg.account, cfg.folder_id), ("work", "X"))
+        cfg = config.load(path, account="work", folder_id="OTHERFOLDER")
+        self.assertEqual((cfg.account, cfg.folder_id), ("work", "OTHERFOLDER"))
         self.assertEqual(path.read_text(encoding="utf-8"), BASE_CFG)
 
 
@@ -472,6 +496,19 @@ class Captions(unittest.TestCase):
         proc = NS(stdout="", returncode=code, stderr=stderr)
         with patch.object(fetch.subprocess, "run", return_value=proc):
             return fetch.captions(A)
+
+    def test_url_is_never_read_as_an_option(self):
+        listing = NS(stdout=f"{A}\tOne\nNA\tBroken\n../x\tBad\n", returncode=0, stderr="")
+        with patch.object(fetch.subprocess, "run", return_value=listing) as call, \
+                redirect_stdout(io.StringIO()):
+            videos = fetch.playlist("--exec=x")
+        self.assertEqual(call.call_args[0][0][-2:], ["--", "--exec=x"])
+        self.assertEqual(videos, [fetch.Video(A, "One")])
+        proc = NS(stdout="", returncode=0, stderr="")
+        with patch.object(fetch.subprocess, "run", return_value=proc) as call, \
+                self.assertRaises(fetch.NoCaptions):
+            fetch.captions(A)
+        self.assertEqual(call.call_args[0][0][-2], "--")
 
     def test_classification(self):
         cases = {
@@ -808,6 +845,12 @@ class Locking(unittest.TestCase):
         with patch.object(lock, "LOCK_DIR", self.tmp / ".locks"):
             with lock.FolderLock("F1", "a"), lock.FolderLock("F2", "b"):
                 pass
+
+    def test_folder_id_cannot_leave_the_lock_directory(self):
+        with patch.object(lock, "LOCK_DIR", self.tmp / ".locks"), \
+                self.assertRaises(SystemExit):
+            lock.FolderLock("../escaped", "a")
+        self.assertFalse((self.tmp / "escaped.lock").exists())
 
 
 if __name__ == "__main__":

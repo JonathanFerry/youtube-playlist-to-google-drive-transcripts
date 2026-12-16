@@ -19,8 +19,8 @@ from tools import audit, bootstrap, dedupe, dedupe_all, export, normalize_typogr
 
 A, B = "a1234567890", "b1234567890"
 VTT = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOne small step.\n"
-CFG = ('[auth]\naccount = "home"\n[source]\nplaylist_url = "sample"\n'
-       '[destination]\nfolder_id = "F"\n[behaviour]\n')
+CFG = ('[auth]\naccount = "home"\n[source]\nplaylist_url = "https://www.youtube.com/playlist?list=PLsample"\n'
+       '[destination]\nfolder_id = "FOLDER0000"\n[behaviour]\n')
 
 
 class ArchiveReview(unittest.TestCase):

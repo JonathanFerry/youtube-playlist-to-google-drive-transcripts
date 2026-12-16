@@ -79,6 +79,10 @@ def validate_jobs(jobs: list[dict]) -> None:
                              "(names are case-insensitive: they become manifest files)")
         names[name.lower()] = name
         folder = job["folder_id"].strip()
+        problem = (config_mod.folder_id_problem(folder)
+                   or config_mod.playlist_url_problem(job["playlist_url"].strip()))
+        if problem:
+            raise SystemExit(f"{where}: {problem}")
         if folder in folders:
             raise SystemExit(f"{where}: {name!r} writes to the same folder as "
                              f"{folders[folder]!r}; two jobs on one folder duplicate documents")

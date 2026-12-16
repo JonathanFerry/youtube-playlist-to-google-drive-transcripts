@@ -8,12 +8,14 @@ the closest available to "nothing persists locally".
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 TIMEOUT = 300
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
 @dataclass
@@ -82,18 +84,23 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     and the difference matters.
     """
     cmd = _base_cmd(cookies_browser) + [
-        "--flat-playlist", "--print", "%(id)s\t%(title)s", url,
+        "--flat-playlist", "--print", "%(id)s\t%(title)s", "--", url,
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s")
 
-    videos = []
+    videos, bad_ids = [], 0
     for line in proc.stdout.splitlines():
         if "\t" in line:
             vid, title = line.split("\t", 1)
+            if not VIDEO_ID.fullmatch(vid.strip()):
+                bad_ids += 1
+                continue
             videos.append(Video(vid.strip(), title.strip()))
+    if bad_ids:
+        print(f"  skipped {bad_ids} playlist entries without a valid video ID")
 
     if proc.returncode != 0 and videos:
         raise PlaylistIncomplete(
@@ -176,7 +183,7 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             "--sub-lang", "en-orig,en-US,en",
             "--sub-format", "vtt",
             "-o", str(tmpdir / "%(id)s"),
-            url,
+            "--", url,
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)

@@ -75,7 +75,7 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     cmd = ["yt-dlp", "--flat-playlist", "--print", "%(id)s\t%(title)s"]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
-    cmd.append(playlist_url)
+    cmd += ["--", playlist_url]
 
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout
