@@ -44,12 +44,15 @@ def manifest_paths() -> list[Path]:
     return [STATE_DIR / n for n in dict.fromkeys(default_manifests()) if (STATE_DIR / n).exists()]
 
 
+def pgrep(pattern: str) -> list[str]:
+    """pgrep -f for this user's processes only."""
+    return ["pgrep", "-u", str(os.getuid()), "-f", pattern]
+
+
 def running(pattern: str) -> str | None:
     """Return the pid of a matching process, or None."""
     try:
-        out = subprocess.run(
-            ["pgrep", "-f", pattern], capture_output=True, text=True
-        ).stdout.strip()
+        out = subprocess.run(pgrep(pattern), capture_output=True, text=True).stdout.strip()
         return out.splitlines()[0] if out else None
     except (OSError, IndexError):
         return None

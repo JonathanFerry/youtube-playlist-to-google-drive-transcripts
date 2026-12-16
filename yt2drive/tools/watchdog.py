@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.tools.status import WORKER
+from yt2drive.tools.status import WORKER, pgrep
 
 # The folder holding the yt2drive package, for the re-arm command.
 BASE = Path(__file__).resolve().parents[2]
@@ -51,7 +51,7 @@ PGREP_MISSING = "The watchdog needs pgrep to see running processes, and it is no
 
 def alive(pattern: str) -> bool:
     try:
-        proc = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True)
     except OSError:
         raise SystemExit(PGREP_MISSING) from None
     return bool(proc.stdout.strip())
