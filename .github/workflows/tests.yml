@@ -46,6 +46,9 @@ jobs:
           ruff check .
           ruff format --check .
 
+      - name: Type check
+        run: mypy
+
       - name: Import every module
         # A local module that shadows a standard-library name fails on
         # import, not on use, so check every module imports cleanly.

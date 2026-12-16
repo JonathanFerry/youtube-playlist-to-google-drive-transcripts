@@ -147,7 +147,7 @@ def build(selected: list[str] | None = None):
     out = ["# Transcript capture report", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}", ""]
     explicit = bool(selected)
     names = selected or default_manifests()
-    grand = Counter()
+    grand: Counter[str] = Counter()
     per_playlist = []
     problems = []
 
@@ -169,7 +169,7 @@ def build(selected: list[str] | None = None):
         if not entries:
             continue
 
-        reasons = Counter()
+        reasons: Counter[str] = Counter()
         misses = []
         for vid, e in entries.items():
             reason, recoverable = classify(e)

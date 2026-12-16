@@ -196,7 +196,8 @@ def main() -> int:
             print(f"{job['name']}: {refusal}")
             return 2
     print("[APPLY]" if args.apply else "[DRY RUN]")
-    totals, all_problems = {}, []
+    totals: dict[str, int] = {}
+    all_problems = []
     for job in jobs:
         try:
             with FolderLock(job["folder_id"], f"{job['name'].lower()}.json"):
