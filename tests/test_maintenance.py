@@ -237,3 +237,17 @@ class MaintenanceWithMockedDrive(MockedServices):
         self.prepare()
         _, tables, _ = audit.build()
         self.assertEqual([(n, good) for _, n, good, _ in tables], [(1, 1)])
+
+
+def test_export_names_fit_the_filesystem(tmp_path):
+    for title in ("\U0001f600" * 200, "日本語のタイトル" * 30, "é" * 300):
+        name = export.safe_filename(title, A, shared=True, ext=".txt")
+        assert len(name.encode("utf-8")) <= 200, title[:5]
+        assert name.endswith(f" [{A}].txt")
+        export.write_atomically(tmp_path / name, "x")
+        assert (tmp_path / name).read_text() == "x"
+
+
+def test_export_names_of_short_titles_are_unchanged():
+    assert export.safe_filename("a" * 300, A, shared=False) == "a" * 150 + ".txt"
+    assert export.safe_filename("Talk: part 1?", A, shared=False) == "Talk part 1.txt"

@@ -44,10 +44,25 @@ from pipeline.resilience import with_retry
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
+# File names are limited to 255 bytes on most filesystems. The title part
+# stays well under that so " [videoId].ext" and the ".part" temp name fit.
+MAX_TITLE_CHARS = 150
+MAX_TITLE_BYTES = 180
+
+
+def _truncate_bytes(text: str, limit: int) -> str:
+    """text cut to at most limit UTF-8 bytes, on a character boundary."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", errors="ignore").rstrip()
+
+
 def safe_filename(title: str, video_id: str, shared: bool, ext: str = ".txt") -> str:
     """A filesystem-safe name; titles used by several videos get the ID."""
     name = ILLEGAL.sub("", title).strip().rstrip(".")
-    name = re.sub(r"\s+", " ", name)[:150] or video_id
+    name = re.sub(r"\s+", " ", name)[:MAX_TITLE_CHARS]
+    name = _truncate_bytes(name, MAX_TITLE_BYTES) or video_id
     return f"{name} [{video_id}]{ext}" if shared else f"{name}{ext}"
 
 

@@ -16,6 +16,8 @@ All notable changes to this project. Versions follow
 - A missing `yt-dlp` stops the run with install instructions instead of a
   `FileNotFoundError` traceback; `tools.check_auth` reports whether it is
   installed.
+- `tools.export` limits file names by bytes as well as characters, so
+  long emoji or CJK titles no longer fail with "File name too long".
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.
