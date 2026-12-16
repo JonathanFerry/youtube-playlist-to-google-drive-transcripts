@@ -73,6 +73,7 @@ class ConfigValues(Base):
 class Paths(unittest.TestCase):
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.repo / "pyproject.toml").write_text("")
         self.enterContext(patch.dict("os.environ", {"YT2DRIVE_HOME": ""}))
 
     def test_existing_setup_in_the_checkout_keeps_working(self):
@@ -82,6 +83,17 @@ class Paths(unittest.TestCase):
                 (self.repo / name).write_text("x")
                 self.assertEqual(paths.resolve(self.repo), (self.repo, self.repo))
                 (self.repo / name).unlink()
+
+    def test_installed_package_never_uses_site_packages(self):
+        # After a regular pip install the folder above the package is
+        # site-packages, where state must never be read or written.
+        site = self.repo / "site-packages"
+        site.mkdir()
+        (site / "config.toml").write_text("x")
+        (site / "token.json").write_text("x")
+        self.assertNotEqual(paths.resolve(site)[0], site)
+        (site / ".git").mkdir()
+        self.assertEqual(paths.resolve(site), (site, site))
 
     def test_new_install_uses_the_user_directories(self):
 
