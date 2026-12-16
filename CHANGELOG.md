@@ -65,6 +65,11 @@ All notable changes to this project. Versions follow
 - `run.sync()` returns a `RunResult` with the counts and exit code.
 
 ### Changed
+- A dry run (`run.py` without `--apply`) lists the new videos and the
+  renames it would make without downloading any captions or pausing
+  between videos, so it finishes in seconds. `--fetch` keeps the old
+  behaviour (download and clean each new video's captions). A run no
+  longer pauses after its last video.
 - `run.py`, `run_queue.py` and the pipeline modules log through Python's
   `logging` module. Default output is unchanged.
 - Tests run under pytest and are organised by behaviour; the fakes raise

@@ -55,10 +55,36 @@ class Sync(Base):
         self.assertEqual((result.todo, result.reached, result.failed), (2, 2, []))
 
     def test_dry_run_result_writes_nothing(self):
-        result = run.sync(self.args, self.cfg("txt"), True)
-        self.assertEqual((result.exit_code, len(result.processed)), (0, 1))
+        self.videos.append(fetch.Video(B, "Second"))
+        with patch.object(run.time, "sleep") as sleep:
+            result = run.sync(self.args, self.cfg("txt"), True)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 0))
+        self.assertEqual([e.video_id for e in result.planned], [A, B])
+        self.assertIn("Would fetch and upload : 2", self.out.getvalue())
+        run.fetch.captions.assert_not_called()
+        sleep.assert_not_called()
         self.assertFalse((self.root / "m.json").exists())
         self.assertEqual(self.drive.creates, 0)
+
+    def test_dry_run_with_fetch_downloads_captions(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        args = NS(manifest="m.json", limit=0, apply=False, fetch=True)
+        with patch.object(run.time, "sleep") as sleep:
+            result = run.sync(args, self.cfg("txt"), True)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 2))
+        self.assertEqual(run.fetch.captions.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)  # between the two videos, not after the last
+        self.assertFalse((self.root / "m.json").exists())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_dry_run_lists_renames_without_making_them(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        result = run.sync(self.args, self.cfg("txt"), True)
+        self.assertEqual(result.renamed, [("Interview", "Interview, renamed")])
+        self.assertIn("Would rename", self.out.getvalue())
+        self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
+        self.assertEqual(self.row()["title"], "Interview")
 
     def test_dropped_connections_are_retried(self):
         self.drive.faults = {

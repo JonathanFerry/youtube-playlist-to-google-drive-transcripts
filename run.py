@@ -6,7 +6,8 @@ manifest is skipped; videos removed from the playlist keep their
 transcripts and are only reported. Nothing is ever deleted, because a
 video pulled from YouTube makes its transcript the only surviving copy.
 
-    python run.py            # dry run
+    python run.py            # dry run: list what is new, fetch nothing
+    python run.py --fetch    # dry run that also downloads and cleans captions
     python run.py --apply    # process and upload
 
 Exit status:
@@ -183,6 +184,11 @@ def file_format_of(mime: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Archive a playlist's English captions to Drive.")
     ap.add_argument("--apply", action="store_true", help="process and upload")
+    ap.add_argument(
+        "--fetch",
+        action="store_true",
+        help="dry run only: also download and clean each new video's captions (slow)",
+    )
     ap.add_argument("--manifest", default="manifest.json")
     ap.add_argument("--limit", type=int, default=0, help="stop after N new videos")
     # Explicit settings for one run, used by run_queue.py. They override
@@ -231,6 +237,7 @@ class RunResult:
     unavailable: list[Entry] = field(default_factory=list)
     failed: list[Entry] = field(default_factory=list)
     pending: list[Entry] = field(default_factory=list)
+    planned: list[Entry] = field(default_factory=list)  # dry run without --fetch
     renamed: list[tuple[str, str]] = field(default_factory=list)
     rename_failures: list[str] = field(default_factory=list)
     dropped: list[Entry] = field(default_factory=list)
@@ -343,11 +350,14 @@ def sync(args, cfg, dry) -> RunResult:
     )
 
     result = RunResult(todo=len(todo))
-    process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result)
+    if dry and not getattr(args, "fetch", False):
+        plan_videos(todo, result)
+    else:
+        process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result)
 
-    # Only when the manifest is being saved.
-    if cfg.sync_renames and not dry and not result.unsaved:
-        sync_titles(videos, manifest, state, drive, docs_api, result)
+    # Only when the manifest is being saved; a dry run lists them.
+    if cfg.sync_renames and not result.unsaved:
+        sync_titles(videos, manifest, state, drive, docs_api, result, dry)
 
     # Recorded only now, so new entries get their stamp too.
     manifest.mark_seen(sorted(playlist_ids))
@@ -403,6 +413,13 @@ def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:
             e.drive_file_id = ""
             e.note = "document missing from Drive; queued for reprocessing"
     return DriveState(live, created_for)
+
+
+def plan_videos(todo, result: RunResult) -> None:
+    """List what an --apply run would process, without contacting YouTube."""
+    for i, video in enumerate(todo, 1):
+        log.info(f"[{i}/{len(todo)}] {video.video_id}  {video.title[:56]}")
+        result.planned.append(Entry(video_id=video.video_id, status="", title=video.title))
 
 
 def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: RunResult) -> None:
@@ -523,13 +540,15 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
             log.warning(f"\n        STOPPING: {breaker.reason}")
             break
 
+        if i == len(todo):
+            break
         delay = base_delay * throttle_state["multiplier"]
         log.debug(f"        {video.video_id}: {entry.status}; next video in {delay:.1f}s")
         time.sleep(delay)
 
 
-def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult) -> None:
-    """Rename files whose video was renamed on YouTube.
+def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult, dry=False) -> None:
+    """Rename files whose video was renamed on YouTube (a dry run only lists them).
 
     Uses each file's own stored type: a config change from txt to gdoc
     must not make old .txt files look like Docs.
@@ -546,6 +565,9 @@ def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult) -> 
             continue
         wanted = fmt.normalize_title(video.title)
         if e.title != wanted and e.drive_file_id in live:
+            if dry:
+                result.renamed.append((e.title, wanted))
+                continue
             stored = file_format_of(live[e.drive_file_id].get("mimeType", ""))
             try:
                 drive_mod.rename(drive, e.drive_file_id, wanted, file_format=stored)
@@ -576,6 +598,8 @@ def _show(label, entries, fmt_fn) -> None:
 def report(result: RunResult, manifest: Manifest, dry: bool) -> None:
     """Print the summary, save the manifest and set result.exit_code."""
     log.info("\n" + "=" * 64)
+    if result.planned:
+        log.info(f"Would fetch and upload : {len(result.planned)}")
     log.info(f"Processed   : {len(result.processed)}")
     log.info(f"No captions : {len(result.no_captions)}")
     log.info(f"Unavailable : {len(result.unavailable)}")
@@ -584,7 +608,7 @@ def report(result: RunResult, manifest: Manifest, dry: bool) -> None:
         log.info(f"Formatting pending : {len(result.pending)}")
     if result.renamed or result.rename_failures:
         log.info(
-            f"Renamed     : {len(result.renamed)}"
+            f"{'Would rename' if dry else 'Renamed     '}: {len(result.renamed)}"
             + (f" ({len(result.rename_failures)} failed)" if result.rename_failures else "")
         )
     log.info(f"Kept (no longer in playlist) : {len(result.dropped)}")
@@ -616,12 +640,14 @@ def report(result: RunResult, manifest: Manifest, dry: bool) -> None:
     )
 
     if result.renamed:
-        log.info("\nRenamed:")
+        log.info("\nWould rename:" if dry else "\nRenamed:")
         for old, new in result.renamed[:20]:
             log.info(f"  - {old[:40]} -> {new[:40]}")
 
     if dry:
         log.info("\nDry run — nothing uploaded, manifest not written.")
+        if result.planned:
+            log.info("Captions were not downloaded; add --fetch to try them too.")
         log.info("Re-run with --apply to process.")
     elif not result.unsaved:
         try:

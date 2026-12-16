@@ -22,7 +22,7 @@ was written with AI assistance ([Claude Code](https://claude.com/claude-code)).
 pip install -e .                    # from a clone; provides the yt2drive command
 python examples/demo.py             # offline demo, no Google account needed
 yt2drive check-auth                 # after setup below: yt-dlp, account and folder check
-yt2drive sync                       # dry run: what would be uploaded
+yt2drive sync                       # dry run: which videos are new
 yt2drive sync --apply               # upload
 ```
 
@@ -158,7 +158,8 @@ write if the saved token belongs to a different account.
 python -m tools.check_auth          # yt-dlp installed? who is signed in? can it write?
 python -m tools.bootstrap           # dry run over transcripts already in the folder
 python -m tools.bootstrap --apply
-python run.py                       # dry run
+python run.py                       # dry run: which videos are new, what would be renamed
+python run.py --fetch --limit 2     # dry run that also downloads and cleans captions
 python run.py --apply               # process and upload
 ```
 
@@ -173,8 +174,9 @@ Every command is a dry run until `--apply`.
 
 | Command | Local files written | Reads from Google | Changes in Drive |
 |---|---|---|---|
-| `run.py` (dry run) | none | playlist, captions, folder listing | none |
-| `run.py --apply` | manifest, lock | same | creates files; renames files whose video was renamed; styles new Docs |
+| `run.py` (dry run) | none | playlist, folder listing | none |
+| `run.py --fetch` (dry run) | none | playlist, captions, folder listing | none |
+| `run.py --apply` | manifest, lock | playlist, captions, folder listing | creates files; renames files whose video was renamed; styles new Docs |
 | `run_queue.py --apply` | one manifest per job | same, per job | same, per job (`config.toml` is never edited) |
 | `tools.bootstrap --apply` | manifest | folder files | none |
 | `tools.check_auth` | token on first use | account, folder, one Doc | none |
