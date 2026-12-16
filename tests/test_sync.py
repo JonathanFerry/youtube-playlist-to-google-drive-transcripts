@@ -47,6 +47,19 @@ class Sync(Base):
     def row(self, vid=A):
         return json.loads((self.root / "m.json").read_text())["entries"][vid]
 
+    def test_sync_returns_a_result(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(sorted(e.video_id for e in result.processed), [A, B])
+        self.assertEqual((result.todo, result.reached, result.failed), (2, 2, []))
+
+    def test_dry_run_result_writes_nothing(self):
+        result = run.sync(self.args, self.cfg("txt"), True)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 1))
+        self.assertFalse((self.root / "m.json").exists())
+        self.assertEqual(self.drive.creates, 0)
+
     def test_create_that_committed_before_failing_is_found(self):
         self.drive.fail_create_after_commit = 1
         self.assertEqual(run._run(self.args, self.cfg(), False), 0)

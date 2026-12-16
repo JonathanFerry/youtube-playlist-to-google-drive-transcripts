@@ -30,6 +30,7 @@ import re
 import sys
 import time
 from collections import defaultdict
+from dataclasses import dataclass, field
 
 from pipeline import auth, fetch
 from pipeline import config as config_mod
@@ -214,7 +215,47 @@ def main() -> int:
         return EXIT_LOCKED
 
 
+@dataclass
+class RunResult:
+    """What one sync run did. exit_code is the process exit status."""
+
+    exit_code: int = EXIT_OK
+    todo: int = 0
+    processed: list[Entry] = field(default_factory=list)
+    no_captions: list[Entry] = field(default_factory=list)
+    unavailable: list[Entry] = field(default_factory=list)
+    failed: list[Entry] = field(default_factory=list)
+    pending: list[Entry] = field(default_factory=list)
+    renamed: list[tuple[str, str]] = field(default_factory=list)
+    rename_failures: list[str] = field(default_factory=list)
+    dropped: list[Entry] = field(default_factory=list)
+    stopped_early: str = ""
+    unsaved: str = ""
+
+    @property
+    def reached(self) -> int:
+        return (
+            len(self.processed)
+            + len(self.no_captions)
+            + len(self.unavailable)
+            + len(self.failed)
+            + len(self.pending)
+        )
+
+
+@dataclass
+class DriveState:
+    """The folder listing, read once per run."""
+
+    live: dict[str, dict]
+    created_for: dict[str, list[dict]]
+
+
 def _run(args, cfg, dry) -> int:
+    return sync(args, cfg, dry).exit_code
+
+
+def sync(args, cfg, dry) -> RunResult:
     drive = drive_service()
     docs_api = docs_service()
     manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
@@ -236,10 +277,10 @@ def _run(args, cfg, dry) -> int:
                 f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
                 f"but this run expects {cfg.account_email}."
             )
-            return EXIT_START
+            return RunResult(EXIT_START)
     if not dry and folder.get("capabilities", {}).get("canAddChildren") is False:
         print(f"REFUSING: the signed-in account cannot add files to folder {folder_name!r}.")
-        return EXIT_START
+        return RunResult(EXIT_START)
 
     print(f"{'[DRY RUN]' if dry else '[APPLY]'}")
     print(f"  account  : {cfg.account}" + (f" ({who})" if who else ""))
@@ -254,7 +295,7 @@ def _run(args, cfg, dry) -> int:
         # An incomplete listing must not be treated as the playlist: it
         # would report most videos as removed and rename nothing correctly.
         print(f"ERROR: {exc}")
-        return EXIT_START
+        return RunResult(EXIT_START)
 
     videos, repeats = fetch.unique(videos)
     print(
@@ -264,11 +305,47 @@ def _run(args, cfg, dry) -> int:
     )
     playlist_ids = {v.video_id for v in videos}
 
-    # Reconcile against Drive. A manifest entry marked complete whose
-    # document has been deleted or trashed would otherwise be skipped
-    # forever, leaving a permanent gap. One folder listing is far cheaper
-    # than an existence check per entry.
-    listing = drive_mod.list_docs(drive, cfg.folder_id)
+    state = reconcile(manifest, drive, cfg.folder_id)
+
+    todo = [v for v in videos if not manifest.is_done(v.video_id)]
+    if args.limit:
+        todo = todo[: args.limit]
+
+    print(f"To process : {len(todo)}")
+    print(
+        f"Skipping   : {sum(1 for v in videos if manifest.is_done(v.video_id))} already complete\n"
+    )
+
+    result = RunResult(todo=len(todo))
+    process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result)
+
+    # Only when the manifest is being saved.
+    if cfg.sync_renames and not dry and not result.unsaved:
+        sync_titles(videos, manifest, state, drive, docs_api, result)
+
+    # Recorded only now, so new entries get their stamp too.
+    manifest.mark_seen(sorted(playlist_ids))
+
+    # Videos in the manifest but no longer in the playlist. Reported only;
+    # their transcripts may be the last surviving record.
+    result.dropped = [
+        e
+        for vid, e in manifest.entries.items()
+        if vid not in playlist_ids and e.status == COMPLETED
+    ]
+
+    report(result, manifest, dry)
+    return result
+
+
+def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:
+    """List the folder once and requeue completed entries whose file is gone.
+
+    A manifest entry marked complete whose document has been deleted or
+    trashed would otherwise be skipped forever. One folder listing is far
+    cheaper than an existence check per entry.
+    """
+    listing = drive_mod.list_docs(drive, folder_id)
     live = {f["id"]: f for f in listing}
     tracked_ids = {e.drive_file_id for e in manifest.entries.values() if e.drive_file_id}
     created_for: dict[str, list[dict]] = defaultdict(list)
@@ -298,23 +375,15 @@ def _run(args, cfg, dry) -> int:
             e.status = FAILED
             e.drive_file_id = ""
             e.note = "document missing from Drive; queued for reprocessing"
+    return DriveState(live, created_for)
 
-    todo = [v for v in videos if not manifest.is_done(v.video_id)]
-    if args.limit:
-        todo = todo[: args.limit]
 
-    print(f"To process : {len(todo)}")
-    print(
-        f"Skipping   : {sum(1 for v in videos if manifest.is_done(v.video_id))} already complete\n"
-    )
-
-    processed, skipped_nc, unavailable, failed, pending, renamed = [], [], [], [], [], []
-    rename_failures = []
+def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: RunResult) -> None:
+    """Fetch and upload each video in turn, saving the manifest after each."""
     base_delay = 60.0 / max(cfg.rate_limit_per_minute, 1)
     breaker = CircuitBreaker()
     started_at = time.time()
-    stopped_early = ""
-    unsaved = ""
+    live, created_for = state.live, state.created_for
 
     def checkpoint(entry: Entry) -> None:
         """Make a just-created file's ID durable before the next step."""
@@ -322,9 +391,8 @@ def _run(args, cfg, dry) -> int:
         manifest.save()
 
     # Adaptive pacing. Every throttle slows the whole run, and the pace
-    # never speeds back up within a run: if YouTube is rate limiting, the
-    # configured rate was too fast for current conditions and returning to
-    # it would just trip the limit again.
+    # never speeds back up within a run: returning to a rate YouTube has
+    # just throttled would trip the limit again.
     throttle_state = {"count": 0, "multiplier": 1.0}
 
     def on_throttle():
@@ -375,11 +443,11 @@ def _run(args, cfg, dry) -> int:
                     video, cfg, drive, docs_api, dry, on_throttle, checkpoint
                 )
         except QuotaExhausted as exc:
-            stopped_early = str(exc)
+            result.stopped_early = str(exc)
             print(f"        STOPPING: {exc}")
             break
         except ManifestSaveError as exc:
-            unsaved = f"{exc} (while recording {video.video_id})"
+            result.unsaved = f"{exc} (while recording {video.video_id})"
             break
         except Exception as exc:
             # One unexpected failure must not end a long run. It is
@@ -395,23 +463,23 @@ def _run(args, cfg, dry) -> int:
                 else f"{entry.word_count} words"
             )
             print(f"        ok   ({note})")
-            processed.append(entry)
+            result.processed.append(entry)
             breaker.record_success()
         elif entry.status == NO_CAPTIONS:
             print("        skip (no captions)")
-            skipped_nc.append(entry)
+            result.no_captions.append(entry)
             breaker.record_success()  # not a failure; the video simply has none
         elif entry.status == UNAVAILABLE:
             print(f"        skip ({entry.note})")
-            unavailable.append(entry)
+            result.unavailable.append(entry)
             breaker.record_success()  # permanent, and not our fault
         elif entry.status == FORMAT_PENDING:
             print(f"        uploaded, {entry.note}")
-            pending.append(entry)
+            result.pending.append(entry)
             breaker.record_failure(entry.note)
         else:
             print(f"        FAIL ({entry.note})")
-            failed.append(entry)
+            result.failed.append(entry)
             breaker.record_failure(entry.note)
 
         manifest.record(entry)
@@ -419,147 +487,146 @@ def _run(args, cfg, dry) -> int:
             try:
                 manifest.save()  # incremental: an interrupted run resumes
             except ManifestSaveError as exc:
-                unsaved = f"{exc} (after {video.video_id}" + (
+                result.unsaved = f"{exc} (after {video.video_id}" + (
                     f", Drive file {entry.drive_file_id})" if entry.drive_file_id else ")"
                 )
                 break
 
         if breaker.tripped:
-            stopped_early = breaker.reason
+            result.stopped_early = breaker.reason
             print(f"\n        STOPPING: {breaker.reason}")
             break
 
         time.sleep(base_delay * throttle_state["multiplier"])
 
-    # Title sync for documents already present. Only when the manifest is
-    # being saved, and with each file's own stored type: a config change
-    # from txt to gdoc must not make old .txt files look like Docs.
-    if cfg.sync_renames and not dry and not unsaved:
-        for video in videos:
-            e = manifest.get(video.video_id)
-            if not e or e.status != COMPLETED or not e.drive_file_id:
-                continue
-            # A deleted or private video keeps its slot in the playlist
-            # under a placeholder title. Syncing to it would erase the one
-            # name left on what may be the last copy of the transcript.
-            if PLACEHOLDER_TITLE.match(video.title):
-                continue
-            wanted = fmt.normalize_title(video.title)
-            if e.title != wanted and e.drive_file_id in live:
-                stored = file_format_of(live[e.drive_file_id].get("mimeType", ""))
-                try:
-                    drive_mod.rename(drive, e.drive_file_id, wanted, file_format=stored)
-                    if stored == "gdoc" and not drive_mod.update_title_line(
-                        docs_api, e.drive_file_id, e.title, wanted
-                    ):
-                        print(
-                            f"  renamed {video.video_id}; its header Title line was "
-                            "not the expected text, so it was left as it is"
-                        )
-                    renamed.append((e.title, wanted))
-                    e.title = wanted
-                except Exception as exc:
-                    rename_failures.append(video.video_id)
-                    print(f"  rename failed for {video.video_id}: {exc}")
 
-    # Recorded only now, so new entries get their stamp too.
-    manifest.mark_seen(sorted(playlist_ids))
+def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult) -> None:
+    """Rename files whose video was renamed on YouTube.
 
-    # Videos in the manifest but no longer in the playlist. Reported only;
-    # their transcripts may be the last surviving record.
-    dropped = [
-        e
-        for vid, e in manifest.entries.items()
-        if vid not in playlist_ids and e.status == COMPLETED
-    ]
+    Uses each file's own stored type: a config change from txt to gdoc
+    must not make old .txt files look like Docs.
+    """
+    live = state.live
+    for video in videos:
+        e = manifest.get(video.video_id)
+        if not e or e.status != COMPLETED or not e.drive_file_id:
+            continue
+        # A deleted or private video keeps its slot in the playlist
+        # under a placeholder title. Syncing to it would erase the one
+        # name left on what may be the last copy of the transcript.
+        if PLACEHOLDER_TITLE.match(video.title):
+            continue
+        wanted = fmt.normalize_title(video.title)
+        if e.title != wanted and e.drive_file_id in live:
+            stored = file_format_of(live[e.drive_file_id].get("mimeType", ""))
+            try:
+                drive_mod.rename(drive, e.drive_file_id, wanted, file_format=stored)
+                if stored == "gdoc" and not drive_mod.update_title_line(
+                    docs_api, e.drive_file_id, e.title, wanted
+                ):
+                    print(
+                        f"  renamed {video.video_id}; its header Title line was "
+                        "not the expected text, so it was left as it is"
+                    )
+                result.renamed.append((e.title, wanted))
+                e.title = wanted
+            except Exception as exc:
+                result.rename_failures.append(video.video_id)
+                print(f"  rename failed for {video.video_id}: {exc}")
 
+
+def _show(label, entries, fmt_fn) -> None:
+    if not entries:
+        return
+    print(f"\n{label}")
+    for e in entries[:25]:
+        print(f"  - {fmt_fn(e)}")
+    if len(entries) > 25:
+        print(f"  ... and {len(entries) - 25} more")
+
+
+def report(result: RunResult, manifest: Manifest, dry: bool) -> None:
+    """Print the summary, save the manifest and set result.exit_code."""
     print("\n" + "=" * 64)
-    print(f"Processed   : {len(processed)}")
-    print(f"No captions : {len(skipped_nc)}")
-    print(f"Unavailable : {len(unavailable)}")
-    print(f"Failed      : {len(failed)}")
-    if pending:
-        print(f"Formatting pending : {len(pending)}")
-    if renamed or rename_failures:
+    print(f"Processed   : {len(result.processed)}")
+    print(f"No captions : {len(result.no_captions)}")
+    print(f"Unavailable : {len(result.unavailable)}")
+    print(f"Failed      : {len(result.failed)}")
+    if result.pending:
+        print(f"Formatting pending : {len(result.pending)}")
+    if result.renamed or result.rename_failures:
         print(
-            f"Renamed     : {len(renamed)}"
-            + (f" ({len(rename_failures)} failed)" if rename_failures else "")
+            f"Renamed     : {len(result.renamed)}"
+            + (f" ({len(result.rename_failures)} failed)" if result.rename_failures else "")
         )
-    print(f"Kept (no longer in playlist) : {len(dropped)}")
+    print(f"Kept (no longer in playlist) : {len(result.dropped)}")
 
-    def show(label, entries, fmt_fn):
-        if not entries:
-            return
-        print(f"\n{label}")
-        for e in entries[:25]:
-            print(f"  - {fmt_fn(e)}")
-        if len(entries) > 25:
-            print(f"  ... and {len(entries) - 25} more")
-
-    show(
+    _show(
         "No captions available — not processed, will retry on later runs:",
-        skipped_nc,
+        result.no_captions,
         lambda e: f"{e.video_id}  {e.title[:55]}",
     )
-    show(
+    _show(
         "Unavailable — private, deleted, or restricted:",
-        unavailable,
+        result.unavailable,
         lambda e: f"{e.video_id}  {e.title[:45]} ({e.note})",
     )
-    show("Failed — will retry on the next run:", failed, lambda e: f"{e.video_id}  {e.note[:60]}")
-    show(
+    _show(
+        "Failed — will retry on the next run:",
+        result.failed,
+        lambda e: f"{e.video_id}  {e.note[:60]}",
+    )
+    _show(
         "Uploaded, formatting still to apply on the next run:",
-        pending,
+        result.pending,
         lambda e: f"{e.video_id}  {e.drive_file_id}",
     )
-    show(
+    _show(
         "In Drive but no longer in the playlist (kept deliberately):",
-        dropped,
+        result.dropped,
         lambda e: f"{e.video_id}  {e.title[:55]}",
     )
 
-    if renamed:
+    if result.renamed:
         print("\nRenamed:")
-        for old, new in renamed[:20]:
+        for old, new in result.renamed[:20]:
             print(f"  - {old[:40]} -> {new[:40]}")
 
     if dry:
         print("\nDry run — nothing uploaded, manifest not written.")
         print("Re-run with --apply to process.")
-    elif not unsaved:
+    elif not result.unsaved:
         try:
             manifest.save()
             print(f"\nManifest saved: {len(manifest.entries)} entries")
         except ManifestSaveError as exc:
-            unsaved = str(exc)
+            result.unsaved = str(exc)
 
-    if unsaved:
+    if result.unsaved:
         print("\n" + "!" * 64)
         print("MANIFEST NOT SAVED — RUN STOPPED")
-        print(f"  {unsaved}")
+        print(f"  {result.unsaved}")
         print("  The last saved manifest is unchanged. No further uploads were")
         print("  started. Files created in this run carry their video ID, so the")
         print("  next run finds them instead of uploading again. Fix the disk or")
         print("  permissions problem, then re-run.")
         print("!" * 64)
-        return EXIT_UNSAVED
-
-    if stopped_early:
-        done = len(processed) + len(skipped_nc) + len(unavailable) + len(failed) + len(pending)
+        result.exit_code = EXIT_UNSAVED
+    elif result.stopped_early:
         print("\n" + "!" * 64)
         print("RUN STOPPED EARLY")
-        print(f"  {stopped_early}")
-        print(f"  Reached {done} of {len(todo)}.")
+        print(f"  {result.stopped_early}")
+        print(f"  Reached {result.reached} of {result.todo}.")
         print(
             "  The manifest is accurate for what completed. Re-run to "
             "resume from where this stopped."
         )
         print("!" * 64)
-        return EXIT_STOPPED
-
-    if failed or pending or rename_failures:
-        return EXIT_PARTIAL
-    return EXIT_OK
+        result.exit_code = EXIT_STOPPED
+    elif result.failed or result.pending or result.rename_failures:
+        result.exit_code = EXIT_PARTIAL
+    else:
+        result.exit_code = EXIT_OK
 
 
 if __name__ == "__main__":
