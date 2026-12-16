@@ -285,3 +285,11 @@ def test_export_names_fit_the_filesystem(tmp_path):
 def test_export_names_of_short_titles_are_unchanged():
     assert export.safe_filename("a" * 300, A, shared=False) == "a" * 150 + ".txt"
     assert export.safe_filename("Talk: part 1?", A, shared=False) == "Talk part 1.txt"
+
+
+def test_query_literals_are_escaped():
+    from yt2drive.pipeline.drive import q_literal
+
+    assert q_literal("FOLDER0001") == "'FOLDER0001'"
+    assert q_literal("it's") == "'it\\'s'"
+    assert q_literal("a\\b") == "'a\\\\b'"

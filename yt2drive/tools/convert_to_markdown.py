@@ -33,7 +33,7 @@ import time
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
-from yt2drive.pipeline.drive import FORMATS, download_text, replace_content
+from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
@@ -50,7 +50,8 @@ def list_txt(drive, folder_id: str) -> list[dict]:
             lambda: (
                 drive.files()
                 .list(
-                    q=f"'{folder_id}' in parents and trashed = false and mimeType = 'text/plain'",
+                    q=f"{q_literal(folder_id)} in parents and trashed = false "
+                    "and mimeType = 'text/plain'",
                     fields="nextPageToken, files(id,name)",
                     pageSize=1000,
                     pageToken=token,

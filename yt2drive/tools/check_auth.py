@@ -18,6 +18,7 @@ import sys
 from yt2drive.pipeline import auth, fetch, paths
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline.auth import docs_service, drive_service
+from yt2drive.pipeline.drive import q_literal
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DOC_MIME = "application/vnd.google-apps.document"
@@ -83,7 +84,7 @@ def main() -> int:
     resp = (
         drive.files()
         .list(
-            q=f"'{cfg.folder_id}' in parents and trashed = false",
+            q=f"{q_literal(cfg.folder_id)} in parents and trashed = false",
             fields="files(id,name,mimeType)",
             pageSize=100,
         )

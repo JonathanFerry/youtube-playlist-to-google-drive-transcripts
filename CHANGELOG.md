@@ -42,6 +42,7 @@ All notable changes to this project. Versions follow
   still running.
 
 ### Security
+- Values in Drive queries are quoted and escaped by one helper.
 - New state and lock directories are created readable by the current user
   only (on macOS they are the same directory as the credentials), and
   lock files are written `0600`.

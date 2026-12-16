@@ -31,6 +31,11 @@ RECHECK_DELAY = 2.0
 CREATE_ATTEMPTS = 3
 
 
+def q_literal(value: str) -> str:
+    """value as a quoted string literal for a Drive query (q=)."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
 def _maybe_committed(exc: Exception) -> bool:
     return (
         is_transient(exc)
@@ -65,8 +70,8 @@ def file_name(title: str, file_format: str = "txt") -> str:
 def find_uploaded(drive, folder_id: str, video_id: str) -> list[dict]:
     """Files in the folder that this tool created for this video."""
     q = (
-        f"'{folder_id}' in parents and trashed = false and "
-        f"appProperties has {{ key='{APP_VIDEO_KEY}' and value='{video_id}' }}"
+        f"{q_literal(folder_id)} in parents and trashed = false and appProperties has "
+        f"{{ key={q_literal(APP_VIDEO_KEY)} and value={q_literal(video_id)} }}"
     )
     resp = with_retry(
         lambda: drive.files().list(q=q, fields="files(id,name,mimeType)", pageSize=10).execute(),
@@ -285,7 +290,7 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
                 drive.files()
                 .list(
                     q=(
-                        f"'{folder_id}' in parents and trashed = false and ("
+                        f"{q_literal(folder_id)} in parents and trashed = false and ("
                         "mimeType = 'application/vnd.google-apps.document' or "
                         "mimeType = 'text/plain' or "
                         "mimeType = 'text/markdown' or mimeType = 'text/x-markdown')"
