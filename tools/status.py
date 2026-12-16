@@ -2,8 +2,10 @@
 """
 status.py - one-glance progress across all runs.
 
-    .venv/bin/python status.py          # snapshot
-    .venv/bin/python status.py --watch  # refresh every 60s
+    python -m tools.status          # snapshot
+    python -m tools.status --watch  # refresh every 60s
+
+Needs pgrep (macOS, Linux) to show running processes.
 
 Checks the supervisor separately from the worker. The log alone will not
 tell you the chain is broken: a dead supervisor still leaves its current
@@ -30,10 +32,13 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 
-# Never read these. credentials.json and token.json are secrets and have
-# no business being opened by a status display.
-SKIP = {"credentials.json", "token.json", "config.json",
-        "package.json", "package-lock.json"}
+
+
+def manifest_paths() -> list[Path]:
+    """Only the configured manifests: never a glob over *.json, which also
+    matches credentials.json and every token-<profile>.json."""
+    from tools.audit import default_manifests
+    return [BASE / n for n in dict.fromkeys(default_manifests()) if (BASE / n).exists()]
 
 
 def running(pattern: str) -> str | None:
@@ -107,7 +112,7 @@ def snapshot() -> None:
         print("    ^ everything has stopped")
 
 
-    manifests = sorted(p for p in BASE.glob("*.json") if p.name not in SKIP)
+    manifests = manifest_paths()
     if manifests:
         print("\nMANIFESTS")
         grand_ok = grand_seen = 0

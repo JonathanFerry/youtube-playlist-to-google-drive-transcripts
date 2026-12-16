@@ -9,6 +9,8 @@ Neither credentials.json nor token.json should ever enter a git repo.
 
 from __future__ import annotations
 
+import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -49,18 +51,37 @@ def _profile_from_config() -> str:
     path = BASE_DIR / "config.toml"
     if not path.exists():
         return "default"
+    # A config file that exists but cannot be read is an error, not an
+    # absent setting: falling back to "default" would pick a different
+    # account's token without saying so.
     try:
         with path.open("rb") as fh:
-            return (tomllib.load(fh).get("auth", {})
-                    .get("account", "default").strip() or "default")
-    except (OSError, tomllib.TOMLDecodeError):
-        return "default"
+            raw = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"config.toml is not valid TOML: {exc}")
+    account = raw.get("auth", {}).get("account", "default") \
+        if isinstance(raw.get("auth", {}), dict) else None
+    if not isinstance(account, str):
+        raise SystemExit(f"config.toml: auth.account must be a string, got {account!r}")
+    return account.strip() or "default"
+
+
+PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 def set_profile(name: str) -> None:
-    """Override the configured profile. Rarely needed."""
+    """Override the configured profile (queue jobs pass one explicitly)."""
     global _profile
-    _profile = (name or "default").strip() or "default"
+    name = (name or "default").strip() or "default"
+    if not PROFILE_NAME.fullmatch(name):
+        raise SystemExit(f"invalid account profile name {name!r}")
+    _profile = name
+
+
+def signed_in_email(drive) -> str:
+    """The email of the account the current token belongs to."""
+    about = drive.about().get(fields="user(emailAddress)").execute()
+    return about.get("user", {}).get("emailAddress", "").lower()
 
 
 def active_profile() -> str:
@@ -91,7 +112,7 @@ def get_credentials() -> Credentials:
     if creds and creds.expired and creds.refresh_token:
         try:
             creds.refresh(Request())
-            tp.write_text(creds.to_json())
+            _write_token(tp, creds)
             return creds
         except (RefreshError, TransportError, OSError) as exc:
             # A revoked or expired refresh token, a network failure, or an
@@ -110,9 +131,16 @@ def get_credentials() -> Credentials:
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
     print(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
     creds = flow.run_local_server(port=0)
-    tp.write_text(creds.to_json())
-    tp.chmod(0o600)
+    _write_token(tp, creds)
     return creds
+
+
+def _write_token(path: Path, creds) -> None:
+    """Write a token readable by this user only, from the moment it exists."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(creds.to_json())
+    os.chmod(path, 0o600)
 
 
 def drive_service():

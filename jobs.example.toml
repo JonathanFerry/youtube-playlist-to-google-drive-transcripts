@@ -10,7 +10,12 @@
 # one clean run.
 #
 # Each job gets its own manifest, named after the job in lowercase, and
-# can be re-run independently of the others.
+# can be re-run independently of the others. Names must be distinct
+# (ignoring case) and two jobs may not share a folder.
+#
+# Optional per job: account (profile), email (the account it must be
+# signed in as), file_format. A job without an account uses config.toml's.
+# config.toml is read, never written, by the queue.
 
 [[job]]
 name = "FirstPlaylist"

@@ -10,6 +10,11 @@
 # browser once.
 account = "default"
 
+# Optional: the Google account email this profile must be signed in as.
+# When set, a run refuses to write if the saved token belongs to anyone
+# else. Recommended whenever you use more than one profile.
+# email = "you@example.com"
+
 [source]
 # YouTube playlist to mirror. Must be public or unlisted — a private
 # playlist returns HTTP 403 without authentication.
@@ -35,8 +40,11 @@ file_format = "txt"
 [behaviour]
 # Never delete. Videos removed from the playlist keep their transcripts and
 # are only reported. A video pulled from YouTube makes its transcript the
-# only surviving copy, so removal is not mirrored.
+# only surviving copy, so removal is not mirrored. Setting this to true is
+# refused.
 delete_removed = false
+
+# true / false must be unquoted: "false" in quotes is an error.
 
 # Sync Drive document titles when a YouTube title changes.
 sync_renames = true

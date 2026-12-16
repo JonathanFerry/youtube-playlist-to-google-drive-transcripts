@@ -1,0 +1,2 @@
+# Caption fixtures reproduce YouTube's lines that hold a single space.
+tests/data/*.vtt -whitespace
