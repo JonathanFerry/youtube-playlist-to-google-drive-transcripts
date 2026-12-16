@@ -1,8 +1,7 @@
 name: tests
 
-# Runs on every push to main and every pull request. The tests use
-# generated captions and in-memory stand-ins for YouTube, Drive and Docs —
-# no Google credentials are needed, and none are available to this workflow.
+# The tests use generated captions and in-memory stand-ins for YouTube,
+# Drive and Docs. No Google credentials are needed or available here.
 on:
   push:
     branches: [main]
@@ -12,14 +11,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         # 3.11 is the floor: the config loader uses tomllib.
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: macos-latest
+            python-version: "3.13"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -28,31 +36,28 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          # Test-only: pyflakes for lint, PyYAML so the front-matter check
-          # actually runs instead of being skipped.
-          pip install pyflakes PyYAML pytest
+          pip install -e ".[dev]"
 
       - name: Lint
-        run: pyflakes *.py pipeline/*.py tools/*.py tests/*.py tests/data/*.py examples/*.py
+        run: |
+          ruff check .
+          ruff format --check .
 
       - name: Import every module
-        # Catches the failure class that hurt most here: a local module
-        # shadowing a standard library name breaks on import, not on use,
-        # so it passes a lint check and then kills every spawned job.
-        # Covers the entry points and tools, not just the pipeline.
+        # A local module that shadows a standard-library name fails on
+        # import, not on use, so check every module imports cleanly.
         run: |
           python -c "
-          import importlib, pathlib, sys
-          sys.path.insert(0, '.')
+          import importlib, pathlib
           for pkg in ('pipeline', 'tools'):
               for p in sorted(pathlib.Path(pkg).glob('*.py')):
                   if p.stem != '__init__':
                       importlib.import_module(f'{pkg}.{p.stem}')
-          for name in ('run', 'run_queue'):
+          for name in ('run', 'run_queue', 'yt2drive'):
               importlib.import_module(name)
           print('all modules import')
           "
@@ -65,9 +70,11 @@ jobs:
             [ "$n" = "__init__" ] && continue
             python -m "tools.$n" --help > /dev/null
           done
+          yt2drive --help > /dev/null
+          yt2drive sync --help > /dev/null
 
-      - name: Tests
-        run: python -m pytest -q
+      - name: Tests with coverage
+        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=73
 
       - name: Offline demo
         run: python examples/demo.py
