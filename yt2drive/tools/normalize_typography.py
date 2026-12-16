@@ -17,7 +17,7 @@ folder are counted and left alone.
     python -m tools.normalize_typography --folder-id XXX
 
 Exit status: 0 done, 1 a document could not be checked or styled,
-3 another run holds the folder.
+2 the token belongs to another account, 3 another run holds the folder.
 """
 
 from __future__ import annotations
@@ -25,44 +25,84 @@ from __future__ import annotations
 import argparse
 import sys
 
+from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.resilience import with_retry
+
+
+def _effective(own: dict, named: dict, kind: str, style_type: str) -> dict:
+    """A style with inherited values filled in.
+
+    The Docs API leaves inherited properties unset: a paragraph inherits
+    from its named style, and every named style from NORMAL_TEXT.
+    """
+    merged: dict = {}
+    for layer in (named.get("NORMAL_TEXT", {}), named.get(style_type, {})):
+        merged.update(layer.get(kind, {}))
+    merged.update(own)
+    return merged
+
+
+def _size(dim: dict | None) -> float | None:
+    """A Dimension's size in points; a Dimension without a magnitude is 0."""
+    if dim is None:
+        return None
+    return dim.get("magnitude", 0)
 
 
 def audit(docs_api, file_id: str) -> list[str]:
     """Report which typography properties are non-compliant.
 
+    Values are the effective ones, inherited from the named styles where
+    a paragraph or run leaves them unset. A converted Doc that was never
+    styled inherits 1.15 spacing and Arial 11 from NORMAL_TEXT and is
+    reported. A property that resolves to no value at all is reported too.
+
     Every paragraph is checked, including the trailing empty one. It is
     invisible in the rendered document but Cmd+A selects it, so a stale
-    Arial 11 there makes the toolbar show blank font and size fields and
-    no colour swatch, because the selection spans mixed values.
+    Arial 11 there makes the toolbar show blank font and size fields.
+    The body's final newline cannot be styled (the API refuses a range
+    that includes it), so only explicit values are checked on that run.
     """
-    doc = docs_api.documents().get(documentId=file_id).execute()
+    doc = with_retry(
+        lambda: docs_api.documents().get(documentId=file_id).execute(), label="docs get"
+    )
+    named = {s.get("namedStyleType"): s for s in doc.get("namedStyles", {}).get("styles", [])}
+    content = doc.get("body", {}).get("content", [])
+    body_end = max((el.get("endIndex", 0) for el in content), default=0)
     issues = set()
 
-    for element in doc.get("body", {}).get("content", []):
+    for element in content:
         para = element.get("paragraph")
         if not para:
             continue
 
-        style = para.get("paragraphStyle", {})
-        if style.get("lineSpacing", fmt.LINE_SPACING) != fmt.LINE_SPACING:
+        own = para.get("paragraphStyle", {})
+        style_type = own.get("namedStyleType", "NORMAL_TEXT")
+        style = _effective(own, named, "paragraphStyle", style_type)
+        if style.get("lineSpacing") != fmt.LINE_SPACING:
             issues.add("line spacing")
         for key, want in (("spaceAbove", fmt.SPACE_ABOVE_PT), ("spaceBelow", fmt.SPACE_BELOW_PT)):
-            if style.get(key, {}).get("magnitude", 0) != want:
+            if _size(style.get(key)) != want:
                 issues.add("paragraph spacing")
 
         for run in para.get("elements", []):
-            ts = run.get("textRun", {}).get("textStyle", {})
-            fam = ts.get("weightedFontFamily", {}).get("fontFamily")
-            if fam and fam != fmt.FONT_FAMILY:
+            text_run = run.get("textRun")
+            if text_run is None:
+                continue
+            ts = text_run.get("textStyle", {})
+            final_newline = text_run.get("content") == "\n" and run.get("endIndex") == body_end
+            eff = ts if final_newline else _effective(ts, named, "textStyle", style_type)
+            fam = eff.get("weightedFontFamily", {}).get("fontFamily")
+            if fam != fmt.FONT_FAMILY and (fam or not final_newline):
                 issues.add("font")
-            size = ts.get("fontSize", {}).get("magnitude")
-            if size and size != fmt.FONT_SIZE_PT:
+            size = _size(eff.get("fontSize"))
+            if size != fmt.FONT_SIZE_PT and (size or not final_newline):
                 issues.add("size")
 
             # An explicit colour is non-compliant even when it renders
@@ -81,9 +121,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Apply the house typography to Google Docs.")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--folder-id", default="")
+    auth.add_account_arguments(ap)
     args = ap.parse_args()
 
     cfg = config_mod.load()
+    if args.account:
+        auth.set_profile(args.account)
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
         return run_locked(folder_id, "normalize_typography", lambda: _normalize(args, folder_id))
@@ -91,9 +134,16 @@ def main() -> int:
 
 
 def _normalize(args, folder_id) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
+    refusal = auth.refuse_wrong_account(drive, args.account, args.account_email)
+    if refusal:
+        print(refusal)
+        return 2
+    docs_api = docs_service()
 
-    name = drive.files().get(fileId=folder_id, fields="name").execute()["name"]
+    name = with_retry(
+        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+    )["name"]
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {name}")
     print(
         f"  target: {fmt.FONT_FAMILY} {fmt.FONT_SIZE_PT}pt, single spacing, no paragraph spacing\n"

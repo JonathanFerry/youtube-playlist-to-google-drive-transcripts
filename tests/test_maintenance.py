@@ -6,7 +6,9 @@ import io
 import json
 import sys
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
+from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from tests.fakes import DOC_MIME
@@ -102,6 +104,86 @@ class Maintenance(Base):
         self.assertEqual([c.args[1] for c in check.call_args_list], [d])
         self.assertEqual([fid for fid, _ in self.docs.batches], [d])
 
+    def test_typography_resolves_inherited_styles(self):
+        # A converted Doc carries no explicit styles: 1.15 spacing and
+        # Arial 11 come from NORMAL_TEXT and must still be reported.
+        d = self.drive.add("Three", txt("Three", C), DOC_MIME)
+        self.assertEqual(
+            normalize_typography.audit(self.docs, d),
+            ["font", "line spacing", "paragraph spacing", "size"],
+        )
+        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60)
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
+        self.assertEqual([fid for fid, _ in self.docs.batches], [d])
+        self.assertEqual(normalize_typography.audit(self.docs, d), [])
+        # A second pass finds nothing left to do.
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
+        self.assertEqual(len(self.docs.batches), 1)
+        self.assertIn("Already compliant : 1", self.out.getvalue())
+
+    def test_typography_compliant_named_style_needs_no_change(self):
+        d = self.drive.add("Three", txt("Three", C), DOC_MIME)
+        normal = self.docs.named_styles[0]
+        normal["paragraphStyle"].update(
+            lineSpacing=100, spaceAbove={"unit": "PT"}, spaceBelow={"unit": "PT"}
+        )
+        normal["textStyle"] = {
+            "weightedFontFamily": {"fontFamily": fmt.FONT_FAMILY},
+            "fontSize": {"magnitude": fmt.FONT_SIZE_PT, "unit": "PT"},
+        }
+        self.assertEqual(normalize_typography.audit(self.docs, d), [])
+        # A heading style inherits from NORMAL_TEXT but can override it.
+        self.docs.named_styles.append(
+            {"namedStyleType": "HEADING_1", "textStyle": {"fontSize": {"magnitude": 20}}}
+        )
+        self.docs.style(d)["paragraph"]["namedStyleType"] = "HEADING_1"
+        self.assertEqual(normalize_typography.audit(self.docs, d), ["size"])
+
+    def test_typography_final_newline_checks_explicit_values_only(self):
+        normal = normalize_typography.fmt
+        doc = {
+            "namedStyles": {"styles": [dict(self.docs.named_styles[0])]},
+            "body": {
+                "content": [
+                    {"endIndex": 1, "sectionBreak": {}},
+                    {
+                        "startIndex": 1,
+                        "endIndex": 7,
+                        "paragraph": {
+                            "paragraphStyle": {
+                                "lineSpacing": 100,
+                                "spaceAbove": {"unit": "PT"},
+                                "spaceBelow": {"unit": "PT"},
+                            },
+                            "elements": [
+                                {
+                                    "endIndex": 6,
+                                    "textRun": {
+                                        "content": "Hello",
+                                        "textStyle": {
+                                            "weightedFontFamily": {
+                                                "fontFamily": normal.FONT_FAMILY
+                                            },
+                                            "fontSize": {"magnitude": normal.FONT_SIZE_PT},
+                                        },
+                                    },
+                                },
+                                {"endIndex": 7, "textRun": {"content": "\n", "textStyle": {}}},
+                            ],
+                        },
+                    },
+                ]
+            },
+        }
+        api = unittest.mock.MagicMock()
+        api.documents().get().execute.return_value = doc
+        self.assertEqual(normalize_typography.audit(api, "d"), [])
+        last = doc["body"]["content"][1]["paragraph"]["elements"][1]["textRun"]
+        last["textStyle"] = {"weightedFontFamily": {"fontFamily": "Arial"}}
+        self.assertEqual(normalize_typography.audit(api, "d"), ["font"])
+
     def test_rename_keeps_each_files_type(self):
         self.drive.add("old one.txt", txt("New One", A))
         self.drive.add("old two", txt("New Two", B), DOC_MIME)
@@ -113,6 +195,48 @@ class Maintenance(Base):
         self.assertEqual(
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
+
+    def test_write_tools_refuse_the_wrong_account(self):
+        # The fake Drive is signed in as tester@example.com.
+        (self.root / "config.toml").write_text(
+            '[auth]\naccount = "home"\nemail = "a@example.com"\n', encoding="utf-8"
+        )
+        self.drive.add("old one.txt", txt("New One", A))
+        doc = self.drive.add("Two", txt("Two", B), DOC_MIME)
+        cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
+        names = sorted(f["name"] for f in self.drive.live())
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(rename_to_titles.time, "sleep"),
+        ):
+            for mod, args in (
+                (rename_to_titles, ["--folder-id", "F", "--apply"]),
+                (normalize_typography, ["--apply"]),
+                (convert_to_markdown, ["--apply"]),
+            ):
+                with self.subTest(mod.__name__):
+                    self.assertEqual(self.cli(mod, *args), 2)
+                    self.assertIn("expects a@example.com", self.out.getvalue())
+            self.assertEqual(sorted(f["name"] for f in self.drive.live()), names)
+            self.assertEqual(self.docs.batches, [])
+            # The right account, named explicitly, may write.
+            self.assertEqual(
+                self.cli(
+                    rename_to_titles,
+                    "--folder-id",
+                    "F",
+                    "--apply",
+                    "--account-email",
+                    "Tester@example.com",
+                ),
+                0,
+            )
+            self.assertEqual(
+                self.cli(normalize_typography, "--apply", "--account-email", "tester@example.com"),
+                0,
+            )
+        self.assertIn("New One.txt", [f["name"] for f in self.drive.live()])
+        self.assertEqual([fid for fid, _ in self.docs.batches], [doc])
 
     def rename_with_listing(self, reverse):
         real = drive_mod.list_docs
@@ -238,6 +362,30 @@ class Maintenance(Base):
             self.assertNotIn(self.cli(dedupe_all), (0, None))
             self.assertNotIn(self.cli(convert_to_markdown), (0, None))
         spawn.assert_not_called()
+
+    def test_jobs_are_read_the_same_way_everywhere(self):
+        # Values with stray spaces, which the queue accepts, must reach
+        # dedupe and conversion stripped.
+        jobs = self.root / "jobs.toml"
+        jobs.write_text(
+            f'[[job]]\nname = "One"\nfolder_id = " {FID} "\nplaylist_url = " {PLAYLIST}1 "\n'
+            'account = " "\nemail = " "\n',
+            encoding="utf-8",
+        )
+        self.manifest([], folder=FID, name="one.json")
+        with (
+            patch.object(dedupe_all, "JOBS_PATH", jobs),
+            patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn,
+        ):
+            self.assertEqual(self.cli(dedupe_all), 0)
+        cmd = spawn.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--folder-id") + 1], FID)
+        self.assertNotIn("--account", cmd)
+        self.assertEqual(cmd[cmd.index("--account-email") + 1], "")
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(convert_to_markdown, "--job", "ONE"), 0)
+        self.assertIn("One: 0 .txt files", self.out.getvalue())
 
     def test_reports_read_configured_manifests_only(self):
         self.manifest([(A, "d1")], name="manifest.json")

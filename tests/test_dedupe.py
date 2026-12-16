@@ -120,6 +120,20 @@ class Cleanup(Base):
         self.assertEqual(self.drive.trashed, [])
         self.assertIn("changed since the preview", self.out.getvalue())
 
+    def test_tracked_copy_changed_after_preview_is_skipped(self):
+        d1 = self.drive.add("Interview.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", A))
+        real_still_safe = dedupe.still_safe
+
+        def edit_keeper_then_check(drive, doc, keeper, folder):
+            drive.files().update(fileId=d1, body={"name": "Interview.txt"}).execute()
+            return real_still_safe(drive, doc, keeper, folder)
+
+        with patch.object(dedupe, "still_safe", edit_keeper_then_check):
+            self.run_dedupe(self.manifest([(A, d1)]), "--apply")
+        self.assertEqual(self.drive.trashed, [])
+        self.assertIn("the tracked copy changed since the preview", self.out.getvalue())
+
 
 class CleanupWithMockedDrive(MockedServices):
     """Cleanup checks against a mocked Drive."""

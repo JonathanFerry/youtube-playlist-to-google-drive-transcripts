@@ -83,6 +83,12 @@ jobs:
           print('wheel top level:', top)
           "
 
+      - name: Tests run from the source distribution
+        run: |
+          python -m build --sdist -o sdist .
+          mkdir sdist-x && tar xzf sdist/*.tar.gz -C sdist-x
+          cd sdist-x/*/ && python -m pytest -q -p no:cacheprovider
+
       - name: Tests with coverage
         run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=77
 

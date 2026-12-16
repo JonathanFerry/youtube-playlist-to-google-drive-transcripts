@@ -9,6 +9,7 @@ rather than something to guess around.
 
 from __future__ import annotations
 
+import argparse
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -28,6 +29,17 @@ FOLDER_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
 PLAYLIST_URL = re.compile(
     r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*"
 )
+
+
+def non_negative_int(value: str) -> int:
+    """argparse type for a count where 0 means "no limit"."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {value!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
 
 
 def folder_id_problem(value: str) -> str:
@@ -147,12 +159,21 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     """Load config.toml, then apply explicit overrides (for queue jobs).
 
     Overrides never touch the file on disk: a job's settings live only in
-    the process that runs it.
+    the process that runs it. None means "not given"; for account_email,
+    "" is given and turns the account check off. auth.email belongs to the
+    configured account, so an override naming another account without an
+    email of its own runs with no email check.
     """
     if not path.exists():
         raise SystemExit(f"Missing {path}\nCopy config.example.toml to that path and edit it.")
     cfg = parse(read_toml(path))
-    given = {k: v for k, v in overrides.items() if v not in (None, "")}
+    given = {
+        k: v.strip() if isinstance(v, str) else v
+        for k, v in overrides.items()
+        if v is not None and (v != "" or k == "account_email")
+    }
+    if given.get("account", cfg.account) != cfg.account and "account_email" not in given:
+        given["account_email"] = ""
     if given:
         cfg = validate(replace(cfg, **given))
     return cfg

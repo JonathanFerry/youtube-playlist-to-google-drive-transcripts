@@ -41,9 +41,12 @@ python examples/demo.py
 
 The demo runs the real pipeline three times against an in-memory Drive
 with generated captions. No Google account or network is needed. CI runs
-it on every change. Output on Python 3.12:
+it on every change. Output on Python 3.12 (the first line names the
+Python version and the commit you run):
 
 ```text
+Python 3.12.13, commit f211368
+
 1. First run: playlist lists A, A, B; A and B are both titled 'Interview'
    exit 0; files in Drive: 2; uploads: 2
    Interview.txt   Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
@@ -108,6 +111,8 @@ python3 -m venv .venv
 .venv/bin/pip install -e .          # or: .venv/bin/pip install -r requirements.txt
 mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"   # macOS
 cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcripts/config.toml"
+mkdir -p ~/.config/yt-playlist-transcripts                              # Linux
+cp config.example.toml ~/.config/yt-playlist-transcripts/config.toml
 ```
 
 ### Where files are kept
@@ -149,12 +154,16 @@ The broad `auth/drive` scope is used rather than the narrower
 `drive.file` because the bootstrap reads transcripts the app did not
 create. Tokens are saved in the config directory as `token.json` for
 the `default` profile and `token-<profile>.json` for any other, written
-readable by your user only.
+readable by your user only. A token gives full access to that account's
+Drive: keep the config directory out of synced folders and backups, and
+revoke the app at myaccount.google.com if a token leaks.
 
 If you use more than one Google account, give each a profile name
-(`[auth] account`) and its email (`[auth] email`). A run, and
-`tools.dedupe`, then refuse to start if the saved token belongs to a
-different account.
+(`[auth] account`) and its email (`[auth] email`). A run and every
+tool that changes Drive (`dedupe`, `rename_to_titles`,
+`normalize_typography`, `convert_to_markdown`) then refuse to start,
+with exit 2 for the tools, if the saved token belongs to a different
+account.
 
 ## Usage
 
@@ -193,12 +202,24 @@ Every command is a dry run until `--apply`.
 
 ### Exit status of `run.py`
 
-`0` done · `1` could not start (config, account, folder, or an
-incomplete playlist listing) · `2` stopped early (circuit breaker,
-quota, or YouTube throttling or a network failure while listing the
-playlist) · `3` another run holds the folder · `4` finished, but some
-videos failed or still need formatting; the next run retries them ·
-`5` the manifest could not be saved, so the run stopped.
+`0` done · `1` could not start (config, account, folder, an
+incomplete playlist listing, or a Google sign-in is needed outside a
+terminal) · `2` stopped early (circuit breaker, quota, or YouTube
+throttling or a network failure while listing the playlist or
+refreshing the Google token) · `3` another run holds the folder · `4`
+finished, but some videos failed, still need formatting, or could not
+be renamed; the next run retries them · `5` the manifest could not be
+saved, so the run stopped.
+
+### Unattended runs
+
+A command opens a browser to sign in only when it runs in a terminal
+(stdin and stdout both a TTY) and `YT2DRIVE_NO_BROWSER` is not set. In
+cron, launchd, or with output redirected to a log, a token Google has
+revoked stops the run with exit 1 and a message to run `yt2drive
+check-auth` from a terminal. A network failure while refreshing the
+token is retried four times over about half a minute, then stops the run
+with exit 2; nothing is written, and the next run carries on.
 
 ### Maintenance
 
@@ -235,14 +256,21 @@ Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
 - **English captions only.** The tool asks for the `en-orig`, `en-US` and
   `en` tracks. A video with none of them is reported as "no captions" and
   retried later; how many there are depends on the playlist. The track
-  name does not say whether a person or YouTube's recogniser wrote it.
+  name does not say whether a person or YouTube's recogniser wrote it,
+  and for a video in another language the `en` track may be YouTube's
+  machine translation.
+- **Browser cookies.** `cookies_from_browser` hands yt-dlp that
+  browser's whole cookie jar, and bulk fetching while signed in can get
+  the Google account flagged. Use a separate browser profile (for
+  example `chrome:Profile 2`).
 - **Rolling captions.** De-duplication applies only to YouTube's rolling
   auto-captions, recognised by their inline word timings; other tracks
   keep every cue. In an auto-caption track, a word or phrase repeated
   right after a line that ends with the same words is indistinguishable
   from YouTube's own repetition and is dropped once.
 - **One computer at a time.** The folder lock stops two runs on the same
-  computer. It cannot see a run on another computer.
+  computer that use the same state directory. It cannot see a run on
+  another computer, or one started with a different `YT2DRIVE_HOME`.
 - **Google Docs output** is covered by the offline tests against the
   in-memory Drive. For 1.1.0 its recovery paths were also checked by
   hand against real Google services in a test folder; that check is not

@@ -11,6 +11,7 @@ chosen way, including "the create committed but the response was lost".
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import re
@@ -205,16 +206,53 @@ class _Files:
         return _Req(run)
 
 
+# The NORMAL_TEXT named style of a Doc converted from plain text. Body
+# paragraphs inherit every property they leave unset from it.
+CONVERTED_NORMAL_TEXT = {
+    "namedStyleType": "NORMAL_TEXT",
+    "paragraphStyle": {
+        "namedStyleType": "NORMAL_TEXT",
+        "lineSpacing": 115,
+        "spaceAbove": {"unit": "PT"},
+        "spaceBelow": {"magnitude": 8, "unit": "PT"},
+    },
+    "textStyle": {
+        "weightedFontFamily": {"fontFamily": "Arial", "weight": 400},
+        "fontSize": {"magnitude": 11, "unit": "PT"},
+    },
+}
+
+
 class FakeDocs:
-    """Docs API: get returns a body whose end index tracks the text."""
+    """Docs API: get returns a body whose end index tracks the text.
+
+    Each Doc is one paragraph with one text run. Its explicit paragraph
+    and text styles start empty (inherited from NORMAL_TEXT) and change
+    only through updateParagraphStyle and updateTextStyle requests.
+    """
 
     def __init__(self, drive: FakeDrive):
         self.drive = drive
         self.batches: list[tuple[str, list]] = []
         self.fail_style = 0
+        self.named_styles = [copy.deepcopy(CONVERTED_NORMAL_TEXT)]
+        self.styles: dict[str, dict[str, dict]] = {}
+
+    def style(self, document_id: str) -> dict[str, dict]:
+        return self.styles.setdefault(document_id, {"paragraph": {}, "text": {}})
 
     def documents(self):
         return _Documents(self)
+
+
+def _apply_fields(style: dict, given: dict, fields: str) -> None:
+    """A fields mask: a named field takes the given value, or is cleared."""
+    for name in fields.split(","):
+        name = name.strip()
+        if name in given:
+            style[name] = copy.deepcopy(given[name])
+        else:
+            style.pop(name, None)
 
 
 class _Documents:
@@ -227,13 +265,34 @@ class _Documents:
             # A Doc body starts at index 1 and ends with a newline that
             # cannot be styled past; endIndex counts UTF-16 code units.
             end = 1 + len(text.encode("utf-16-le")) // 2 + (0 if text.endswith("\n") else 1)
+            style = self.docs.style(documentId)
             return {
+                "namedStyles": {"styles": copy.deepcopy(self.docs.named_styles)},
                 "body": {
                     "content": [
                         {"endIndex": 1, "sectionBreak": {}},
-                        {"endIndex": end, "paragraph": {}},
+                        {
+                            "startIndex": 1,
+                            "endIndex": end,
+                            "paragraph": {
+                                "paragraphStyle": {
+                                    "namedStyleType": "NORMAL_TEXT",
+                                    **copy.deepcopy(style["paragraph"]),
+                                },
+                                "elements": [
+                                    {
+                                        "startIndex": 1,
+                                        "endIndex": end,
+                                        "textRun": {
+                                            "content": text,
+                                            "textStyle": copy.deepcopy(style["text"]),
+                                        },
+                                    }
+                                ],
+                            },
+                        },
                     ]
-                }
+                },
             }
 
         return _Req(run)
@@ -246,6 +305,14 @@ class _Documents:
                 # the run records format_pending.
                 raise FakeHttpError(400, "styling rejected")
             self.docs.batches.append((documentId, body["requests"]))
+            style = self.docs.style(documentId)
+            for req in body["requests"]:
+                if "updateTextStyle" in req:
+                    r = req["updateTextStyle"]
+                    _apply_fields(style["text"], r["textStyle"], r["fields"])
+                elif "updateParagraphStyle" in req:
+                    r = req["updateParagraphStyle"]
+                    _apply_fields(style["paragraph"], r["paragraphStyle"], r["fields"])
             return {}
 
         return _Req(run)

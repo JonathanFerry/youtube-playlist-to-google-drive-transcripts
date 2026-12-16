@@ -138,14 +138,24 @@ def plan(drive, docs: list[dict], tracked: dict[str, str]):
 def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
     """Re-check a planned trash at apply time. Returns '' or the reason not to."""
     fields = "parents,trashed,modifiedTime"
-    now = drive.files().get(fileId=doc["id"], fields=fields).execute()
+
+    def get(file_id):
+        return with_retry(
+            lambda: drive.files().get(fileId=file_id, fields=fields).execute(), label="recheck"
+        )
+
+    now = get(doc["id"])
     if now.get("trashed") or folder_id not in now.get("parents", []):
         return "no longer in the folder"
     if doc.get("modifiedTime") and now.get("modifiedTime") != doc["modifiedTime"]:
         return "changed since the preview"
-    kept = drive.files().get(fileId=keeper["id"], fields=fields).execute()
+    kept = get(keeper["id"])
     if kept.get("trashed") or folder_id not in kept.get("parents", []):
         return "the tracked copy is no longer in the folder"
+    # If the tracked copy was edited, the duplicate may be the last
+    # unedited original.
+    if keeper.get("modifiedTime") and kept.get("modifiedTime") != keeper["modifiedTime"]:
+        return "the tracked copy changed since the preview"
     return ""
 
 
@@ -155,12 +165,7 @@ def main() -> int:
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
-    ap.add_argument("--account", help="account profile to act as (default: config.toml)")
-    ap.add_argument(
-        "--account-email",
-        help="refuse to run unless signed in as this email "
-        "(default: auth.email in config.toml, for the configured profile)",
-    )
+    auth.add_account_arguments(ap)
     args = ap.parse_args()
     if args.account:
         auth.set_profile(args.account)
@@ -177,11 +182,7 @@ def main() -> int:
 
 def _dedupe(args, tracked) -> int:
     drive = drive_service()
-    refusal = auth.wrong_account(
-        drive,
-        auth.active_profile(),
-        auth.expected_email(args.account, getattr(args, "account_email", None)),
-    )
+    refusal = auth.refuse_wrong_account(drive, args.account, getattr(args, "account_email", None))
     if refusal:
         print(refusal)
         return 2

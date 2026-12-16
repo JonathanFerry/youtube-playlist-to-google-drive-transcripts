@@ -13,10 +13,12 @@ video pulled from YouTube makes its transcript the only surviving copy.
 Exit status:
   0  every video was handled (a video with no captions, or a private or
      deleted one, is a handled outcome, not a failure)
-  1  could not start: configuration, account, folder, or an incomplete
-     playlist listing
+  1  could not start: configuration, account, folder, an incomplete
+     playlist listing, or a Google sign-in is needed and there is no
+     terminal to do it in
   2  stopped early: the circuit breaker tripped, quota ran out, or the
-     playlist could not be listed because of throttling or the network
+     playlist could not be listed or the Google token refreshed because
+     of throttling or the network
   3  another run holds this folder
   4  finished, but some videos failed, still need formatting, or could
      not be renamed; the next run retries them
@@ -181,7 +183,7 @@ def file_format_of(mime: str) -> str:
     return "txt"
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Archive a playlist's English captions to Drive.")
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
@@ -190,25 +192,44 @@ def main() -> int:
         help="dry run only: also download and clean each new video's captions (slow)",
     )
     ap.add_argument("--manifest", default="manifest.json")
-    ap.add_argument("--limit", type=int, default=0, help="stop after N new videos")
+    ap.add_argument(
+        "--limit",
+        type=config_mod.non_negative_int,
+        default=0,
+        help="stop after N new videos (0: no limit)",
+    )
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
     ap.add_argument("--account", help="account profile (token) to act as")
-    ap.add_argument("--account-email", help="refuse to write unless signed in as this email")
+    ap.add_argument(
+        "--account-email",
+        help="refuse to write unless signed in as this email (empty: no check)",
+    )
     ap.add_argument("--playlist-url")
     ap.add_argument("--folder-id")
     ap.add_argument("--file-format", choices=config_mod.FORMATS)
     plog.add_arguments(ap)
-    args = ap.parse_args()
-    plog.configure(args.verbose, args.quiet)
+    return ap.parse_args(argv)
 
-    cfg = config_mod.load(
+
+def load_config(args: argparse.Namespace, path=None) -> config_mod.Config:
+    """config.toml with this run's explicit settings applied."""
+    email = args.account_email
+    return config_mod.load(
+        *([path] if path else []),
         account=args.account,
-        account_email=(args.account_email or "").lower(),
+        account_email=None if email is None else email.strip().lower(),
         playlist_url=args.playlist_url,
         folder_id=args.folder_id,
         file_format=args.file_format,
     )
+
+
+def main() -> int:
+    args = parse_args()
+    plog.configure(args.verbose, args.quiet)
+
+    cfg = load_config(args)
     auth.set_profile(cfg.account)
     dry = not args.apply
 
@@ -341,7 +362,7 @@ def sync(args, cfg, dry) -> RunResult:
         return RunResult(EXIT_START)
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
-    if args.limit:
+    if args.limit > 0:
         todo = todo[: args.limit]
 
     log.info(f"To process : {len(todo)}")

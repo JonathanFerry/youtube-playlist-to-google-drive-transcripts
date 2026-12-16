@@ -21,6 +21,8 @@ guess.
     python -m tools.convert_to_markdown --apply --job FirstPlaylist
 
 Without a jobs.toml, the folder in config.toml and manifest.json are used.
+A job's email (or auth.email in config.toml) must match the signed-in
+account, as for sync.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import json
 import sys
 import time
 
+from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
@@ -123,7 +126,7 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     by_file = {e["drive_file_id"]: e for e in entries.values() if e.get("drive_file_id")}
 
     files = list_txt(drive, job["folder_id"])
-    if limit:
+    if limit > 0:
         files = files[:limit]
     print(f"\n{job['name']}: {len(files)} .txt files", flush=True)
 
@@ -153,9 +156,7 @@ def load_jobs() -> list[dict]:
     if not path.exists():
         cfg = config_mod.load()
         return [{"name": "manifest", "folder_id": cfg.folder_id, "playlist_url": cfg.playlist_url}]
-    jobs = config_mod.read_toml(path).get("job", [])
-    validate_jobs(jobs)
-    return jobs
+    return validate_jobs(config_mod.read_toml(path).get("job", []))
 
 
 def main() -> int:
@@ -164,12 +165,14 @@ def main() -> int:
     )
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
     ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
-    ap.add_argument("--limit", type=int, default=0, help="first N files per job")
+    ap.add_argument(
+        "--limit", type=config_mod.non_negative_int, default=0, help="first N files per job"
+    )
     args = ap.parse_args()
 
     jobs = load_jobs()
     if args.job:
-        jobs = [j for j in jobs if j["name"] == args.job]
+        jobs = [j for j in jobs if j["name"].lower() == args.job.strip().lower()]
         if not jobs:
             print(f"no job named {args.job}")
             return 2
@@ -186,6 +189,12 @@ def main() -> int:
         return 2
 
     drive = drive_service()
+    for job in jobs:
+        email = job.get("email")
+        refusal = auth.refuse_wrong_account(drive, None, None if email is None else email.strip())
+        if refusal:
+            print(f"{job['name']}: {refusal}")
+            return 2
     print("[APPLY]" if args.apply else "[DRY RUN]")
     totals, all_problems = {}, []
     for job in jobs:

@@ -58,3 +58,24 @@ def test_old_commands_run_the_package(old, new):
     old_help, new_help = _help(*old), _help(*new)
     # argparse names the program after argv[0]; the options are the same.
     assert old_help.split("options:")[-1] == new_help.split("options:")[-1]
+
+
+@pytest.mark.parametrize("tool", _modules("yt2drive/tools"))
+def test_tool_files_run_as_scripts_without_an_install(tool, tmp_path):
+    # python tools/<tool>.py from a checkout whose venv has only the
+    # requirements installed: -S skips the .pth files, so the editable
+    # install is invisible and only site-packages itself is on the path.
+    import site
+    import sysconfig
+
+    env = {"PYTHONPATH": sysconfig.get_paths()["purelib"], "PATH": "/usr/bin:/bin"}
+    env["PYTHONPATH"] += ":" + ":".join(site.getsitepackages())
+    proc = subprocess.run(
+        [sys.executable, "-S", str(ROOT / "tools" / f"{tool}.py"), "--help"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "usage:" in proc.stdout

@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import sys
 import time
 from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
@@ -197,3 +198,24 @@ def test_newest_manifest_age(state):
     os.utime(p, (time.time() - 600, time.time() - 600))
     with patch("yt2drive.tools.status.manifest_paths", return_value=[p]):
         assert 9 < watchdog.newest_manifest_age() < 11
+
+
+def test_watchdog_without_pgrep_stops_with_a_message(monkeypatch, capsys):
+    from yt2drive.tools import watchdog
+
+    monkeypatch.setenv("PATH", "/nonexistent")
+    with pytest.raises(SystemExit, match="needs pgrep"):
+        watchdog.alive("x")
+    monkeypatch.setattr(sys, "argv", ["watchdog"])
+    assert watchdog.main() == 1
+    assert "needs pgrep" in capsys.readouterr().out
+
+
+def test_process_checks_see_only_this_users_processes():
+    from yt2drive.tools import status, watchdog
+
+    with patch.object(status.subprocess, "run", return_value=NS(stdout="42\n")) as run:
+        assert status.running("x") == "42"
+        assert watchdog.alive("x")
+    for call in run.call_args_list:
+        assert call.args[0][:3] == ["pgrep", "-u", str(os.getuid())]

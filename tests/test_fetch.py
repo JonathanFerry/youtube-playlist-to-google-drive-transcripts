@@ -47,6 +47,8 @@ class Captions(unittest.TestCase):
             "ERROR: [youtube] x: Private video. Sign in if you've been granted access": fetch.Unavailable,
             "ERROR: [youtube] x: Sign in to confirm your age": fetch.Unavailable,
             "ERROR: unable to download video data: HTTP Error 429: Too Many Requests": fetch.RateLimited,
+            "ERROR: [youtube] x: Sign in to confirm you're not a bot.": fetch.RateLimited,
+            "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.": fetch.RateLimited,
             "ERROR: <urlopen error [Errno 8] nodename nor servname provided>": fetch.FetchFailed,
             "ERROR: connection timed out": fetch.FetchFailed,
             "": fetch.FetchFailed,

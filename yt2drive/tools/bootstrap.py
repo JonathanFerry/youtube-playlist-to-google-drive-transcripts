@@ -32,11 +32,13 @@ import subprocess
 import sys
 
 from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import fetch
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.manifest import COMPLETED, Entry, Manifest
+from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -72,10 +74,15 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     cmd += ["--", playlist_url]
 
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"  (playlist lookup unavailable: {exc})")
         return {}
+    if proc.returncode != 0:
+        # A partial listing could hide a second video with the same title.
+        print(f"  (playlist lookup incomplete: {proc.stderr.strip()[-160:]})")
+        return {}
+    out = proc.stdout
 
     seen: dict[str, str] = {}
     duplicated: set[str] = set()
@@ -83,6 +90,8 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
         if "\t" not in line:
             continue
         vid, title = line.split("\t", 1)
+        if not fetch.VIDEO_ID.fullmatch(vid):
+            continue
         key = norm_title(title)
         if key in seen:
             duplicated.add(key)
@@ -119,7 +128,9 @@ def main() -> int:
 
 def _bootstrap(args, cfg, folder_id) -> int:
     drive = drive_service()
-    meta = drive.files().get(fileId=folder_id, fields="name").execute()
+    meta = with_retry(
+        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+    )
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} folder: {meta['name']}")
     print(f"          id: {folder_id}\n")

@@ -118,3 +118,17 @@ class BootstrapWithMockedDrive(MockedServices):
             self.cli(bootstrap, "--manifest", self.mc, "--apply")
         if self.mc.exists():
             self.assertNotIn(A, json.loads(self.mc.read_text())["entries"])
+
+
+def test_title_lookup_ignores_a_failed_or_malformed_listing():
+    listing = f"{A}\tOne\nnot-an-id\tTwo\n{B}\tThree\n"
+    with patch.object(
+        bootstrap.subprocess, "run", return_value=NS(returncode=0, stdout=listing, stderr="")
+    ):
+        assert bootstrap.playlist_titles("p") == {"one": A, "three": B}
+    with patch.object(
+        bootstrap.subprocess,
+        "run",
+        return_value=NS(returncode=1, stdout=listing, stderr="HTTP Error 429"),
+    ):
+        assert bootstrap.playlist_titles("p") == {}

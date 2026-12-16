@@ -6,6 +6,26 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Fixed
+- A network failure while refreshing the Google token is retried, then
+  stops the run with exit 2. It no longer opens a browser sign-in.
+- A browser sign-in starts only in an interactive terminal and when
+  `YT2DRIVE_NO_BROWSER` is unset; otherwise the run stops with exit 1
+  and says to run `yt2drive check-auth`.
+- A queue job on another account no longer inherits `auth.email` from
+  `config.toml`. `email = ""` in a job turns the account check off.
+- `normalize_typography` resolves styles inherited from the Doc's named
+  styles, so never-styled Docs are no longer counted as compliant.
+- `rename_to_titles`, `normalize_typography` and `convert_to_markdown`
+  refuse to write as the wrong account (exit 2), like sync and dedupe.
+- Values in `jobs.toml` are stripped the same way by every command.
+- `--limit` rejects negative numbers.
+- Only speaker labels are removed from the start of caption lines.
+- YouTube's bot check is treated as throttling whatever the apostrophe.
+- `dedupe` skips a copy whose tracked original changed since the preview.
+- The watchdog stops with a message when `pgrep` is missing; status and
+  watchdog look only at the current user's processes.
+- A pip-installed copy never keeps state in `site-packages`.
+- The source distribution includes the test helpers, so its tests run.
 - `yt2drive` prints the error message of a command that stops with one
   (a missing or invalid config, missing credentials) instead of exiting
   silently, and restores `sys.argv` afterwards.

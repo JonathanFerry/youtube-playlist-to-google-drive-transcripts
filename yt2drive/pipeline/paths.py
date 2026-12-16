@@ -6,10 +6,11 @@ files. STATE_DIR holds the manifests and the lock files. Both are outside
 the code checkout, so a copy or zip of the repository carries no tokens:
 
   YT2DRIVE_HOME set     both are that directory
-  existing setup        both are the repository folder, when it already
-                        holds config.toml, jobs.toml, credentials.json, a
-                        token or manifest.json (installs from before this
-                        layout keep working unchanged)
+  existing setup        both are the repository folder, when it is a
+                        source checkout (pyproject.toml or .git) that
+                        already holds config.toml, jobs.toml,
+                        credentials.json, a token or manifest.json
+                        (installs from before this layout keep working)
   otherwise             the per-user directories:
                           macOS    ~/Library/Application Support/<APP>
                           Windows  %APPDATA%\\<APP>
@@ -31,7 +32,14 @@ REPO = Path(__file__).resolve().parents[2]
 LEGACY_FILES = ("config.toml", "jobs.toml", "credentials.json", "token.json", "manifest.json")
 
 
+def _is_checkout(repo: Path) -> bool:
+    """A source checkout, not site-packages after a regular pip install."""
+    return (repo / "pyproject.toml").exists() or (repo / ".git").exists()
+
+
 def _uses_repo_folder(repo: Path) -> bool:
+    if not _is_checkout(repo):
+        return False
     return any((repo / name).exists() for name in LEGACY_FILES) or any(repo.glob("token-*.json"))
 
 

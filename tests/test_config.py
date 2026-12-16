@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from tests.support import (
     BASE_CFG,
     MOCK_CFG,
@@ -71,6 +73,7 @@ class ConfigValues(Base):
 class Paths(unittest.TestCase):
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.repo / "pyproject.toml").write_text("")
         self.enterContext(patch.dict("os.environ", {"YT2DRIVE_HOME": ""}))
 
     def test_existing_setup_in_the_checkout_keeps_working(self):
@@ -80,6 +83,17 @@ class Paths(unittest.TestCase):
                 (self.repo / name).write_text("x")
                 self.assertEqual(paths.resolve(self.repo), (self.repo, self.repo))
                 (self.repo / name).unlink()
+
+    def test_installed_package_never_uses_site_packages(self):
+        # After a regular pip install the folder above the package is
+        # site-packages, where state must never be read or written.
+        site = self.repo / "site-packages"
+        site.mkdir()
+        (site / "config.toml").write_text("x")
+        (site / "token.json").write_text("x")
+        self.assertNotEqual(paths.resolve(site)[0], site)
+        (site / ".git").mkdir()
+        self.assertEqual(paths.resolve(site), (site, site))
 
     def test_new_install_uses_the_user_directories(self):
 
@@ -109,3 +123,15 @@ class ConfigFile(MockedServices):
         self.cfgfile.write_text(MOCK_CFG + 'sync_renames = "false"\n', encoding="utf-8")
         with self.assertRaises((ValueError, SystemExit, TypeError)):
             config.load(self.cfgfile)
+
+
+def test_limit_must_not_be_negative(capsys):
+    from yt2drive import sync
+
+    assert sync.parse_args(["--limit", "0"]).limit == 0
+    assert sync.parse_args(["--limit", "3"]).limit == 3
+    for bad in ("-1", "x"):
+        with pytest.raises(SystemExit) as stop:
+            sync.parse_args(["--limit", bad])
+        assert stop.value.code == 2
+    assert "must be 0 or more" in capsys.readouterr().err

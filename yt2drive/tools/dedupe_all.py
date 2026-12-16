@@ -37,8 +37,7 @@ def main() -> int:
         print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
         return 1
 
-    jobs = read_toml(JOBS_PATH).get("job", [])
-    validate_jobs(jobs)
+    jobs = validate_jobs(read_toml(JOBS_PATH).get("job", []))
     if not jobs:
         print("no jobs defined in jobs.toml")
         return 1

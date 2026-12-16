@@ -60,13 +60,17 @@ EXIT_PARTIAL = 4  # sync: finished, some items failed (retryable)
 def load_jobs() -> list[dict]:
     if not JOBS_PATH.exists():
         raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
-    jobs = config_mod.read_toml(JOBS_PATH).get("job", [])
-    validate_jobs(jobs)
-    return jobs
+    return validate_jobs(config_mod.read_toml(JOBS_PATH).get("job", []))
 
 
-def validate_jobs(jobs: list[dict]) -> None:
-    """Refuse the whole queue up front rather than fail at job 4 of 5."""
+def validate_jobs(jobs: list[dict]) -> list[dict]:
+    """Refuse the whole queue up front rather than fail at job 4 of 5.
+
+    Returns the jobs with surrounding spaces stripped from every value and
+    an empty account or file_format dropped, so every command that reads
+    jobs.toml sees the same values. An empty email is kept: it turns the
+    account check off.
+    """
     names: dict[str, str] = {}
     folders: dict[str, str] = {}
     for i, job in enumerate(jobs, 1):
@@ -103,6 +107,15 @@ def validate_jobs(jobs: list[dict]) -> None:
                 f"{folders[folder]!r}; two jobs on one folder duplicate documents"
             )
         folders[folder] = name
+    return [_normalised(job) for job in jobs]
+
+
+def _normalised(job: dict) -> dict:
+    out = {key: value.strip() for key, value in job.items()}
+    for key in ("account", "file_format"):
+        if key in out and not out[key]:
+            del out[key]
+    return out
 
 
 def job_settings(job: dict, base) -> dict:
@@ -145,8 +158,9 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
         "--file-format",
         s["file_format"],
     ]
-    if s["account_email"]:
-        cmd += ["--account-email", s["account_email"]]
+    # Always passed, empty included, so the child never falls back to the
+    # base account's email.
+    cmd += ["--account-email", s["account_email"]]
     # Appended last, so "yt2drive.sync --apply" stays together for tools.status.
     return cmd + (extra or [])
 

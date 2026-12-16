@@ -111,3 +111,19 @@ def test_empty_input():
 
 def test_header_only_input():
     assert clean.vtt_to_text("WEBVTT\nKind: captions\nLanguage: en\n")[0] == ""
+
+
+def test_speaker_labels_go_but_bracketed_speech_stays():
+    from yt2drive.pipeline.clean import _clean_line
+
+    cases = {
+        "[JOHN] Hello there.": "Hello there.",
+        "- [Man]: Over here.": "Over here.",
+        "[Speaker 2] Yes.": "Yes.",
+        "[Dr. Jane Smith] Thanks.": "Thanks.",
+        "[2019] was the year it changed.": "[2019] was the year it changed.",
+        "[sic] they said so.": "[sic] they said so.",
+        "Mid-line [JOHN] stays.": "Mid-line [JOHN] stays.",
+    }
+    for raw, want in cases.items():
+        assert _clean_line(raw) == want, raw
