@@ -26,14 +26,18 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pipeline import log as plog
 from pipeline import paths
+
+log = plog.get("manifest")
 
 # Manifests live in the state directory (see pipeline/paths.py).
 BASE_DIR = paths.STATE_DIR
+SCHEMA = 1
 
 COMPLETED = "completed"
 FORMAT_PENDING = "format_pending"
@@ -66,6 +70,17 @@ class Entry:
         return asdict(self)
 
 
+ENTRY_FIELDS = {f.name for f in fields(Entry)}
+
+
+def _entry(raw: dict) -> Entry:
+    """An Entry from its saved form; keys this version does not know are skipped."""
+    unknown = set(raw) - ENTRY_FIELDS
+    if unknown:
+        log.debug(f"ignoring unknown manifest keys {sorted(unknown)} for {raw.get('video_id')}")
+    return Entry(**{k: v for k, v in raw.items() if k in ENTRY_FIELDS})
+
+
 class Manifest:
     """Video-ID-keyed state, persisted as JSON."""
 
@@ -82,7 +97,16 @@ class Manifest:
         if not path.exists():
             return m
 
-        data = json.loads(path.read_text())
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+            entries = {vid: _entry(raw) for vid, raw in data.get("entries", {}).items()}
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise SystemExit(
+                f"Manifest {path} is unreadable: {exc}\n"
+                "Restore it from a backup or move it aside, then re-run."
+            ) from None
         stored_folder = data.get("folder_id", "")
         if stored_folder and folder_id and stored_folder != folder_id:
             raise SystemExit(
@@ -93,12 +117,12 @@ class Manifest:
             )
         m.folder_id = stored_folder or folder_id
         m.created_at = data.get("created_at", m.created_at)
-        for vid, raw in data.get("entries", {}).items():
-            m.entries[vid] = Entry(**raw)
+        m.entries = entries
         return m
 
     def save(self) -> None:
         payload = {
+            "schema": SCHEMA,
             "folder_id": self.folder_id,
             "created_at": self.created_at,
             "updated_at": _now(),

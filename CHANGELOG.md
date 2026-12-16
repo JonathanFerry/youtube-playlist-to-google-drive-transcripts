@@ -22,6 +22,9 @@ All notable changes to this project. Versions follow
   the ` [videoId]` suffix by the files themselves (the one already holding
   the plain name, else the oldest), not by listing order, so a second run
   renames nothing.
+- A manifest written by a newer version (unknown keys) loads, and a
+  truncated or corrupt manifest stops the run with its path instead of a
+  traceback. Manifests now record `"schema": 1`.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.
