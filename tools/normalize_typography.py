@@ -24,12 +24,9 @@ Exit status: 0 done, 1 a document could not be checked or styled,
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
-import sys
 
 from pipeline import config as config_mod
 from pipeline import drive as drive_mod

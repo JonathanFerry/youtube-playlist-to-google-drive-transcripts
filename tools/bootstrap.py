@@ -28,14 +28,11 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import re
 import subprocess
-import sys
 
 from pipeline import config as config_mod
 from pipeline.auth import drive_service, docs_service

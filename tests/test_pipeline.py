@@ -6,7 +6,6 @@ import tempfile
 import pathlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pipeline import format as fmt
 from pipeline import clean

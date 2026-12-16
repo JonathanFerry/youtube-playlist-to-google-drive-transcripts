@@ -16,10 +16,8 @@ nothing follows it.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import json
@@ -28,7 +26,6 @@ import subprocess
 import time
 from collections import Counter
 from datetime import datetime
-from pathlib import Path
 
 from pipeline.paths import STATE_DIR
 

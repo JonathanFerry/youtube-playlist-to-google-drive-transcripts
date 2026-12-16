@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "youtube-playlist-to-google-drive-transcripts"
+version = "1.1.0"
+description = "Save the English captions of a YouTube playlist to Google Drive, one transcript per video."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Jonathan Ferry" }]
+requires-python = ">=3.11"
+# Keep in step with requirements.txt. yt-dlp is installed separately (see README).
+dependencies = [
+    "google-api-python-client>=2.190",
+    "google-auth>=2.50",
+    "google-auth-httplib2>=0.2",
+    "google-auth-oauthlib>=1.2",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: Console",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.15", "PyYAML>=6"]
+
+[project.scripts]
+yt2drive = "yt2drive:main"
+
+[project.urls]
+Repository = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
+
+[tool.setuptools]
+py-modules = ["run", "run_queue", "yt2drive"]
+packages = ["pipeline", "tools"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".claude"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pipeline", "tools", "tests", "run", "run_queue", "yt2drive"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["pipeline", "tools", "run", "run_queue", "yt2drive"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true
