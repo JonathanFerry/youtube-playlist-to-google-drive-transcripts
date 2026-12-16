@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline import log as plog
+from yt2drive.pipeline import log as plog
 
 log = plog.get("fetch")
 

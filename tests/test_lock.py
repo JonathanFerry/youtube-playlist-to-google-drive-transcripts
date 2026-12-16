@@ -13,15 +13,15 @@ from pathlib import Path
 from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
 
-from pipeline import lock
 from tests.support import (
     MockedServices,
 )
+from yt2drive.pipeline import lock
 
 LOCK_HOLDER = """
 import sys, time
 sys.path.insert(0, {root!r})
-from pipeline import lock
+from yt2drive.pipeline import lock
 from pathlib import Path
 lock.LOCK_DIR = Path({lockdir!r})
 try:

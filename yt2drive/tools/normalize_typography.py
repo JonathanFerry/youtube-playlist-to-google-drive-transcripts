@@ -25,12 +25,12 @@ from __future__ import annotations
 import argparse
 import sys
 
-from pipeline import config as config_mod
-from pipeline import drive as drive_mod
-from pipeline import format as fmt
-from pipeline.auth import docs_service, drive_service
-from pipeline.drive import DOC_MIME, list_docs
-from pipeline.lock import run_locked
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import docs_service, drive_service
+from yt2drive.pipeline.drive import DOC_MIME, list_docs
+from yt2drive.pipeline.lock import run_locked
 
 
 def audit(docs_api, file_id: str) -> list[str]:

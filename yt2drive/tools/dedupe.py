@@ -40,13 +40,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from pipeline import auth
-from pipeline import format as fmt
-from pipeline.auth import drive_service
-from pipeline.drive import list_docs, read_text
-from pipeline.lock import run_locked
-from pipeline.paths import STATE_DIR
-from pipeline.resilience import with_retry
+from yt2drive.pipeline import auth
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import drive_service
+from yt2drive.pipeline.drive import list_docs, read_text
+from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.paths import STATE_DIR
+from yt2drive.pipeline.resilience import with_retry
 
 
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:

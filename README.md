@@ -26,9 +26,10 @@ yt2drive sync                       # dry run: which videos are new
 yt2drive sync --apply               # upload
 ```
 
-`yt2drive sync` is `python run.py`, `yt2drive queue` is
-`python run_queue.py`, and `yt2drive <tool>` is `python -m tools.<tool>`;
-either form takes the same flags. See [Setup](#setup) for credentials and
+The code is one package, `yt2drive`. `yt2drive sync` is `python -m
+yt2drive.sync`, `yt2drive queue` is `python -m yt2drive.queue`, and
+`yt2drive <tool>` is `python -m yt2drive.tools.<tool>`; every form takes
+the same flags. See [Setup](#setup) for credentials and
 config, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## See it work, offline
@@ -248,26 +249,25 @@ Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
 ## Layout
 
 ```
-run.py                  process one playlist (yt2drive sync)
-run_queue.py            process several in series (yt2drive queue)
-yt2drive.py             the yt2drive command
+yt2drive/               the package (the only thing pip installs)
+  cli.py                the yt2drive command
+  sync.py               process one playlist (yt2drive sync)
+  queue.py              process several in series (yt2drive queue)
+  pipeline/             imported, never run directly
+    auth  config  format  clean  fetch
+    drive  manifest  resilience  lock  paths  log
+  tools/                run occasionally, on their own
+    bootstrap             record transcripts already in a folder
+    check_auth            verify the account and the folder
+    audit                 what was captured, and why the rest was not
+    status / watchdog     progress, and alerts when a run breaks
+    dedupe / dedupe_all   move verified duplicate copies to Trash
+    export                copy transcripts to a local folder
+    rename_to_titles      names from each file's header title
+    normalize_typography  restyle Google Docs
+    convert_to_markdown   turn tracked .txt files into .md in place
+
 examples/demo.py        the offline demonstration above
-
-pipeline/               imported, never run directly
-  auth  config  format  clean  fetch
-  drive  manifest  resilience  lock  paths  log
-
-tools/                  run occasionally, on their own
-  bootstrap             record transcripts already in a folder
-  check_auth            verify the account and the folder
-  audit                 what was captured, and why the rest was not
-  status / watchdog     progress, and alerts when a run breaks
-  dedupe / dedupe_all   move verified duplicate copies to Trash
-  export                copy transcripts to a local folder
-  rename_to_titles      names from each file's header title
-  normalize_typography  restyle Google Docs
-  convert_to_markdown   turn tracked .txt files into .md in place
-
 tests/                  offline tests and the in-memory Drive they use
 ```
 

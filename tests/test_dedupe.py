@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from pipeline import auth, lock
 from tests.support import (
     A,
     B,
@@ -14,7 +13,8 @@ from tests.support import (
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive.pipeline import auth, lock
+from yt2drive.tools import (
     dedupe,
     dedupe_all,
 )
@@ -151,7 +151,9 @@ class CleanupWithMockedDrive(MockedServices):
         ):
             self.cli(dedupe_all)
         cmd = spawn.call_args.args[0]
-        self.assertTrue(str(Path(dedupe.__file__).resolve()) in cmd or "tools.dedupe" in cmd, cmd)
+        self.assertTrue(
+            str(Path(dedupe.__file__).resolve()) in cmd or "yt2drive.tools.dedupe" in cmd, cmd
+        )
         self.assertNotIn("--account-email", cmd)
 
     def test_batch_cleanup_passes_each_jobs_email(self):

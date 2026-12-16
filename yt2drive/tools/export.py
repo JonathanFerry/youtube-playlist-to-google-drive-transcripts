@@ -34,11 +34,11 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from pipeline import format as fmt
-from pipeline.auth import drive_service
-from pipeline.drive import MD_MIMES, read_text
-from pipeline.paths import STATE_DIR
-from pipeline.resilience import with_retry
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import drive_service
+from yt2drive.pipeline.drive import MD_MIMES, read_text
+from yt2drive.pipeline.paths import STATE_DIR
+from yt2drive.pipeline.resilience import with_retry
 
 # Characters a filesystem will not accept, plus the control range.
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

@@ -1,14 +1,14 @@
 """
-run.py - the pipeline.
+sync.py - the pipeline (yt2drive sync; python run.py in a checkout).
 
 Append-and-report. New videos are processed; everything already in the
 manifest is skipped; videos removed from the playlist keep their
 transcripts and are only reported. Nothing is ever deleted, because a
 video pulled from YouTube makes its transcript the only surviving copy.
 
-    python run.py            # dry run: list what is new, fetch nothing
-    python run.py --fetch    # dry run that also downloads and cleans captions
-    python run.py --apply    # process and upload
+    yt2drive sync            # dry run: list what is new, fetch nothing
+    yt2drive sync --fetch    # dry run that also downloads and cleans captions
+    yt2drive sync --apply    # process and upload
 
 Exit status:
   0  every video was handled (a video with no captions, or a private or
@@ -34,15 +34,15 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from pipeline import auth, fetch
-from pipeline import config as config_mod
-from pipeline import drive as drive_mod
-from pipeline import format as fmt
-from pipeline import log as plog
-from pipeline.auth import docs_service, drive_service
-from pipeline.clean import vtt_to_text
-from pipeline.lock import AlreadyRunning, FolderLock
-from pipeline.manifest import (
+from yt2drive.pipeline import auth, fetch
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.auth import docs_service, drive_service
+from yt2drive.pipeline.clean import vtt_to_text
+from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.manifest import (
     COMPLETED,
     FAILED,
     FORMAT_PENDING,
@@ -52,7 +52,7 @@ from pipeline.manifest import (
     Manifest,
     ManifestSaveError,
 )
-from pipeline.resilience import CircuitBreaker, QuotaExhausted, with_retry
+from yt2drive.pipeline.resilience import CircuitBreaker, QuotaExhausted, with_retry
 
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
@@ -191,7 +191,7 @@ def main() -> int:
     )
     ap.add_argument("--manifest", default="manifest.json")
     ap.add_argument("--limit", type=int, default=0, help="stop after N new videos")
-    # Explicit settings for one run, used by run_queue.py. They override
+    # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
     ap.add_argument("--account", help="account profile (token) to act as")
     ap.add_argument("--account-email", help="refuse to write unless signed in as this email")

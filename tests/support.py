@@ -11,13 +11,13 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
-import run
-import run_queue
-from pipeline import auth, config, drive, fetch, lock, manifest, resilience
-from pipeline import format as fmt
-from pipeline import manifest as mf
 from tests.fakes import FakeDocs, FakeDrive
-from tools import (
+from yt2drive import queue as run_queue
+from yt2drive import sync as run
+from yt2drive.pipeline import auth, config, drive, fetch, lock, manifest, resilience
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import manifest as mf
+from yt2drive.tools import (
     audit,
     bootstrap,
     dedupe,

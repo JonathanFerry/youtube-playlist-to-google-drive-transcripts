@@ -1,23 +1,25 @@
 """
-run_queue.py - work through several playlists in series.
+queue.py - work through several playlists in series.
 
-Each job runs the pipeline with its own manifest and its own settings,
-passed to run.py explicitly on the command line. config.toml is read once
+Each job runs the pipeline (yt2drive.sync) in its own process, with its
+own manifest and its own settings passed explicitly on the command line. config.toml is read once
 as the base and never written: a job that names no account gets the base
 account, not whichever account the previous job used.
 
 Every job is checked before the first one starts: names must be distinct
 and safe as file names, and two jobs may not share a destination folder.
 
-A job that stops early stops the QUEUE, not just itself. run.py exits 2
+A job that stops early stops the QUEUE, not just itself. A sync exits 2
 when its circuit breaker trips or quota runs out, and that almost always
 means something systemic: expired credentials, exhausted quota, no
 network. Continuing would burn through the remaining playlists producing
 the same failure thousands of times. A job that finishes with a few
 failed items (exit 4) does not stop the queue; it is reported.
 
-    python run_queue.py            # show the plan and current state
-    python run_queue.py --apply    # run it
+    yt2drive queue            # show the plan and current state
+    yt2drive queue --apply    # run it
+
+(python run_queue.py from a code checkout is the same.)
 """
 
 from __future__ import annotations
@@ -32,13 +34,16 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from pipeline import config as config_mod
-from pipeline import lock, paths
-from pipeline import log as plog
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import lock, paths
+from yt2drive.pipeline import log as plog
 
 log = plog.get("queue")
 
-BASE = Path(__file__).resolve().parent  # where run.py is
+# The folder holding the yt2drive package, so a child process can import
+# it whether the package is installed or run from a checkout.
+BASE = Path(__file__).resolve().parents[1]
+SYNC_MODULE = "yt2drive.sync"
 CONFIG_DIR, STATE_DIR = paths.CONFIG_DIR, paths.STATE_DIR
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
@@ -49,7 +54,7 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-EXIT_PARTIAL = 4  # run.py: finished, some items failed (retryable)
+EXIT_PARTIAL = 4  # sync: finished, some items failed (retryable)
 
 
 def load_jobs() -> list[dict]:
@@ -126,7 +131,8 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     cmd = [
         sys.executable,
         "-u",
-        "run.py",
+        "-m",
+        SYNC_MODULE,
         "--apply",
         "--manifest",
         manifest_name(job),
@@ -141,7 +147,7 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     ]
     if s["account_email"]:
         cmd += ["--account-email", s["account_email"]]
-    # Appended last, so "run.py --apply" stays together for tools.status.
+    # Appended last, so "yt2drive.sync --apply" stays together for tools.status.
     return cmd + (extra or [])
 
 

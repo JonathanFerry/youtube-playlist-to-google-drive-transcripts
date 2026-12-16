@@ -27,17 +27,19 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from pipeline import lock
-from pipeline.paths import STATE_DIR
+from yt2drive.pipeline import lock
+from yt2drive.pipeline.paths import STATE_DIR
 
-WORKER = "run.py --apply|yt2drive sync --apply"
-SUPERVISOR = "run_queue.py --apply|yt2drive queue --apply"
+# Command lines of a sync run and of the queue: from a checkout, through the
+# yt2drive command, or as modules (how the queue starts each job).
+WORKER = "run.py --apply|yt2drive.sync --apply"
+SUPERVISOR = "run_queue.py --apply|yt2drive.queue --apply"
 
 
 def manifest_paths() -> list[Path]:
     """Only the configured manifests: never a glob over *.json, which also
     matches credentials.json and every token-<profile>.json."""
-    from tools.audit import default_manifests
+    from yt2drive.tools.audit import default_manifests
 
     return [STATE_DIR / n for n in dict.fromkeys(default_manifests()) if (STATE_DIR / n).exists()]
 

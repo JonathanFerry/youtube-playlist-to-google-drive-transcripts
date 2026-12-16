@@ -20,11 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pipeline.config import read_toml
-from pipeline.paths import CONFIG_DIR
-from run_queue import validate_jobs
+from yt2drive.pipeline.config import read_toml
+from yt2drive.pipeline.paths import CONFIG_DIR
+from yt2drive.queue import validate_jobs
 
-BASE = Path(__file__).resolve().parent.parent  # code checkout
+BASE = Path(__file__).resolve().parents[2]  # the folder holding the yt2drive package
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 
@@ -49,7 +49,7 @@ def main() -> int:
             sys.executable,
             "-u",
             "-m",
-            "tools.dedupe",
+            "yt2drive.tools.dedupe",
             "--manifest",
             manifest,
             "--folder-id",

@@ -7,13 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import config, paths
 from tests.support import (
     BASE_CFG,
     MOCK_CFG,
     Base,
     MockedServices,
 )
+from yt2drive.pipeline import config, paths
 
 
 class ConfigValues(Base):

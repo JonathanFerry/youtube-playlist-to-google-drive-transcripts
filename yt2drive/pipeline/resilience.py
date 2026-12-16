@@ -19,7 +19,7 @@ import httplib2
 from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
-from pipeline import log as plog
+from yt2drive.pipeline import log as plog
 
 log = plog.get("resilience")
 

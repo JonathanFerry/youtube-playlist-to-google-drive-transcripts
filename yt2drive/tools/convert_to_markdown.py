@@ -30,14 +30,14 @@ import json
 import sys
 import time
 
-from pipeline import config as config_mod
-from pipeline import format as fmt
-from pipeline.auth import drive_service
-from pipeline.drive import FORMATS, download_text, replace_content
-from pipeline.lock import AlreadyRunning, FolderLock
-from pipeline.paths import CONFIG_DIR, STATE_DIR
-from pipeline.resilience import with_retry
-from run_queue import validate_jobs
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import drive_service
+from yt2drive.pipeline.drive import FORMATS, download_text, replace_content
+from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
+from yt2drive.pipeline.resilience import with_retry
+from yt2drive.queue import validate_jobs
 
 MD_MIME = FORMATS["md"][1]
 KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}

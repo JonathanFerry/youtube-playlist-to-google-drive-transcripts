@@ -15,9 +15,9 @@ Reads the account profile and destination folder from config.toml.
 import argparse
 import sys
 
-from pipeline import auth, fetch, paths
-from pipeline import config as config_mod
-from pipeline.auth import docs_service, drive_service
+from yt2drive.pipeline import auth, fetch, paths
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline.auth import docs_service, drive_service
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 DOC_MIME = "application/vnd.google-apps.document"

@@ -9,10 +9,6 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from pipeline import config
-from pipeline import drive as drive_mod
-from pipeline import format as fmt
-from pipeline import manifest as mf
 from tests.fakes import DOC_MIME
 from tests.support import (
     FID,
@@ -24,7 +20,11 @@ from tests.support import (
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive.pipeline import config
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import manifest as mf
+from yt2drive.tools import (
     audit,
     convert_to_markdown,
     dedupe_all,

@@ -1,12 +1,13 @@
 """
 yt2drive - one command for the pipeline and its tools.
 
-    yt2drive sync [--apply ...]       same as: python run.py ...
-    yt2drive queue [--apply ...]      same as: python run_queue.py ...
-    yt2drive <tool> [...]             same as: python -m tools.<tool> ...
+    yt2drive sync [--apply ...]       same as: python -m yt2drive.sync ...
+    yt2drive queue [--apply ...]      same as: python -m yt2drive.queue ...
+    yt2drive <tool> [...]             same as: python -m yt2drive.tools.<tool> ...
 
-Each subcommand passes its arguments unchanged to the existing entry
-point, so flags and exit codes are the same either way.
+Each subcommand passes its arguments unchanged to that module's main(),
+so flags and exit codes are the same either way. In a code checkout,
+python run.py, python run_queue.py and python -m tools.<tool> still work.
 """
 
 from __future__ import annotations
@@ -15,19 +16,22 @@ import importlib
 import sys
 
 COMMANDS = {
-    "sync": ("run", "process one playlist"),
-    "queue": ("run_queue", "process the playlists in jobs.toml in series"),
-    "bootstrap": ("tools.bootstrap", "record transcripts already in a folder"),
-    "check-auth": ("tools.check_auth", "verify the account and the folder"),
-    "status": ("tools.status", "progress across runs"),
-    "watchdog": ("tools.watchdog", "alert when a run breaks"),
-    "audit": ("tools.audit", "what was captured, and why the rest was not"),
-    "dedupe": ("tools.dedupe", "move verified duplicate copies to Trash"),
-    "dedupe-all": ("tools.dedupe_all", "dedupe every job in jobs.toml"),
-    "export": ("tools.export", "copy transcripts to a local folder"),
-    "rename-to-titles": ("tools.rename_to_titles", "name files from their header title"),
-    "normalize-typography": ("tools.normalize_typography", "restyle Google Docs"),
-    "convert-to-markdown": ("tools.convert_to_markdown", "turn tracked .txt files into .md"),
+    "sync": ("yt2drive.sync", "process one playlist"),
+    "queue": ("yt2drive.queue", "process the playlists in jobs.toml in series"),
+    "bootstrap": ("yt2drive.tools.bootstrap", "record transcripts already in a folder"),
+    "check-auth": ("yt2drive.tools.check_auth", "verify the account and the folder"),
+    "status": ("yt2drive.tools.status", "progress across runs"),
+    "watchdog": ("yt2drive.tools.watchdog", "alert when a run breaks"),
+    "audit": ("yt2drive.tools.audit", "what was captured, and why the rest was not"),
+    "dedupe": ("yt2drive.tools.dedupe", "move verified duplicate copies to Trash"),
+    "dedupe-all": ("yt2drive.tools.dedupe_all", "dedupe every job in jobs.toml"),
+    "export": ("yt2drive.tools.export", "copy transcripts to a local folder"),
+    "rename-to-titles": ("yt2drive.tools.rename_to_titles", "name files from their header title"),
+    "normalize-typography": ("yt2drive.tools.normalize_typography", "restyle Google Docs"),
+    "convert-to-markdown": (
+        "yt2drive.tools.convert_to_markdown",
+        "turn tracked .txt files into .md",
+    ),
 }
 
 

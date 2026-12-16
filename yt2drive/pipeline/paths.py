@@ -26,7 +26,8 @@ import sys
 from pathlib import Path
 
 APP = "yt-playlist-transcripts"
-REPO = Path(__file__).resolve().parent.parent
+# The code checkout (the folder holding the yt2drive package).
+REPO = Path(__file__).resolve().parents[2]
 LEGACY_FILES = ("config.toml", "jobs.toml", "credentials.json", "token.json", "manifest.json")
 
 

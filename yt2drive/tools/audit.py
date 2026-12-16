@@ -30,7 +30,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from pipeline.paths import CONFIG_DIR, STATE_DIR
+from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
 
@@ -40,7 +40,7 @@ def default_manifests() -> list[str]:
     names = [DEFAULT_MANIFEST]
     jobs_path = CONFIG_DIR / "jobs.toml"
     if jobs_path.exists():
-        from pipeline.config import read_toml
+        from yt2drive.pipeline.config import read_toml
 
         for job in read_toml(jobs_path).get("job", []):
             if isinstance(job, dict) and isinstance(job.get("name"), str):

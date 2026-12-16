@@ -27,14 +27,19 @@ from __future__ import annotations
 import argparse
 import shlex
 import subprocess
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
-from pipeline.paths import STATE_DIR
-from tools.status import WORKER
+from yt2drive.pipeline.paths import STATE_DIR
+from yt2drive.tools.status import WORKER
+
+# The folder holding the yt2drive package, for the re-arm command.
+BASE = Path(__file__).resolve().parents[2]
 
 # Any supervisor command line, not only one started with --apply.
-ANY_SUPERVISOR = "run_queue.py|yt2drive queue"
+ANY_SUPERVISOR = "run_queue.py|yt2drive.queue"
 
 STALL_MINUTES = 20
 LOG_DIR = STATE_DIR / "logs"
@@ -89,7 +94,7 @@ def alert(title: str, message: str, speak: str) -> None:
 
 def newest_manifest_age() -> float:
     """Minutes since any manifest was last written."""
-    from tools.status import manifest_paths
+    from yt2drive.tools.status import manifest_paths
 
     files = manifest_paths()
     if not files:
@@ -147,9 +152,10 @@ def main() -> int:
                     warned.add("chain")
                     print(
                         f"  re-arm: mkdir -p {shlex.quote(str(LOG_DIR))} && "
-                        "nohup python -u run_queue.py "
-                        "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
-                        f"| head -1) > {shlex.quote(str(LOG_DIR / 'queue_next.log'))} 2>&1 &",
+                        f"cd {shlex.quote(str(BASE))} && "
+                        f"nohup {shlex.quote(sys.executable)} -u -m yt2drive.queue --apply "
+                        f"--wait-for-pid $(pgrep -f {shlex.quote(WORKER)} | head -1) "
+                        f"> {shlex.quote(str(LOG_DIR / 'queue_next.log'))} 2>&1 &",
                         flush=True,
                     )
             else:

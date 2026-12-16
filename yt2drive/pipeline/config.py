@@ -14,7 +14,7 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pipeline import paths
+from yt2drive.pipeline import paths
 
 CONFIG_PATH = paths.CONFIG_DIR / "config.toml"
 

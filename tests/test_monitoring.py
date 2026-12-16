@@ -13,10 +13,10 @@ from unittest.mock import patch
 
 import pytest
 
-import run_queue
-from pipeline import lock
-from pipeline import log as plog
-from tools import status, watchdog
+from yt2drive import queue as run_queue
+from yt2drive.pipeline import lock
+from yt2drive.pipeline import log as plog
+from yt2drive.tools import status, watchdog
 
 
 @pytest.fixture
@@ -58,7 +58,9 @@ def test_status_shows_locks_and_the_active_manifest(state):
     logs.mkdir()
     (logs / "queue.log").write_text("[1/4] One\n[3/4] Three\n")
     with (
-        patch.object(status, "running", side_effect=lambda p: "123" if "run.py" in p else None),
+        patch.object(
+            status, "running", side_effect=lambda p: "123" if p == status.WORKER else None
+        ),
         patch.object(status, "current_manifest", return_value=""),
         patch.object(status, "manifest_paths", return_value=[state / "alpha.json"]),
         redirect_stdout(io.StringIO()) as out,
@@ -124,17 +126,20 @@ def test_watchdog_reports_a_broken_chain_once(state):
             raise nxt
 
     with (
-        patch.object(watchdog, "alive", side_effect=lambda p: "run.py" in p),
+        patch.object(watchdog, "alive", side_effect=lambda p: p == status.WORKER),
         patch.object(watchdog, "newest_manifest_age", return_value=1.0),
         patch.object(watchdog.time, "sleep", sleep),
         patch.object(watchdog, "alert") as alert,
+        patch.object(watchdog, "LOG_DIR", state / "logs"),
         patch("sys.argv", ["watchdog", "--interval", "1"]),
         redirect_stdout(io.StringIO()) as out,
     ):
         assert watchdog.main() == 0
     assert alert.call_count == 1
     assert "Supervisor died" in alert.call_args.args[1]
-    assert "re-arm:" in out.getvalue() and "/tmp/" not in out.getvalue()
+    rearm = next(line for line in out.getvalue().splitlines() if "re-arm:" in line)
+    assert "-m yt2drive.queue --apply --wait-for-pid" in rearm
+    assert str(state / "logs" / "queue_next.log") in rearm
 
 
 def test_watchdog_alerts_when_everything_stops(state):
@@ -182,7 +187,7 @@ def test_queue_passes_verbosity_to_each_job():
     base = NS(account="home", account_email="", file_format="txt")
     job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
     cmd = run_queue.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
-    assert cmd[2:4] == ["run.py", "--apply"] and cmd[-1] == "--quiet"
+    assert cmd[2:5] == ["-m", "yt2drive.sync", "--apply"] and cmd[-1] == "--quiet"
     assert run_queue.child_command(job, base)[-1] != "--quiet"
 
 
@@ -190,5 +195,5 @@ def test_newest_manifest_age(state):
     p = state / "m.json"
     p.write_text("{}")
     os.utime(p, (time.time() - 600, time.time() - 600))
-    with patch("tools.status.manifest_paths", return_value=[p]):
+    with patch("yt2drive.tools.status.manifest_paths", return_value=[p]):
         assert 9 < watchdog.newest_manifest_age() < 11

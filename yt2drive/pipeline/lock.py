@@ -20,8 +20,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pipeline import log as plog
-from pipeline import paths
+from yt2drive.pipeline import log as plog
+from yt2drive.pipeline import paths
 
 log = plog.get("lock")
 

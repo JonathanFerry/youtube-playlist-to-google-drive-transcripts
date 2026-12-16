@@ -31,12 +31,12 @@ import re
 import subprocess
 import sys
 
-from pipeline import config as config_mod
-from pipeline import format as fmt
-from pipeline.auth import drive_service
-from pipeline.drive import list_docs, read_header
-from pipeline.lock import run_locked
-from pipeline.manifest import COMPLETED, Entry, Manifest
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import drive_service
+from yt2drive.pipeline.drive import list_docs, read_header
+from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.manifest import COMPLETED, Entry, Manifest
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")

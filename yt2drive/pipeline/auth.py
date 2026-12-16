@@ -21,9 +21,9 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-from pipeline import log as plog
-from pipeline import paths
-from pipeline.resilience import with_retry
+from yt2drive.pipeline import log as plog
+from yt2drive.pipeline import paths
+from yt2drive.pipeline.resilience import with_retry
 
 log = plog.get("auth")
 

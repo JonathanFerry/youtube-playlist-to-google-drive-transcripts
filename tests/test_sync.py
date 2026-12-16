@@ -1,4 +1,4 @@
-"""The sync run (run.py): one file per video, accurate results and exit codes."""
+"""The sync run (yt2drive.sync): one file per video, accurate results and exit codes."""
 
 from __future__ import annotations
 
@@ -7,10 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-import run
-from pipeline import config, drive, fetch
-from pipeline import drive as drive_mod
-from pipeline import manifest as mf
 from tests.support import (
     VTT,
     A,
@@ -19,6 +15,10 @@ from tests.support import (
     MockedServices,
     txt,
 )
+from yt2drive import sync as run
+from yt2drive.pipeline import config, drive, fetch
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import manifest as mf
 
 
 class Sync(Base):

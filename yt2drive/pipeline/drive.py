@@ -14,8 +14,8 @@ import time
 
 from googleapiclient.http import MediaIoBaseUpload
 
-from pipeline import log as plog
-from pipeline.resilience import is_transient, with_retry
+from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.resilience import is_transient, with_retry
 
 log = plog.get("drive")
 
@@ -170,7 +170,7 @@ def apply_typography(docs_api, file_id: str) -> None:
     end = max((el.get("endIndex", 0) for el in content), default=0) - 1
     if end <= 1:
         return
-    from pipeline import format as fmt
+    from yt2drive.pipeline import format as fmt
 
     with_retry(
         lambda: (
@@ -222,7 +222,7 @@ def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> Non
     file_format = file_format or "txt"
     name = file_name(new_title, file_format)
     if file_format == "md":
-        from pipeline import format as fmt
+        from yt2drive.pipeline import format as fmt
 
         fields, body = fmt.split_document(download_text(drive, file_id))
         if fields:

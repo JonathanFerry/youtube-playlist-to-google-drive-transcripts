@@ -8,12 +8,12 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from pipeline import fetch
 from tests.support import (
     A,
     real_captions,
     real_playlist,
 )
+from yt2drive.pipeline import fetch
 
 
 class Captions(unittest.TestCase):

@@ -7,9 +7,6 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-import run
-import run_queue
-from pipeline import lock
 from tests.support import (
     BASE_CFG,
     MOCK_CFG,
@@ -17,6 +14,9 @@ from tests.support import (
     Base,
     MockedServices,
 )
+from yt2drive import queue as run_queue
+from yt2drive import sync as run
+from yt2drive.pipeline import lock
 
 
 class Queue(Base):

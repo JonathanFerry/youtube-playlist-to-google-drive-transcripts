@@ -6,9 +6,6 @@ import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-import run
-from pipeline import config, fetch
-from pipeline import format as fmt
 from tests.fakes import DOC_MIME
 from tests.support import (
     A,
@@ -18,7 +15,10 @@ from tests.support import (
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive import sync as run
+from yt2drive.pipeline import config, fetch
+from yt2drive.pipeline import format as fmt
+from yt2drive.tools import (
     bootstrap,
 )
 

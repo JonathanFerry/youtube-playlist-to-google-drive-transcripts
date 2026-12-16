@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from pipeline import manifest as mf
+from yt2drive.pipeline import manifest as mf
 
 
 def test_folder_mismatch_refuses_to_run(tmp_path, monkeypatch):
