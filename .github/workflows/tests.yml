@@ -37,7 +37,7 @@ jobs:
           pip install pyflakes PyYAML
 
       - name: Lint
-        run: pyflakes *.py pipeline/*.py tools/*.py tests/*.py
+        run: pyflakes *.py pipeline/*.py tools/*.py tests/*.py tests/data/*.py examples/*.py
 
       - name: Import every module
         # Catches the failure class that hurt most here: a local module
@@ -71,3 +71,17 @@ jobs:
 
       - name: Behaviour tests
         run: python -m unittest discover -s tests -p "test_*review*.py" -v
+
+      - name: Offline demo
+        run: python examples/demo.py
+
+      - name: Example config files load
+        run: |
+          python -c "
+          from pathlib import Path
+          from pipeline import config
+          from run_queue import validate_jobs
+          config.load(Path('config.example.toml'))
+          validate_jobs(config.read_toml(Path('jobs.example.toml'))['job'])
+          print('example configs valid')
+          "

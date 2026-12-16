@@ -610,6 +610,46 @@ class Maintenance(Base):
         self.assertIn("missing.json: missing", "\n".join(out))
 
 
+class AuthCheck(Base):
+    """Review item 09: say what was checked and what was skipped."""
+
+    def run_check(self, email=""):
+        from tools import check_auth
+        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60, account_email=email)
+        with patch.object(config, "load", return_value=cfg), \
+                patch.object(check_auth, "drive_service", return_value=self.drive), \
+                patch.object(check_auth, "docs_service", return_value=self.docs), \
+                patch.object(sys, "argv", ["check_auth"]):
+            rc = check_auth.main()
+        auth._profile = None
+        return rc
+
+    def test_skips_are_reported_not_passed(self):
+        self.drive.add("One.txt", txt("One", A))
+        self.assertEqual(self.run_check(), 0)
+        self.assertIn("skipped  Docs API read", self.out.getvalue())
+        self.assertIn("2 skipped", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_wrong_account_fails(self):
+        self.assertEqual(self.run_check("other@example.com"), 1)
+
+
+class Demo(unittest.TestCase):
+    """The README shows the demo's real output; keep the two in step."""
+
+    def test_readme_matches_demo(self):
+        import importlib.util
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location("demo", root / "examples" / "demo.py")
+        demo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(demo)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(demo.main(), 0)
+        shown = "\n".join(out.getvalue().strip().splitlines()[2:])
+        self.assertIn(shown, (root / "README.md").read_text(encoding="utf-8"))
+
+
 class Cleaner(unittest.TestCase):
     """Review item 10: remove rolling repetition, keep speech."""
 

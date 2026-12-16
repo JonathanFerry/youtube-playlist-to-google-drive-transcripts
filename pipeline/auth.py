@@ -9,6 +9,7 @@ Neither credentials.json nor token.json should ever enter a git repo.
 
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -111,7 +112,7 @@ def get_credentials() -> Credentials:
     if creds and creds.expired and creds.refresh_token:
         try:
             creds.refresh(Request())
-            tp.write_text(creds.to_json())
+            _write_token(tp, creds)
             return creds
         except (RefreshError, TransportError, OSError) as exc:
             # A revoked or expired refresh token, a network failure, or an
@@ -130,9 +131,16 @@ def get_credentials() -> Credentials:
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
     print(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
     creds = flow.run_local_server(port=0)
-    tp.write_text(creds.to_json())
-    tp.chmod(0o600)
+    _write_token(tp, creds)
     return creds
+
+
+def _write_token(path: Path, creds) -> None:
+    """Write a token readable by this user only, from the moment it exists."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(creds.to_json())
+    os.chmod(path, 0o600)
 
 
 def drive_service():
