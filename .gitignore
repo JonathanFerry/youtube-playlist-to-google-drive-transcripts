@@ -1,72 +1,56 @@
-# Secrets — never commit
-# Every root-level .json is either a credential, a token, or pipeline
-# state. Listing them individually leaked what the manifests were
-# named, which said more about the destinations than it should have.
-/*.json
-/*.json.tmp
-# Manifest saves write a hidden temp file next to the manifest.
-/.*.tmp
-config.toml
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
 
-# Private exports and reports produced by the documented commands
-/export/
-/report.md
-# Dedicated private state and review folders
-/.local-state/
-/private-reports/
-# Optional local secrets and cookies
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local configuration and secrets (the *.example.* files are committed)
+config.toml
+jobs.toml
+*.toml.bak
 .env
 .env.*
 !.env.example
-cookies.txt
-cookies-*.txt
-# Local config backups
-/config.toml.bak
-/jobs.toml.bak
-/*.json.bak
-
-# Pipeline state (machine-local)
-
-# Python
-.venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-
-# Scratch
-new_batch/
-*.vtt
-# Synthetic caption fixtures for the tests are not real captions.
-!tests/data/*.vtt
-*.log
-inspect_unparsed.py
-
-# macOS
-.DS_Store
-jobs.toml
-val.py
-precheck.py
-chkfolder.py
-diag*.py
-t_res.py
-ALERT.txt
-transcript-report.md
-.locks/
-
-# Run logs (machine-local; may name playlists and videos)
-logs/
-
-# Credentials anywhere in the tree, not only the root
+cookies*.txt
 **/credentials*.json
 **/client_secret*.json
 **/token*.json
 
-# Local tool caches
-.mypy_cache/
-.ruff_cache/
+# Local state written by the tool when it keeps state in the checkout.
+# Manifests are <job>.json at the root, so every root JSON file is ignored.
+/*.json
+/*.json.tmp
+/*.json.bak
+/.*.tmp
+/.locks/
+/logs/
+*.log
+ALERT.txt
+/export/
+/report.md
 
-# Claude Code: personal settings and worktrees (CLAUDE.md is shared)
-.claude/settings.local.json
-.claude/worktrees/
+# Caption downloads (the synthetic test fixtures are committed)
+*.vtt
+!tests/data/*.vtt
+
+# Claude Code local files
+.claude/
 CLAUDE.local.md
