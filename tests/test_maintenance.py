@@ -195,6 +195,48 @@ class Maintenance(Base):
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
 
+    def test_write_tools_refuse_the_wrong_account(self):
+        # The fake Drive is signed in as tester@example.com.
+        (self.root / "config.toml").write_text(
+            '[auth]\naccount = "home"\nemail = "a@example.com"\n', encoding="utf-8"
+        )
+        self.drive.add("old one.txt", txt("New One", A))
+        doc = self.drive.add("Two", txt("Two", B), DOC_MIME)
+        cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
+        names = sorted(f["name"] for f in self.drive.live())
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(rename_to_titles.time, "sleep"),
+        ):
+            for mod, args in (
+                (rename_to_titles, ["--folder-id", "F", "--apply"]),
+                (normalize_typography, ["--apply"]),
+                (convert_to_markdown, ["--apply"]),
+            ):
+                with self.subTest(mod.__name__):
+                    self.assertEqual(self.cli(mod, *args), 2)
+                    self.assertIn("expects a@example.com", self.out.getvalue())
+            self.assertEqual(sorted(f["name"] for f in self.drive.live()), names)
+            self.assertEqual(self.docs.batches, [])
+            # The right account, named explicitly, may write.
+            self.assertEqual(
+                self.cli(
+                    rename_to_titles,
+                    "--folder-id",
+                    "F",
+                    "--apply",
+                    "--account-email",
+                    "Tester@example.com",
+                ),
+                0,
+            )
+            self.assertEqual(
+                self.cli(normalize_typography, "--apply", "--account-email", "tester@example.com"),
+                0,
+            )
+        self.assertIn("New One.txt", [f["name"] for f in self.drive.live()])
+        self.assertEqual([fid for fid, _ in self.docs.batches], [doc])
+
     def rename_with_listing(self, reverse):
         real = drive_mod.list_docs
 

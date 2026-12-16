@@ -21,6 +21,8 @@ guess.
     python -m tools.convert_to_markdown --apply --job FirstPlaylist
 
 Without a jobs.toml, the folder in config.toml and manifest.json are used.
+A job's email (or auth.email in config.toml) must match the signed-in
+account, as for sync.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import json
 import sys
 import time
 
+from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
@@ -186,6 +189,12 @@ def main() -> int:
         return 2
 
     drive = drive_service()
+    for job in jobs:
+        email = job.get("email")
+        refusal = auth.refuse_wrong_account(drive, None, None if email is None else email.strip())
+        if refusal:
+            print(f"{job['name']}: {refusal}")
+            return 2
     print("[APPLY]" if args.apply else "[DRY RUN]")
     totals, all_problems = {}, []
     for job in jobs:

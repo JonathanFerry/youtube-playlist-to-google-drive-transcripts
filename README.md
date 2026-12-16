@@ -155,9 +155,11 @@ the `default` profile and `token-<profile>.json` for any other, written
 readable by your user only.
 
 If you use more than one Google account, give each a profile name
-(`[auth] account`) and its email (`[auth] email`). A run, and
-`tools.dedupe`, then refuse to start if the saved token belongs to a
-different account.
+(`[auth] account`) and its email (`[auth] email`). A run and every
+tool that changes Drive (`dedupe`, `rename_to_titles`,
+`normalize_typography`, `convert_to_markdown`) then refuse to start,
+with exit 2 for the tools, if the saved token belongs to a different
+account.
 
 ## Usage
 

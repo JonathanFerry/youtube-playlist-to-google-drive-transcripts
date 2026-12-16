@@ -155,12 +155,7 @@ def main() -> int:
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
-    ap.add_argument("--account", help="account profile to act as (default: config.toml)")
-    ap.add_argument(
-        "--account-email",
-        help="refuse to run unless signed in as this email "
-        "(default: auth.email in config.toml, for the configured profile)",
-    )
+    auth.add_account_arguments(ap)
     args = ap.parse_args()
     if args.account:
         auth.set_profile(args.account)
@@ -177,11 +172,7 @@ def main() -> int:
 
 def _dedupe(args, tracked) -> int:
     drive = drive_service()
-    refusal = auth.wrong_account(
-        drive,
-        auth.active_profile(),
-        auth.expected_email(args.account, getattr(args, "account_email", None)),
-    )
+    refusal = auth.refuse_wrong_account(drive, args.account, getattr(args, "account_email", None))
     if refusal:
         print(refusal)
         return 2

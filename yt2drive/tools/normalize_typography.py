@@ -17,7 +17,7 @@ folder are counted and left alone.
     python -m tools.normalize_typography --folder-id XXX
 
 Exit status: 0 done, 1 a document could not be checked or styled,
-3 another run holds the folder.
+2 the token belongs to another account, 3 another run holds the folder.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
@@ -117,9 +118,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Apply the house typography to Google Docs.")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--folder-id", default="")
+    auth.add_account_arguments(ap)
     args = ap.parse_args()
 
     cfg = config_mod.load()
+    if args.account:
+        auth.set_profile(args.account)
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
         return run_locked(folder_id, "normalize_typography", lambda: _normalize(args, folder_id))
@@ -127,7 +131,12 @@ def main() -> int:
 
 
 def _normalize(args, folder_id) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
+    refusal = auth.refuse_wrong_account(drive, args.account, args.account_email)
+    if refusal:
+        print(refusal)
+        return 2
+    docs_api = docs_service()
 
     name = drive.files().get(fileId=folder_id, fields="name").execute()["name"]
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {name}")

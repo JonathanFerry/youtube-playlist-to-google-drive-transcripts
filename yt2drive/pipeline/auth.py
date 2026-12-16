@@ -134,6 +134,25 @@ def wrong_account(drive, account: str, expected: str) -> str:
     )
 
 
+def add_account_arguments(parser) -> None:
+    """--account and --account-email, for tools that write to Drive."""
+    parser.add_argument("--account", help="account profile to act as (default: config.toml)")
+    parser.add_argument(
+        "--account-email",
+        help="refuse to run unless signed in as this email "
+        "(default: auth.email in config.toml, for the configured profile)",
+    )
+
+
+def refuse_wrong_account(drive, account: str | None, account_email: str | None) -> str:
+    """Why a command must not act as the signed-in account, or "" when it may.
+
+    The same check sync and dedupe make: the expected email is
+    account_email when given, else auth.email for the configured profile.
+    """
+    return wrong_account(drive, active_profile(), expected_email(account, account_email))
+
+
 def active_profile() -> str:
     global _profile
     if _profile is None:

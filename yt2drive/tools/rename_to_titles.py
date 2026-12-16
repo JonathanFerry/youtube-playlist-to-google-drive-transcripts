@@ -13,6 +13,10 @@ create.
 
     python -m tools.rename_to_titles --folder-id XXX
     python -m tools.rename_to_titles --folder-id XXX --apply
+
+Exit status: 0 done, 1 a file could not be renamed or the folder is
+read-only, 2 the token belongs to another account, 3 another run holds
+the folder.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import argparse
 import sys
 import time
 
+from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, list_docs, read_header
@@ -102,7 +107,10 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--show", type=int, default=10)
     ap.add_argument("--rate", type=int, default=60, help="renames per minute")
+    auth.add_account_arguments(ap)
     args = ap.parse_args()
+    if args.account:
+        auth.set_profile(args.account)
     if args.apply:
         return run_locked(args.folder_id, "rename_to_titles", lambda: _rename_all(args))
     return _rename_all(args)
@@ -110,6 +118,10 @@ def main() -> int:
 
 def _rename_all(args) -> int:
     drive = drive_service()
+    refusal = auth.refuse_wrong_account(drive, args.account, args.account_email)
+    if refusal:
+        print(refusal)
+        return 2
 
     meta = with_retry(
         lambda: (
