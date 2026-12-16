@@ -13,15 +13,15 @@ from pathlib import Path
 from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
 
-from pipeline import lock
 from tests.support import (
     MockedServices,
 )
+from yt2drive.pipeline import lock
 
 LOCK_HOLDER = """
 import sys, time
 sys.path.insert(0, {root!r})
-from pipeline import lock
+from yt2drive.pipeline import lock
 from pathlib import Path
 lock.LOCK_DIR = Path({lockdir!r})
 try:
@@ -142,3 +142,13 @@ class InProcess(unittest.TestCase):
             with lock.FolderLock("TESTFOLDER_UNITTEST", "job-d"):
                 raise RuntimeError("boom")
         self.assertFalse(self.path.exists())
+
+
+def test_lock_directory_and_files_are_private(tmp_path, monkeypatch):
+    import stat
+
+    lockdir = tmp_path / "locks"
+    monkeypatch.setattr(lock, "LOCK_DIR", lockdir)
+    with lock.FolderLock("FOLDER0001", "m.json"):
+        assert stat.S_IMODE(lockdir.stat().st_mode) == 0o700
+        assert stat.S_IMODE((lockdir / "FOLDER0001.lock").stat().st_mode) == 0o600

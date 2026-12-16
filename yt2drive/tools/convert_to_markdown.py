@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""
+convert_to_markdown.py - turn existing .txt transcripts into .md, in place.
+
+Each plain-text transcript is downloaded, its header and body are read
+with the same parser the pipeline uses, and the file is overwritten with
+the Markdown form and renamed from .txt to .md. The file ID does not
+change, so links, the manifest and Drive's revision history all carry
+over; Drive keeps the old text as a prior revision. Nothing is deleted
+and nothing is duplicated.
+
+Only files the job's manifest tracks are converted, and only when the
+manifest belongs to that job's folder. A file is skipped, and listed, if
+its header cannot be read, carries fields this tool did not write, names
+a video ID that disagrees with the manifest, or if the converted body or
+word count would differ from the original: those need a person, not a
+guess.
+
+    python -m tools.convert_to_markdown                      # dry run, all jobs
+    python -m tools.convert_to_markdown --apply --limit 5    # first 5 files
+    python -m tools.convert_to_markdown --apply --job FirstPlaylist
+
+Without a jobs.toml, the folder in config.toml and manifest.json are used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline.auth import drive_service
+from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
+from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
+from yt2drive.pipeline.resilience import with_retry
+from yt2drive.queue import validate_jobs
+
+MD_MIME = FORMATS["md"][1]
+KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
+
+
+def list_txt(drive, folder_id: str) -> list[dict]:
+    files, token = [], None
+    while True:
+        resp = with_retry(
+            lambda: (
+                drive.files()
+                .list(
+                    q=f"{q_literal(folder_id)} in parents and trashed = false "
+                    "and mimeType = 'text/plain'",
+                    fields="nextPageToken, files(id,name)",
+                    pageSize=1000,
+                    pageToken=token,
+                )
+                .execute()
+            ),
+            label="list",
+        )
+        files.extend(resp.get("files", []))
+        token = resp.get("nextPageToken")
+        if not token:
+            return sorted(files, key=lambda f: f["name"].lower())
+
+
+def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
+    """Returns (outcome, detail). outcome: converted | would-convert | skip."""
+    text = download_text(drive, f["id"])
+    fields, body = fmt.split_document(text)
+    if not fields or not body:
+        return "skip", "header or body not recognised"
+    extra = set(fields) - KNOWN_FIELDS
+    if extra:
+        return "skip", f"header has fields this tool did not write: {sorted(extra)}"
+
+    vid = fields.get("Video ID", "")
+    entry = by_file.get(f["id"])
+    if not entry:
+        return "skip", "not tracked by this job's manifest"
+    if vid and entry["video_id"] != vid:
+        return "skip", f"header video ID {vid} != manifest {entry['video_id']}"
+    vid = vid or entry["video_id"]
+
+    # The manifest title is kept in step with YouTube renames; a .txt
+    # header's Title line is not, so it may be stale.
+    title = (entry or {}).get("title") or fields.get("Title", "")
+    source = fields.get("Source") or fmt.SOURCE_CAPTIONS
+    md = fmt.build_markdown(title, vid, body, source)
+
+    old_words = fields.get("Words", "")
+    new_words = fmt.parse_header(md).get("Words", "")
+    if old_words and old_words != new_words:
+        return "skip", f"word count would change {old_words} -> {new_words}"
+    if fmt.split_document(md)[1] != body:
+        return "skip", "the converted body would differ from the original"
+
+    name = f["name"][:-4] + ".md" if f["name"].endswith(".txt") else f["name"] + ".md"
+    if not apply:
+        return "would-convert", name
+    replace_content(drive, f["id"], md, name, MD_MIME)
+    return "converted", name
+
+
+def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
+    manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
+    data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    if data.get("folder_id") != job["folder_id"]:
+        print(
+            f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
+            "to another folder",
+            flush=True,
+        )
+        return {
+            "counts": {"error": 1},
+            "problems": [
+                ("-", manifest_path.name, "skip", "manifest missing or for another folder")
+            ],
+        }
+    entries = data.get("entries", {})
+    by_file = {e["drive_file_id"]: e for e in entries.values() if e.get("drive_file_id")}
+
+    files = list_txt(drive, job["folder_id"])
+    if limit:
+        files = files[:limit]
+    print(f"\n{job['name']}: {len(files)} .txt files", flush=True)
+
+    counts = {"converted": 0, "would-convert": 0, "skip": 0, "error": 0}
+    problems = []
+    for i, f in enumerate(files, 1):
+        try:
+            outcome, detail = convert_one(drive, f, by_file, apply)
+        except Exception as exc:
+            outcome, detail = "error", str(exc)[:160]
+        counts[outcome] += 1
+        if outcome in ("skip", "error"):
+            problems.append((f["id"], f["name"], outcome, detail))
+            print(f"  {outcome.upper()} {f['name'][:60]}: {detail}", flush=True)
+        if i % 100 == 0:
+            print(f"  ...{i}/{len(files)}", flush=True)
+        if apply:
+            time.sleep(0.15)  # stay well under Drive's per-user write rate
+    print(f"{job['name']}: {counts}", flush=True)
+    return {"counts": counts, "problems": problems}
+
+
+def load_jobs() -> list[dict]:
+    """The jobs in jobs.toml or, without one, the single config.toml folder
+    with its manifest.json."""
+    path = CONFIG_DIR / "jobs.toml"
+    if not path.exists():
+        cfg = config_mod.load()
+        return [{"name": "manifest", "folder_id": cfg.folder_id, "playlist_url": cfg.playlist_url}]
+    jobs = config_mod.read_toml(path).get("job", [])
+    validate_jobs(jobs)
+    return jobs
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Convert tracked .txt transcripts to Markdown in place."
+    )
+    ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
+    ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
+    ap.add_argument("--limit", type=int, default=0, help="first N files per job")
+    args = ap.parse_args()
+
+    jobs = load_jobs()
+    if args.job:
+        jobs = [j for j in jobs if j["name"] == args.job]
+        if not jobs:
+            print(f"no job named {args.job}")
+            return 2
+
+    # Every job here writes as the account in config.toml; refuse a job
+    # that names a different one rather than act as the wrong account.
+    account = config_mod.load().account
+    other = [j["name"] for j in jobs if j.get("account", account) != account]
+    if other:
+        print(
+            f"jobs {other} use a different account than config.toml ({account}); "
+            "run them separately"
+        )
+        return 2
+
+    drive = drive_service()
+    print("[APPLY]" if args.apply else "[DRY RUN]")
+    totals, all_problems = {}, []
+    for job in jobs:
+        try:
+            with FolderLock(job["folder_id"], f"{job['name'].lower()}.json"):
+                res = run_job(drive, job, args.apply, args.limit)
+        except AlreadyRunning as exc:
+            print(f"\n{job['name']}: REFUSING — {exc}")
+            return 3
+        for k, v in res["counts"].items():
+            totals[k] = totals.get(k, 0) + v
+        all_problems += [(job["name"], *p) for p in res["problems"]]
+
+    print(f"\nTOTAL {totals}")
+    if all_problems:
+        print("\nNeeds attention:")
+        for job, fid, name, outcome, detail in all_problems:
+            print(f"  [{job}] {name[:60]} ({fid}): {outcome}: {detail}")
+    return 0 if not all_problems else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

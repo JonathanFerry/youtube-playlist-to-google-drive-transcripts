@@ -8,12 +8,12 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from pipeline import fetch
 from tests.support import (
     A,
     real_captions,
     real_playlist,
 )
+from yt2drive.pipeline import fetch
 
 
 class Captions(unittest.TestCase):
@@ -103,3 +103,68 @@ def test_repeated_playlist_entries_are_dropped():
     assert [v.video_id for v in vids] == ["a", "b", "c"]
     assert repeats == 1
     assert vids[0].title == "A"
+
+
+def test_missing_ytdlp_stops_with_install_instructions(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("PATH", "/nonexistent")
+    for call in (
+        lambda: real_playlist("https://www.youtube.com/playlist?list=PLx"),
+        lambda: real_captions(A),
+    ):
+        with pytest.raises(SystemExit) as stop:
+            call()
+        assert "yt-dlp was not found" in str(stop.value.code)
+        assert "pipx install yt-dlp" in str(stop.value.code)
+
+
+def _listing(stderr, code=1):
+    import pytest
+
+    proc = NS(stdout="", returncode=code, stderr=stderr)
+    with patch.object(fetch.subprocess, "run", return_value=proc):
+        with pytest.raises(Exception) as raised:
+            real_playlist("https://www.youtube.com/playlist?list=PLx")
+    return raised.value
+
+
+def test_empty_listing_is_classified_by_its_cause():
+    throttled = _listing("ERROR: [youtube:tab] PLx: HTTP Error 429: Too Many Requests")
+    assert isinstance(throttled, fetch.RateLimited)
+    offline = _listing("ERROR: [youtube:tab] PLx: Unable to download webpage: timed out")
+    assert isinstance(offline, fetch.FetchFailed)
+    assert "timed out" in str(offline)
+    missing = _listing("ERROR: [youtube:tab] PLx: The playlist does not exist.")
+    assert isinstance(missing, fetch.Unavailable)
+    assert "Check the URL" in str(missing)
+    assert isinstance(_listing("", code=0), fetch.Unavailable)
+
+
+FAKE_YTDLP = """#!/bin/sh
+# Stand-in for yt-dlp: a two-video playlist, and en-orig plus en caption files.
+for last; do :; done
+case "$*" in
+  *--flat-playlist*) printf 'aaaaaaaaaaa\\tFirst\\nbbbbbbbbbbb\\tSecond\\n' ;;
+  *)
+    while [ "$1" != "-o" ]; do shift; done
+    out=$(echo "$2" | sed "s/%(id)s/${last##*=}/")
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\norig\\n' > "$out.en-orig.vtt"
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\nmanual\\n' > "$out.en.vtt"
+    ;;
+esac
+"""
+
+
+def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(FAKE_YTDLP)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    assert fetch.ytdlp_path() == str(script)
+    videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video("aaaaaaaaaaa", "First"), fetch.Video("bbbbbbbbbbb", "Second")]
+    assert "manual" in real_captions("aaaaaaaaaaa")  # the en track wins over en-orig

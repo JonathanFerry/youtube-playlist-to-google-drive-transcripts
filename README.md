@@ -21,14 +21,16 @@ was written with AI assistance ([Claude Code](https://claude.com/claude-code)).
 ```bash
 pip install -e .                    # from a clone; provides the yt2drive command
 python examples/demo.py             # offline demo, no Google account needed
-yt2drive check-auth                 # after setup below: account and folder check
-yt2drive sync                       # dry run: what would be uploaded
+yt2drive check-auth                 # after setup below: yt-dlp, account and folder check
+yt2drive sync                       # dry run: which videos are new
 yt2drive sync --apply               # upload
 ```
 
-`yt2drive sync` is `python run.py`, `yt2drive queue` is
-`python run_queue.py`, and `yt2drive <tool>` is `python -m tools.<tool>`;
-either form takes the same flags. See [Setup](#setup) for credentials and
+The code is one package, `yt2drive`. `yt2drive sync` is `python -m
+yt2drive.sync`, `yt2drive queue` is `python -m yt2drive.queue`, and
+`yt2drive <tool>` is `python -m yt2drive.tools.<tool>`. In a clone,
+`python run.py`, `python run_queue.py` and `python -m tools.<tool>` run
+the same code; every form takes the same flags. See [Setup](#setup) for credentials and
 config, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## See it work, offline
@@ -145,20 +147,23 @@ it can be upgraded on its own schedule.
 
 The broad `auth/drive` scope is used rather than the narrower
 `drive.file` because the bootstrap reads transcripts the app did not
-create. Tokens are saved in the config directory as
-`token-<profile>.json`, written readable by your user only.
+create. Tokens are saved in the config directory as `token.json` for
+the `default` profile and `token-<profile>.json` for any other, written
+readable by your user only.
 
 If you use more than one Google account, give each a profile name
-(`[auth] account`) and its email (`[auth] email`). A run then refuses to
-write if the saved token belongs to a different account.
+(`[auth] account`) and its email (`[auth] email`). A run, and
+`tools.dedupe`, then refuse to start if the saved token belongs to a
+different account.
 
 ## Usage
 
 ```bash
-python -m tools.check_auth          # who is signed in; can it write to the folder?
+python -m tools.check_auth          # yt-dlp installed? who is signed in? can it write?
 python -m tools.bootstrap           # dry run over transcripts already in the folder
 python -m tools.bootstrap --apply
-python run.py                       # dry run
+python run.py                       # dry run: which videos are new, what would be renamed
+python run.py --fetch --limit 2     # dry run that also downloads and cleans captions
 python run.py --apply               # process and upload
 ```
 
@@ -173,8 +178,9 @@ Every command is a dry run until `--apply`.
 
 | Command | Local files written | Reads from Google | Changes in Drive |
 |---|---|---|---|
-| `run.py` (dry run) | none | playlist, captions, folder listing | none |
-| `run.py --apply` | manifest, lock | same | creates files; renames files whose video was renamed; styles new Docs |
+| `run.py` (dry run) | none | playlist, folder listing | none |
+| `run.py --fetch` (dry run) | none | playlist, captions, folder listing | none |
+| `run.py --apply` | manifest, lock | playlist, captions, folder listing | creates files; renames files whose video was renamed; styles new Docs |
 | `run_queue.py --apply` | one manifest per job | same, per job | same, per job (`config.toml` is never edited) |
 | `tools.bootstrap --apply` | manifest | folder files | none |
 | `tools.check_auth` | token on first use | account, folder, one Doc | none |
@@ -188,8 +194,9 @@ Every command is a dry run until `--apply`.
 ### Exit status of `run.py`
 
 `0` done · `1` could not start (config, account, folder, or an
-incomplete playlist listing) · `2` stopped early (circuit breaker or
-quota) · `3` another run holds the folder · `4` finished, but some
+incomplete playlist listing) · `2` stopped early (circuit breaker,
+quota, or YouTube throttling or a network failure while listing the
+playlist) · `3` another run holds the folder · `4` finished, but some
 videos failed or still need formatting; the next run retries them ·
 `5` the manifest could not be saved, so the run stopped.
 
@@ -244,26 +251,27 @@ Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
 ## Layout
 
 ```
-run.py                  process one playlist (yt2drive sync)
-run_queue.py            process several in series (yt2drive queue)
-yt2drive.py             the yt2drive command
+yt2drive/               the package (the only thing pip installs)
+  cli.py                the yt2drive command
+  sync.py               process one playlist (yt2drive sync)
+  queue.py              process several in series (yt2drive queue)
+  pipeline/             imported, never run directly
+    auth  config  format  clean  fetch
+    drive  manifest  resilience  lock  paths  log
+  tools/                run occasionally, on their own
+    bootstrap             record transcripts already in a folder
+    check_auth            verify the account and the folder
+    audit                 what was captured, and why the rest was not
+    status / watchdog     progress, and alerts when a run breaks
+    dedupe / dedupe_all   move verified duplicate copies to Trash
+    export                copy transcripts to a local folder
+    rename_to_titles      names from each file's header title
+    normalize_typography  restyle Google Docs
+    convert_to_markdown   turn tracked .txt files into .md in place
+
+run.py  run_queue.py    forwarders, so commands run from a clone keep
+pipeline/  tools/       working (python run.py, python -m tools.status)
 examples/demo.py        the offline demonstration above
-
-pipeline/               imported, never run directly
-  auth  config  format  clean  fetch
-  drive  manifest  resilience  lock  paths  log
-
-tools/                  run occasionally, on their own
-  bootstrap             record transcripts already in a folder
-  check_auth            verify the account and the folder
-  audit                 what was captured, and why the rest was not
-  status / watchdog     progress, and alerts when a run breaks
-  dedupe / dedupe_all   move verified duplicate copies to Trash
-  export                copy transcripts to a local folder
-  rename_to_titles      names from each file's header title
-  normalize_typography  restyle Google Docs
-  convert_to_markdown   turn tracked .txt files into .md in place
-
 tests/                  offline tests and the in-memory Drive they use
 ```
 

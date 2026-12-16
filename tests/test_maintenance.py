@@ -9,10 +9,6 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from pipeline import config
-from pipeline import drive as drive_mod
-from pipeline import format as fmt
-from pipeline import manifest as mf
 from tests.fakes import DOC_MIME
 from tests.support import (
     FID,
@@ -24,7 +20,11 @@ from tests.support import (
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive.pipeline import config
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import manifest as mf
+from yt2drive.tools import (
     audit,
     convert_to_markdown,
     dedupe_all,
@@ -114,6 +114,40 @@ class Maintenance(Base):
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
 
+    def rename_with_listing(self, reverse):
+        real = drive_mod.list_docs
+
+        def listing(drive, folder_id, **kw):
+            out = real(drive, folder_id, **kw)
+            return list(reversed(out)) if reverse else out
+
+        with (
+            patch.object(rename_to_titles, "list_docs", listing),
+            patch.object(rename_to_titles.time, "sleep"),
+        ):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        return sorted(f["name"] for f in self.drive.live())
+
+    def test_shared_titles_are_named_the_same_in_any_listing_order(self):
+        self.drive.add("old a.txt", txt("Interview", A))
+        self.drive.add("old b.txt", txt("Interview", B))
+        expected = sorted(["Interview.txt", f"Interview [{B}].txt"])  # the older file keeps it
+        for reverse in (True, False, True):
+            with self.subTest(reverse=reverse):
+                self.assertEqual(self.rename_with_listing(reverse), expected)
+        self.assertIn("to rename       : 0", self.out.getvalue().split("[APPLY]")[-1])
+
+    def test_the_file_that_has_the_plain_name_keeps_it(self):
+        self.drive.add("old a.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", B))
+        for reverse in (False, True):
+            self.assertEqual(
+                self.rename_with_listing(reverse), sorted(["Interview.txt", f"Interview [{A}].txt"])
+            )
+        self.assertEqual(
+            self.drive.store["f2"]["name"], "Interview.txt"
+        )  # B's file was not renamed
+
     def test_title_line_is_changed_in_the_header_only(self):
         body_line = "He said Title: Interview twice."
         paras = ["Title: Interview\n", f"Video ID: {A}\n", "-" * 60 + "\n", body_line + "\n"]
@@ -134,6 +168,24 @@ class Maintenance(Base):
         self.assertEqual(reqs[0]["deleteContentRange"]["range"], {"startIndex": 8, "endIndex": 17})
         self.assertEqual(reqs[1]["insertText"], {"location": {"index": 8}, "text": "Renamed"})
         self.assertFalse(drive_mod.update_title_line(docs, "d1", "Not there", "X"))
+
+    def test_empty_title_line_gets_an_insert_only(self):
+        text = "Title: \n"
+        docs = unittest.mock.MagicMock()
+        docs.documents().get().execute.return_value = {
+            "body": {
+                "content": [
+                    {
+                        "startIndex": 1,
+                        "endIndex": 1 + len(text),
+                        "paragraph": {"elements": [{"textRun": {"content": text}}]},
+                    }
+                ]
+            }
+        }
+        self.assertTrue(drive_mod.update_title_line(docs, "d1", "", "Named"))
+        reqs = docs.documents().batchUpdate.call_args.kwargs["body"]["requests"]
+        self.assertEqual(reqs, [{"insertText": {"location": {"index": 8}, "text": "Named"}}])
 
     def test_convert_needs_a_tracked_file_and_its_own_folder(self):
         tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
@@ -237,3 +289,25 @@ class MaintenanceWithMockedDrive(MockedServices):
         self.prepare()
         _, tables, _ = audit.build()
         self.assertEqual([(n, good) for _, n, good, _ in tables], [(1, 1)])
+
+
+def test_export_names_fit_the_filesystem(tmp_path):
+    for title in ("\U0001f600" * 200, "日本語のタイトル" * 30, "é" * 300):
+        name = export.safe_filename(title, A, shared=True, ext=".txt")
+        assert len(name.encode("utf-8")) <= 200, title[:5]
+        assert name.endswith(f" [{A}].txt")
+        export.write_atomically(tmp_path / name, "x")
+        assert (tmp_path / name).read_text() == "x"
+
+
+def test_export_names_of_short_titles_are_unchanged():
+    assert export.safe_filename("a" * 300, A, shared=False) == "a" * 150 + ".txt"
+    assert export.safe_filename("Talk: part 1?", A, shared=False) == "Talk part 1.txt"
+
+
+def test_query_literals_are_escaped():
+    from yt2drive.pipeline.drive import q_literal
+
+    assert q_literal("FOLDER0001") == "'FOLDER0001'"
+    assert q_literal("it's") == "'it\\'s'"
+    assert q_literal("a\\b") == "'a\\\\b'"

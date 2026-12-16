@@ -1,4 +1,4 @@
-"""The sync run (run.py): one file per video, accurate results and exit codes."""
+"""The sync run (yt2drive.sync): one file per video, accurate results and exit codes."""
 
 from __future__ import annotations
 
@@ -7,10 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-import run
-from pipeline import config, drive, fetch
-from pipeline import drive as drive_mod
-from pipeline import manifest as mf
 from tests.support import (
     VTT,
     A,
@@ -19,6 +15,10 @@ from tests.support import (
     MockedServices,
     txt,
 )
+from yt2drive import sync as run
+from yt2drive.pipeline import config, drive, fetch
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import manifest as mf
 
 
 class Sync(Base):
@@ -55,9 +55,62 @@ class Sync(Base):
         self.assertEqual((result.todo, result.reached, result.failed), (2, 2, []))
 
     def test_dry_run_result_writes_nothing(self):
-        result = run.sync(self.args, self.cfg("txt"), True)
-        self.assertEqual((result.exit_code, len(result.processed)), (0, 1))
+        self.videos.append(fetch.Video(B, "Second"))
+        with patch.object(run.time, "sleep") as sleep:
+            result = run.sync(self.args, self.cfg("txt"), True)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 0))
+        self.assertEqual([e.video_id for e in result.planned], [A, B])
+        self.assertIn("Would fetch and upload : 2", self.out.getvalue())
+        run.fetch.captions.assert_not_called()
+        sleep.assert_not_called()
         self.assertFalse((self.root / "m.json").exists())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_dry_run_with_fetch_downloads_captions(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        args = NS(manifest="m.json", limit=0, apply=False, fetch=True)
+        with patch.object(run.time, "sleep") as sleep:
+            result = run.sync(args, self.cfg("txt"), True)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 2))
+        self.assertEqual(run.fetch.captions.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)  # between the two videos, not after the last
+        self.assertFalse((self.root / "m.json").exists())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_dry_run_lists_renames_without_making_them(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        result = run.sync(self.args, self.cfg("txt"), True)
+        self.assertEqual(result.renamed, [("Interview", "Interview, renamed")])
+        self.assertIn("Would rename", self.out.getvalue())
+        self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
+        self.assertEqual(self.row()["title"], "Interview")
+
+    def test_dropped_connections_are_retried(self):
+        self.drive.faults = {
+            "get": [ConnectionResetError(54, "reset")],
+            "list": [TimeoutError("timed out")],
+        }
+        result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 1))
+
+    def test_folder_that_cannot_be_read_stops_cleanly(self):
+        self.drive.faults = {"get": [ConnectionResetError(54, "reset")] * 5}
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        self.assertIn("could not read the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_folder_listing_that_fails_stops_cleanly(self):
+        self.drive.faults = {"list": [ConnectionResetError(54, "reset")] * 5}
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        self.assertIn("could not list the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_throttled_playlist_listing_stops_the_run(self):
+        for exc in (fetch.RateLimited("throttled"), fetch.FetchFailed("offline")):
+            with patch.object(run.fetch, "playlist", side_effect=exc):
+                result = run.sync(self.args, self.cfg("txt"), False)
+            self.assertEqual(result.exit_code, run.EXIT_STOPPED)
         self.assertEqual(self.drive.creates, 0)
 
     def test_create_that_committed_before_failing_is_found(self):

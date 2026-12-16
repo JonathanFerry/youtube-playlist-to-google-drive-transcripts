@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tools import audit
+from yt2drive.tools import audit
 
 
 def test_private_title_beats_sign_in_note():

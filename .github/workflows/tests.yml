@@ -39,7 +39,6 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
           pip install -e ".[dev]"
 
       - name: Lint
@@ -53,25 +52,36 @@ jobs:
         run: |
           python -c "
           import importlib, pathlib
-          for pkg in ('pipeline', 'tools'):
-              for p in sorted(pathlib.Path(pkg).glob('*.py')):
-                  if p.stem != '__init__':
-                      importlib.import_module(f'{pkg}.{p.stem}')
-          for name in ('run', 'run_queue', 'yt2drive'):
-              importlib.import_module(name)
+          for p in sorted(pathlib.Path('yt2drive').rglob('*.py')):
+              if p.stem != '__main__':
+                  importlib.import_module('.'.join(p.with_suffix('').parts).removesuffix('.__init__'))
           print('all modules import')
           "
 
       - name: Command-line help for every entry point
         run: |
+          yt2drive --help > /dev/null
+          for c in $(yt2drive --help | awk 'NR > 2 {print $1}'); do
+            yt2drive "$c" --help > /dev/null
+          done
+          # The forwarders kept for commands run from a checkout.
           for m in run run_queue; do python $m.py --help > /dev/null; done
           for t in tools/*.py; do
             n=$(basename "$t" .py)
             [ "$n" = "__init__" ] && continue
             python -m "tools.$n" --help > /dev/null
           done
-          yt2drive --help > /dev/null
-          yt2drive sync --help > /dev/null
+
+      - name: The wheel installs only the yt2drive package
+        run: |
+          pip wheel --no-deps -q -w dist .
+          python -c "
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist()
+          top = sorted({n.split('/')[0] for n in names if '.dist-info' not in n})
+          assert top == ['yt2drive'], top
+          print('wheel top level:', top)
+          "
 
       - name: Tests with coverage
         run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=77
@@ -83,8 +93,8 @@ jobs:
         run: |
           python -c "
           from pathlib import Path
-          from pipeline import config
-          from run_queue import validate_jobs
+          from yt2drive.pipeline import config
+          from yt2drive.queue import validate_jobs
           config.load(Path('config.example.toml'))
           validate_jobs(config.read_toml(Path('jobs.example.toml'))['job'])
           print('example configs valid')

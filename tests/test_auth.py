@@ -10,15 +10,15 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-import run
-from pipeline import auth, config
 from tests.support import (
     A,
     Base,
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive import sync as run
+from yt2drive.pipeline import auth, config, fetch
+from yt2drive.tools import (
     check_auth,
 )
 
@@ -102,10 +102,10 @@ class Identity(Base):
 class AuthCheck(Base):
     """Say what was checked and what was skipped."""
 
-    def run_check(self, email=""):
-
+    def run_check(self, email="", ytdlp="/usr/local/bin/yt-dlp"):
         cfg = config.Config("p", "", "F", "txt", "home", False, True, 60, account_email=email)
         with (
+            patch.object(fetch.shutil, "which", return_value=ytdlp),
             patch.object(config, "load", return_value=cfg),
             patch.object(check_auth, "drive_service", return_value=self.drive),
             patch.object(check_auth, "docs_service", return_value=self.docs),
@@ -124,6 +124,11 @@ class AuthCheck(Base):
 
     def test_wrong_account_fails(self):
         self.assertEqual(self.run_check("other@example.com"), 1)
+
+    def test_missing_ytdlp_fails(self):
+        self.assertEqual(self.run_check(ytdlp=None), 1)
+        self.assertIn("FAIL     yt-dlp installed", self.out.getvalue())
+        self.assertIn("brew install yt-dlp", self.out.getvalue())
 
 
 class ProfileConfig(MockedServices):

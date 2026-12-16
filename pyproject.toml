@@ -30,14 +30,15 @@ classifiers = [
 dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.17.7", "PyYAML>=6"]
 
 [project.scripts]
-yt2drive = "yt2drive:main"
+yt2drive = "yt2drive.cli:main"
 
 [project.urls]
 Repository = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
 
-[tool.setuptools]
-py-modules = ["run", "run_queue", "yt2drive"]
-packages = ["pipeline", "tools"]
+# Only the yt2drive package is installed. run.py, run_queue.py, pipeline/
+# and tools/ at the top of a checkout are thin forwarders to it.
+[tool.setuptools.packages.find]
+include = ["yt2drive*"]
 
 [tool.ruff]
 line-length = 100
@@ -56,7 +57,7 @@ ignore = ["B023"]
 "tests/*" = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["pipeline", "tools", "tests", "run", "run_queue", "yt2drive"]
+known-first-party = ["yt2drive", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -64,7 +65,7 @@ pythonpath = ["."]
 addopts = "-ra"
 
 [tool.coverage.run]
-source = ["pipeline", "tools", "run", "run_queue", "yt2drive"]
+source = ["yt2drive"]
 branch = true
 
 [tool.coverage.report]

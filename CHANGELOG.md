@@ -6,6 +6,31 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Fixed
+- `yt2drive` prints the error message of a command that stops with one
+  (a missing or invalid config, missing credentials) instead of exiting
+  silently, and restores `sys.argv` afterwards.
+- Dropped connections, timeouts, DNS and TLS failures on Google API calls
+  are retried with backoff like 5xx errors. If the folder cannot be read
+  or listed at the start of a run, the run stops with exit 1 and a
+  one-line error instead of a traceback.
+- A missing `yt-dlp` stops the run with install instructions instead of a
+  `FileNotFoundError` traceback; `tools.check_auth` reports whether it is
+  installed.
+- `tools.export` limits file names by bytes as well as characters, so
+  long emoji or CJK titles no longer fail with "File name too long".
+- `tools.rename_to_titles` decides which of several same-title files gets
+  the ` [videoId]` suffix by the files themselves (the one already holding
+  the plain name, else the oldest), not by listing order, so a second run
+  renames nothing.
+- Renaming a Google Doc whose header `Title:` line is empty no longer sends
+  an empty delete range, which the Docs API rejects.
+- A manifest written by a newer version (unknown keys) loads, and a
+  truncated or corrupt manifest stops the run with its path instead of a
+  traceback. Manifests now record `"schema": 1`.
+- A playlist listing that fails because YouTube is throttling or the
+  network is down is reported as such (exit 2) instead of "check the URL
+  … playlist is public". A wrong, private or deleted playlist is still
+  exit 1.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.
@@ -19,6 +44,13 @@ All notable changes to this project. Versions follow
   still running.
 
 ### Security
+- Values in Drive queries are quoted and escaped by one helper.
+- New state and lock directories are created readable by the current user
+  only (on macOS they are the same directory as the credentials), and
+  lock files are written `0600`.
+- `tools.dedupe`, which moves files to Trash, checks the signed-in account
+  like a sync run does: `--account-email`, or `[auth] email` for the
+  configured profile. `tools.dedupe_all` passes each job's `email`.
 - Config, credentials, tokens and state live in the per-user config and
   state directories (or `YT2DRIVE_HOME`), outside the code checkout. A
   checkout that already keeps them in the repository folder keeps using it.
@@ -42,6 +74,19 @@ All notable changes to this project. Versions follow
 - `run.sync()` returns a `RunResult` with the counts and exit code.
 
 ### Changed
+- The code is one package, `yt2drive` (`yt2drive.sync`, `yt2drive.queue`,
+  `yt2drive.pipeline`, `yt2drive.tools`), and the wheel installs only that
+  name instead of the generic top-level `pipeline`, `tools`, `run`,
+  `run_queue` and `yt2drive` modules. In a clone, `python run.py`,
+  `python run_queue.py`, `python -m tools.<tool>` and imports such as
+  `from pipeline.lock import FolderLock` still work through thin
+  forwarders. The queue starts each job as `python -m yt2drive.sync`;
+  `tools.status` and `tools.watchdog` recognise both forms.
+- A dry run (`run.py` without `--apply`) lists the new videos and the
+  renames it would make without downloading any captions or pausing
+  between videos, so it finishes in seconds. `--fetch` keeps the old
+  behaviour (download and clean each new video's captions). A run no
+  longer pauses after its last video.
 - `run.py`, `run_queue.py` and the pipeline modules log through Python's
   `logging` module. Default output is unchanged.
 - Tests run under pytest and are organised by behaviour; the fakes raise

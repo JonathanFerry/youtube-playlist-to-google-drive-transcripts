@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from pipeline import format as fmt
+from yt2drive.pipeline import format as fmt
 
 TRICKY = 'Debate: Is "X" a #1 Problem? | Part 2'
 

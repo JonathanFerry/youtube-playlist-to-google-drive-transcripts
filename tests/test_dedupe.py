@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from pipeline import lock
 from tests.support import (
     A,
     B,
@@ -14,7 +13,8 @@ from tests.support import (
     MockedServices,
     txt,
 )
-from tools import (
+from yt2drive.pipeline import auth, lock
+from yt2drive.tools import (
     dedupe,
     dedupe_all,
 )
@@ -30,6 +30,35 @@ class Cleanup(Base):
 
     def run_dedupe(self, mpath, *extra):
         return self.cli(dedupe, "--manifest", mpath, "--folder-id", "F", *extra)
+
+    def test_wrong_account_is_refused(self):
+        d1 = self.drive.add("Interview.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", A))
+        mpath = self.manifest([(A, d1)])
+        rc = self.run_dedupe(mpath, "--apply", "--account-email", "Other@Example.com")
+        self.assertEqual(rc, 2)
+        self.assertIn("signed in as tester@example.com", self.out.getvalue())
+        self.assertEqual(self.drive.trashed, [])
+        # The right account, given or from config.toml, is let through.
+        self.assertEqual(
+            self.run_dedupe(mpath, "--apply", "--account-email", "tester@example.com"), 0
+        )
+        self.assertEqual(len(self.drive.trashed), 1)
+
+    def test_configured_email_applies_to_the_configured_profile(self):
+        d1 = self.drive.add("Interview.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", A))
+        mpath = self.manifest([(A, d1)])
+        (self.root / "config.toml").write_text(
+            '[auth]\naccount = "home"\nemail = "someone@example.com"\n', encoding="utf-8"
+        )
+        self.assertEqual(self.run_dedupe(mpath, "--apply"), 2)
+        auth._profile = None
+        self.assertEqual(self.run_dedupe(mpath, "--apply", "--account", "home"), 2)
+        auth._profile = None
+        # Another profile does not inherit the configured email.
+        self.assertEqual(self.run_dedupe(mpath, "--apply", "--account", "work"), 0)
+        self.assertEqual(len(self.drive.trashed), 1)
 
     def test_identical_untracked_copy_is_trashed(self):
         d1 = self.drive.add("Interview.txt", txt("Interview", A))
@@ -122,4 +151,24 @@ class CleanupWithMockedDrive(MockedServices):
         ):
             self.cli(dedupe_all)
         cmd = spawn.call_args.args[0]
-        self.assertTrue(str(Path(dedupe.__file__).resolve()) in cmd or "tools.dedupe" in cmd, cmd)
+        self.assertTrue(
+            str(Path(dedupe.__file__).resolve()) in cmd or "yt2drive.tools.dedupe" in cmd, cmd
+        )
+        self.assertNotIn("--account-email", cmd)
+
+    def test_batch_cleanup_passes_each_jobs_email(self):
+        jobs = self.root / "jobs.toml"
+        jobs.write_text(
+            '[[job]]\nname = "A"\nfolder_id = "FOLDER0001"\naccount = "work"\n'
+            'email = "me@work.example"\n'
+            'playlist_url = "https://www.youtube.com/playlist?list=PL"\n',
+            encoding="utf-8",
+        )
+        with (
+            patch.object(dedupe_all, "JOBS_PATH", jobs),
+            patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn,
+        ):
+            self.cli(dedupe_all)
+        cmd = spawn.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--account") + 1], "work")
+        self.assertEqual(cmd[cmd.index("--account-email") + 1], "me@work.example")

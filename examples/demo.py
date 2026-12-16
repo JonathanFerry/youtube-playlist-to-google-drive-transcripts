@@ -1,7 +1,7 @@
 """
 demo.py - the archive's guarantees, shown offline in under a second.
 
-Runs the real pipeline (run.py) three times against an in-memory Drive
+Runs the real pipeline (yt2drive.sync) three times against an in-memory Drive
 and generated captions. No Google account, no network, no files outside
 a temporary folder. Every number printed is read back from the fake
 Drive and the manifest, not asserted.
@@ -35,12 +35,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import run  # noqa: E402
-from pipeline import config, fetch, lock, manifest  # noqa: E402
-from pipeline import drive as drive_mod
-from pipeline import format as fmt  # noqa: E402
 from tests.fakes import FakeDocs, FakeDrive  # noqa: E402
-from tools import dedupe  # noqa: E402
+from yt2drive import sync as run  # noqa: E402
+from yt2drive.pipeline import config, fetch, lock, manifest  # noqa: E402
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt  # noqa: E402
+from yt2drive.tools import dedupe  # noqa: E402
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 

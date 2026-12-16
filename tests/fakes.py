@@ -57,6 +57,13 @@ class FakeDrive:
         self.fail_create_after_commit = 0  # N creates commit, then raise
         self.fail_create = 0  # N creates raise before committing
         self.folders = {"F": "Sample folder"}
+        # method name ("get", "list") -> exceptions raised by its next calls
+        self.faults: dict[str, list[Exception]] = {}
+
+    def _fault(self, method):
+        pending = self.faults.get(method)
+        if pending:
+            raise pending.pop(0)
 
     # -- helpers for tests -------------------------------------------------
     def add(self, name, content, mime="text/plain", folder="F", fid=None, props=None):
@@ -71,6 +78,7 @@ class FakeDrive:
             "appProperties": dict(props or {}),
             "modifiedTime": self._stamp(),
         }
+        self.store[fid]["createdTime"] = self.store[fid]["modifiedTime"]
         return fid
 
     def live(self, folder="F"):
@@ -114,7 +122,11 @@ class _Files:
         }
 
     def get(self, fileId, fields=None, **_):
-        return _Req(lambda: self._meta(fileId))
+        def run():
+            self.d._fault("get")
+            return self._meta(fileId)
+
+        return _Req(run)
 
     def get_media(self, fileId, **_):
         def run():
@@ -138,15 +150,17 @@ class _Files:
 
     def list(self, q="", fields=None, pageSize=None, pageToken=None, **_):
         def run():
+            self.d._fault("list")
             folder = re.search(r"'([^']+)' in parents", q).group(1)
             prop = re.search(r"appProperties has \{ key='([^']+)' and value='([^']+)' \}", q)
             out = []
             for f in self.d.live(folder):
                 if prop and f["appProperties"].get(prop.group(1)) != prop.group(2):
                     continue
-                out.append(
-                    {k: f[k] for k in ("id", "name", "mimeType", "modifiedTime", "appProperties")}
-                )
+                keys = ["id", "name", "mimeType", "modifiedTime", "appProperties"]
+                if fields and "createdTime" in fields:
+                    keys.append("createdTime")
+                out.append({k: f[k] for k in keys})
             return {"files": out}
 
         return _Req(run)
@@ -228,9 +242,9 @@ class _Documents:
         def run():
             if self.docs.fail_style:
                 self.docs.fail_style -= 1
-                # A dropped connection, which with_retry does not retry, so
+                # A permanent error, which with_retry does not retry, so
                 # the run records format_pending.
-                raise ConnectionResetError("styling interrupted")
+                raise FakeHttpError(400, "styling rejected")
             self.docs.batches.append((documentId, body["requests"]))
             return {}
 

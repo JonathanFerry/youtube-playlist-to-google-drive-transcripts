@@ -5,14 +5,14 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from pipeline import clean
+from yt2drive.pipeline import clean
 
 
 class Cleaner(unittest.TestCase):
     """Remove rolling repetition, keep speech."""
 
     def text(self, vtt):
-        from pipeline import clean
+        from yt2drive.pipeline import clean
 
         return clean.vtt_to_text(vtt)[0]
 

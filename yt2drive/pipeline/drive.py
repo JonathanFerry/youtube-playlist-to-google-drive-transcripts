@@ -1,0 +1,340 @@
+"""
+drive.py - Google Drive upload and maintenance.
+
+Transcripts are uploaded as plain text (.txt), Markdown (.md), or with a
+Google Docs target mime type, which makes Drive convert the text to an
+editable document. The text is built
+by format.build_document, so the header format lives in exactly one place.
+"""
+
+from __future__ import annotations
+
+import io
+import time
+
+from googleapiclient.http import MediaIoBaseUpload
+
+from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.resilience import is_transient, with_retry
+
+log = plog.get("drive")
+
+# Every file this tool creates carries its video ID as a private app
+# property (visible only to this OAuth client). A create can commit on
+# Google's side and still fail on ours (a dropped connection, a 503 after
+# the write); the tag is how the next attempt finds that file instead of
+# making a second copy. Google does not offer pre-generated IDs for files
+# converted to Docs, so a stored tag is the portable choice.
+APP_VIDEO_KEY = "ytptVideoId"
+RECHECKS = 3  # listings to try before concluding a create did not land
+RECHECK_DELAY = 2.0
+CREATE_ATTEMPTS = 3
+
+
+def q_literal(value: str) -> str:
+    """value as a quoted string literal for a Drive query (q=)."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _maybe_committed(exc: Exception) -> bool:
+    return (
+        is_transient(exc)
+        or isinstance(exc, (OSError, TimeoutError))
+        or getattr(exc, "status", 0) in (500, 502, 503, 504)
+    )
+
+
+class AmbiguousUpload(Exception):
+    """More than one app-created file claims the same video. Needs review."""
+
+
+DOC_MIME = "application/vnd.google-apps.document"
+
+
+# file_format -> (extension, upload mime type). A Google Doc has no
+# extension: Drive converts the upload and names it by title alone.
+FORMATS = {
+    "txt": (".txt", "text/plain"),
+    "md": (".md", "text/markdown"),
+    "gdoc": ("", "text/plain"),
+}
+MD_MIMES = ("text/markdown", "text/x-markdown")
+
+
+def file_name(title: str, file_format: str = "txt") -> str:
+    """The Drive filename for a transcript title in a given format."""
+    ext = FORMATS[file_format][0]
+    return title if not ext or title.endswith(ext) else f"{title}{ext}"
+
+
+def find_uploaded(drive, folder_id: str, video_id: str) -> list[dict]:
+    """Files in the folder that this tool created for this video."""
+    q = (
+        f"{q_literal(folder_id)} in parents and trashed = false and appProperties has "
+        f"{{ key={q_literal(APP_VIDEO_KEY)} and value={q_literal(video_id)} }}"
+    )
+    resp = with_retry(
+        lambda: drive.files().list(q=q, fields="files(id,name,mimeType)", pageSize=10).execute(),
+        label="reconcile",
+    )
+    return resp.get("files", [])
+
+
+def upload_document(
+    drive,
+    folder_id: str,
+    title: str,
+    text: str,
+    file_format: str = "txt",
+    video_id: str = "",
+) -> str:
+    """Upload a transcript. Returns the new file ID.
+
+    "txt" uploads plain text and leaves it as plain text, which is what a
+    downstream consumer wants: no conversion, readable without a parser.
+    "md" uploads the same text as Markdown (front matter plus a heading),
+    still plain text on disk but rendered by Markdown-aware tools.
+    "gdoc" converts to a Google Doc: readable in a browser and
+    formattable, at the cost of exporting it back to text later.
+
+    With a video_id, a failed create is never blindly retried: the folder
+    is checked for a file already created for that video first. One match
+    is the file; several stop for review (AmbiguousUpload); none, after a
+    few rechecks, allows another attempt only for a transient error.
+    """
+    file_format = file_format or "txt"
+    name = file_name(title, file_format)
+    mime = FORMATS[file_format][1]
+
+    def _create():
+        media = MediaIoBaseUpload(
+            io.BytesIO(text.encode("utf-8")),
+            mimetype=mime,
+            resumable=False,
+        )
+        body = {"name": name, "parents": [folder_id]}
+        if video_id:
+            body["appProperties"] = {APP_VIDEO_KEY: video_id}
+        if file_format == "gdoc":
+            # Naming the Docs mime type on create is what triggers Drive's
+            # conversion. Omitting it keeps the upload as uploaded.
+            body["mimeType"] = DOC_MIME
+        return (
+            drive.files()
+            .create(
+                body=body,
+                media_body=media,
+                fields="id",
+            )
+            .execute()["id"]
+        )
+
+    if not video_id:
+        return with_retry(_create, label="upload")
+
+    for attempt in range(1, CREATE_ATTEMPTS + 1):
+        try:
+            return _create()
+        except Exception as exc:
+            # The create may have committed. Look before trying again. A
+            # transient or network error is the likely "committed but the
+            # reply was lost" case, so it gets delayed rechecks; anything
+            # else gets one look.
+            for check in range(RECHECKS if _maybe_committed(exc) else 1):
+                found = find_uploaded(drive, folder_id, video_id)
+                if len(found) == 1:
+                    log.warning(
+                        f"        upload reported an error, but the file was "
+                        f"created; using it ({found[0]['id']})"
+                    )
+                    return found[0]["id"]
+                if len(found) > 1:
+                    raise AmbiguousUpload(
+                        f"{len(found)} files already created for {video_id}; "
+                        "review the folder before retrying"
+                    ) from exc
+                if check < RECHECKS - 1:
+                    time.sleep(RECHECK_DELAY * (check + 1))
+            if not _maybe_committed(exc) or attempt == CREATE_ATTEMPTS:
+                raise
+            time.sleep(RECHECK_DELAY * attempt)
+    raise AssertionError("unreachable")
+
+
+def apply_typography(docs_api, file_id: str) -> None:
+    """Set the house typography (format.typography_requests) on a Doc.
+
+    The range runs from the first character to just before the body's
+    final newline, which the Docs API does not allow a style range to
+    include. Safe to repeat: it sets values rather than adding to them.
+    """
+    doc = with_retry(
+        lambda: docs_api.documents().get(documentId=file_id).execute(), label="docs get"
+    )
+    content = doc.get("body", {}).get("content", [])
+    end = max((el.get("endIndex", 0) for el in content), default=0) - 1
+    if end <= 1:
+        return
+    from yt2drive.pipeline import format as fmt
+
+    with_retry(
+        lambda: (
+            docs_api.documents()
+            .batchUpdate(
+                documentId=file_id,
+                body={"requests": fmt.typography_requests(end)},
+            )
+            .execute()
+        ),
+        label="typography",
+    )
+
+
+def download_text(drive, file_id: str) -> str:
+    """The full text of a plain-text or Markdown file."""
+    raw = with_retry(lambda: drive.files().get_media(fileId=file_id).execute(), label="download")
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    return text.lstrip("\ufeff").replace("\r\n", "\n")
+
+
+def replace_content(drive, file_id: str, text: str, name: str, mime: str) -> None:
+    """Overwrite a file's content and name in place. The file ID, and so
+    every link to it, is unchanged; Drive keeps the old revision."""
+
+    def _do():
+        media = MediaIoBaseUpload(io.BytesIO(text.encode("utf-8")), mimetype=mime, resumable=False)
+        return (
+            drive.files()
+            .update(
+                fileId=file_id,
+                body={"name": name, "mimeType": mime},
+                media_body=media,
+                fields="id",
+            )
+            .execute()
+        )
+
+    with_retry(_do, label="replace")
+
+
+def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> None:
+    """Rename the Drive file.
+
+    A Markdown file also carries the title in its front matter and heading,
+    so it is rewritten in place to match; a plain-text file keeps its old
+    in-body Title line (rewriting it is not worth a re-upload).
+    """
+    file_format = file_format or "txt"
+    name = file_name(new_title, file_format)
+    if file_format == "md":
+        from yt2drive.pipeline import format as fmt
+
+        fields, body = fmt.split_document(download_text(drive, file_id))
+        if fields:
+            text = fmt.build_markdown(
+                new_title, fields.get("Video ID", ""), body, fields.get("Source", "")
+            )
+            replace_content(drive, file_id, text, name, FORMATS["md"][1])
+            return
+    with_retry(
+        lambda: drive.files().update(fileId=file_id, body={"name": name}).execute(), label="rename"
+    )
+
+
+def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) -> bool:
+    """Replace the header's Title: line to match a renamed document.
+
+    Only the header line is changed. A find-and-replace over the whole
+    document would also rewrite the same words if they appear in the
+    transcript itself. Returns False, changing nothing, when the header
+    line is not there as expected (for example, edited by hand).
+    """
+    if old_title == new_title:
+        return True
+    doc = with_retry(
+        lambda: docs_api.documents().get(documentId=file_id).execute(), label="docs get"
+    )
+    for el in doc.get("body", {}).get("content", [])[:8]:
+        runs = el.get("paragraph", {}).get("elements", [])
+        text = "".join(r.get("textRun", {}).get("content", "") for r in runs)
+        if text.rstrip("\n") == f"Title: {old_title}":
+            start = el["startIndex"] + len("Title: ")
+            end = el["endIndex"] - 1  # keep the paragraph's newline
+            requests = [{"insertText": {"location": {"index": start}, "text": new_title}}]
+            if end > start:  # the Docs API rejects an empty range
+                requests.insert(
+                    0, {"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}}
+                )
+            with_retry(
+                lambda: (
+                    docs_api.documents()
+                    .batchUpdate(documentId=file_id, body={"requests": requests})
+                    .execute()
+                ),
+                label="title",
+            )
+            return True
+    return False
+
+
+def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
+    """Every transcript file in a folder (Google Docs, .txt and .md), paginated."""
+    fields = (
+        "nextPageToken, files(id,name,mimeType,modifiedTime,appProperties"
+        + (",createdTime" if with_created else "")
+        + ")"
+    )
+    docs, token = [], None
+    while True:
+        resp = with_retry(
+            lambda: (
+                drive.files()
+                .list(
+                    q=(
+                        f"{q_literal(folder_id)} in parents and trashed = false and ("
+                        "mimeType = 'application/vnd.google-apps.document' or "
+                        "mimeType = 'text/plain' or "
+                        "mimeType = 'text/markdown' or mimeType = 'text/x-markdown')"
+                    ),
+                    fields=fields,
+                    pageSize=200,
+                    pageToken=token,
+                )
+                .execute()
+            ),
+            label="list",
+        )
+        docs.extend(resp.get("files", []))
+        token = resp.get("nextPageToken")
+        if not token:
+            return docs
+
+
+def read_text(drive, file_id: str, mime: str = "") -> str:
+    """The full text of a transcript, whichever format it is stored in.
+
+    A plain-text or Markdown file is a media download; a Google Doc has to
+    be exported. Using the wrong call fails (export of a .txt) or returns
+    the wrong thing, so every reader goes through here.
+    """
+    if not mime:
+        mime = with_retry(
+            lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(), label="meta"
+        )["mimeType"]
+
+    if mime != DOC_MIME:
+        return download_text(drive, file_id)
+
+    raw = with_retry(
+        lambda: drive.files().export(fileId=file_id, mimeType="text/plain").execute(),
+        label="export",
+    )
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    return text.lstrip("\ufeff").replace("\r\n", "\n")
+
+
+def read_header(drive, file_id: str, mime: str = "", max_chars: int = 900) -> str:
+    """The leading text of a transcript, whichever format it is stored in.
+    max_chars=0 returns the whole text."""
+    text = read_text(drive, file_id, mime)
+    return text[:max_chars] if max_chars else text

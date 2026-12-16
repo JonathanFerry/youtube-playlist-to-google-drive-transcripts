@@ -26,7 +26,7 @@ class Retry(unittest.TestCase):
         return HttpError(httplib2.Response({"status": status}), json.dumps(body).encode())
 
     def calls(self, exc):
-        from pipeline import resilience
+        from yt2drive.pipeline import resilience
 
         n = []
 
@@ -42,7 +42,7 @@ class Retry(unittest.TestCase):
         self.fail("no error raised")
 
     def test_403_rate_limits_are_retried(self):
-        from pipeline import resilience
+        from yt2drive.pipeline import resilience
 
         for reason in ("userRateLimitExceeded", "rateLimitExceeded"):
             with self.subTest(reason):
@@ -66,14 +66,14 @@ def _http(status):
 
 
 def test_transient_statuses():
-    from pipeline.resilience import is_transient
+    from yt2drive.pipeline.resilience import is_transient
 
     assert is_transient(_http(429))
     assert not is_transient(_http(404))
 
 
 def test_circuit_breaker():
-    from pipeline.resilience import CircuitBreaker
+    from yt2drive.pipeline.resilience import CircuitBreaker
 
     b = CircuitBreaker(consecutive_limit=3, total_limit=10)
     for _ in range(20):
@@ -85,7 +85,7 @@ def test_circuit_breaker():
 
 
 def test_a_success_resets_the_consecutive_count():
-    from pipeline.resilience import CircuitBreaker
+    from yt2drive.pipeline.resilience import CircuitBreaker
 
     b = CircuitBreaker(consecutive_limit=3, total_limit=10)
     b.record_failure("a")
@@ -98,7 +98,7 @@ def test_a_success_resets_the_consecutive_count():
 def test_exhausted_429_raises_quota_exhausted(monkeypatch):
     import pytest
 
-    from pipeline import resilience
+    from yt2drive.pipeline import resilience
 
     monkeypatch.setattr(resilience, "MAX_ATTEMPTS", 2)
     monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
@@ -117,7 +117,7 @@ def test_permanent_errors_are_not_retried(monkeypatch):
     import pytest
     from googleapiclient.errors import HttpError
 
-    from pipeline import resilience
+    from yt2drive.pipeline import resilience
 
     monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
     calls = []
@@ -132,8 +132,8 @@ def test_permanent_errors_are_not_retried(monkeypatch):
 
 
 def test_fake_errors_take_the_real_retry_path(monkeypatch, capsys):
-    from pipeline import resilience
     from tests.fakes import FakeHttpError
+    from yt2drive.pipeline import resilience
 
     monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
     outcomes = [FakeHttpError(503, "backend error"), "ok"]
@@ -147,3 +147,78 @@ def test_fake_errors_take_the_real_retry_path(monkeypatch, capsys):
     assert resilience.with_retry(flaky, label="test") == "ok"
     assert "retry 1/" in capsys.readouterr().out
     assert not resilience.is_transient(FakeHttpError(404, "File not found"))
+
+
+def _network_errors():
+    import socket
+    import ssl
+
+    import httplib2
+    from google.auth.exceptions import TransportError
+
+    return [
+        ConnectionResetError(54, "Connection reset by peer"),
+        ConnectionAbortedError("aborted"),
+        TimeoutError("timed out"),
+        socket.timeout("timed out"),
+        socket.gaierror(8, "nodename nor servname provided"),
+        ssl.SSLError("record layer failure"),
+        httplib2.ServerNotFoundError("Unable to find the server"),
+        TransportError("connection failed"),
+    ]
+
+
+def test_network_errors_are_retried(monkeypatch):
+    from yt2drive.pipeline import resilience
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    for exc in _network_errors():
+        outcomes = [exc, "ok"]
+
+        def flaky():
+            result = outcomes.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        assert resilience.with_retry(flaky, label="x") == "ok", type(exc).__name__
+
+
+def test_lasting_network_error_is_raised_after_the_retries(monkeypatch):
+    import pytest
+
+    from yt2drive.pipeline import resilience
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    calls = []
+
+    def down():
+        calls.append(1)
+        raise ConnectionResetError(54, "reset")
+
+    with pytest.raises(ConnectionResetError):
+        resilience.with_retry(down)
+    assert len(calls) == resilience.MAX_ATTEMPTS
+
+
+def test_local_and_certificate_errors_are_not_retried():
+    import ssl
+
+    from yt2drive.pipeline.resilience import is_transient
+
+    assert not is_transient(FileNotFoundError("x"))
+    assert not is_transient(PermissionError("x"))
+    assert not is_transient(ssl.SSLCertVerificationError("bad certificate"))
+    assert not is_transient(ValueError("x"))
+
+
+def test_list_docs_survives_a_reset(monkeypatch):
+    from tests.fakes import FakeDrive
+    from yt2drive.pipeline import resilience
+    from yt2drive.pipeline.drive import list_docs
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    d = FakeDrive()
+    d.add("a.txt", "x")
+    d.faults = {"list": [ConnectionResetError(54, "reset")]}
+    assert len(list_docs(d, "F")) == 1
