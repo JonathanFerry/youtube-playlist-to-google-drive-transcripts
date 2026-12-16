@@ -136,7 +136,8 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
     Lived in two places before — bootstrap and dedupe each had a copy —
     which is one copy too many for a Drive operation.
     """
-    fields = "nextPageToken, files(id,name,mimeType" + (",createdTime" if with_created else "") + ")"
+    fields = ("nextPageToken, files(id,name,mimeType,modifiedTime"
+              + (",createdTime" if with_created else "") + ")")
     docs, token = [], None
     while True:
         resp = with_retry(lambda: drive.files().list(
@@ -154,25 +155,32 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
             return docs
 
 
-def read_header(drive, docs_api, file_id: str, mime: str = "",
-                max_chars: int = 900) -> str:
-    """The leading text of a transcript, whichever format it is stored in.
+def read_text(drive, file_id: str, mime: str = "") -> str:
+    """The full text of a transcript, whichever format it is stored in.
 
-    A plain-text file is downloaded directly; a Google Doc has to be
-    exported. Callers should not have to know which they are holding.
+    A plain-text or Markdown file is a media download; a Google Doc has to
+    be exported. Using the wrong call fails (export of a .txt) or returns
+    the wrong thing, so every reader goes through here.
     """
     if not mime:
         mime = with_retry(
             lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(),
             label="meta")["mimeType"]
 
-    if mime == DOC_MIME:
-        raw = with_retry(
-            lambda: drive.files().export(fileId=file_id,
-                                         mimeType="text/plain").execute(),
-            label="export")
-    else:
-        return download_text(drive, file_id)[:max_chars]
+    if mime != DOC_MIME:
+        return download_text(drive, file_id)
 
+    raw = with_retry(
+        lambda: drive.files().export(fileId=file_id,
+                                     mimeType="text/plain").execute(),
+        label="export")
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-    return text.lstrip("\ufeff").replace("\r\n", "\n")[:max_chars]
+    return text.lstrip("\ufeff").replace("\r\n", "\n")
+
+
+def read_header(drive, docs_api, file_id: str, mime: str = "",
+                max_chars: int = 900) -> str:
+    """The leading text of a transcript, whichever format it is stored in.
+    max_chars=0 returns the whole text."""
+    text = read_text(drive, file_id, mime)
+    return text[:max_chars] if max_chars else text

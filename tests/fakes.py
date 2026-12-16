@@ -1,0 +1,199 @@
+"""In-memory stand-ins for the Drive and Docs clients.
+
+Enough of the googleapiclient surface for this project's calls, with the
+rules that matter enforced: plain-text and Markdown files are read with
+get_media, Google Docs only with export; a trashed file drops out of
+listings; every write bumps modifiedTime. No network, no credentials.
+
+Failure hooks let a test make the next create, style or read fail in a
+chosen way, including "the create committed but the response was lost".
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+
+DOC_MIME = "application/vnd.google-apps.document"
+
+
+class FakeHttpError(Exception):
+    """Shaped like an API error: carries a status code."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(f"{status} {message}")
+        self.status = status
+
+
+class _Req:
+    def __init__(self, fn):
+        self._fn = fn
+
+    def execute(self):
+        return self._fn()
+
+
+def _media_bytes(media) -> bytes:
+    fd = getattr(media, "_fd", None)
+    if fd is None:
+        return b""
+    fd.seek(0)
+    return fd.read()
+
+
+class FakeDrive:
+    def __init__(self):
+        self.store: dict[str, dict] = {}
+        self._ids = (f"f{n}" for n in itertools.count(1))
+        self._clock = itertools.count(1)
+        self.creates = 0
+        self.trashed: list[str] = []
+        # Hooks: callables (or None) consulted on the next matching call.
+        self.fail_create_after_commit = 0   # N creates commit, then raise
+        self.fail_create = 0                # N creates raise before committing
+        self.folders = {"F": "Sample folder"}
+
+    # -- helpers for tests -------------------------------------------------
+    def add(self, name, content, mime="text/plain", folder="F", fid=None, props=None):
+        fid = fid or next(self._ids)
+        self.store[fid] = {"id": fid, "name": name, "mimeType": mime,
+                           "parents": [folder], "trashed": False,
+                           "content": content, "appProperties": dict(props or {}),
+                           "modifiedTime": self._stamp()}
+        return fid
+
+    def live(self, folder="F"):
+        return [f for f in self.store.values()
+                if folder in f["parents"] and not f["trashed"]]
+
+    def _stamp(self):
+        return f"2026-12-16T00:00:{next(self._clock):02d}Z"
+
+    # -- API surface -------------------------------------------------------
+    def files(self):
+        return _Files(self)
+
+    def about(self):
+        return _About()
+
+
+class _About:
+    def get(self, fields=None):
+        return _Req(lambda: {"user": {"emailAddress": "tester@example.com"}})
+
+
+class _Files:
+    def __init__(self, d: FakeDrive):
+        self.d = d
+
+    def _meta(self, fid):
+        if fid in self.d.folders:
+            return {"id": fid, "name": self.d.folders[fid],
+                    "mimeType": "application/vnd.google-apps.folder",
+                    "capabilities": {"canAddChildren": True}}
+        if fid not in self.d.store:
+            raise FakeHttpError(404, f"File not found: {fid}")
+        f = self.d.store[fid]
+        return {k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
+                for k, v in f.items() if k != "content"}
+
+    def get(self, fileId, fields=None, **_):
+        return _Req(lambda: self._meta(fileId))
+
+    def get_media(self, fileId, **_):
+        def run():
+            f = self.d.store[fileId]
+            if f["mimeType"] == DOC_MIME:
+                raise FakeHttpError(403, "Only files with binary content can be downloaded. Use Export")
+            return f["content"].encode("utf-8")
+        return _Req(run)
+
+    def export(self, fileId, mimeType, **_):
+        def run():
+            f = self.d.store[fileId]
+            if f["mimeType"] != DOC_MIME:
+                raise FakeHttpError(403, "Export only supports Docs Editors files")
+            return f["content"].encode("utf-8")
+        return _Req(run)
+
+    def list(self, q="", fields=None, pageSize=None, pageToken=None, **_):
+        def run():
+            folder = re.search(r"'([^']+)' in parents", q).group(1)
+            prop = re.search(r"appProperties has \{ key='([^']+)' and value='([^']+)' \}", q)
+            out = []
+            for f in self.d.live(folder):
+                if prop and f["appProperties"].get(prop.group(1)) != prop.group(2):
+                    continue
+                out.append({k: f[k] for k in ("id", "name", "mimeType", "modifiedTime",
+                                              "appProperties")})
+            return {"files": out}
+        return _Req(run)
+
+    def create(self, body, media_body=None, fields=None, **_):
+        def run():
+            if self.d.fail_create:
+                self.d.fail_create -= 1
+                raise FakeHttpError(500, "backend error before commit")
+            self.d.creates += 1
+            content = _media_bytes(media_body).decode("utf-8")
+            fid = self.d.add(body["name"], content,
+                             mime=body.get("mimeType") or getattr(media_body, "_mimetype", "text/plain"),
+                             folder=body["parents"][0], props=body.get("appProperties"))
+            if self.d.fail_create_after_commit:
+                self.d.fail_create_after_commit -= 1
+                raise FakeHttpError(503, "connection reset after the file was created")
+            return {"id": fid}
+        return _Req(run)
+
+    def update(self, fileId, body=None, media_body=None, fields=None, **_):
+        def run():
+            f = self.d.store[fileId]
+            body_ = body or {}
+            if body_.get("trashed"):
+                f["trashed"] = True
+                self.d.trashed.append(fileId)
+            if "name" in body_:
+                f["name"] = body_["name"]
+            if media_body is not None:
+                f["content"] = _media_bytes(media_body).decode("utf-8")
+            if "appProperties" in body_:
+                f["appProperties"].update(body_["appProperties"])
+            f["modifiedTime"] = self.d._stamp()
+            return {"id": fileId}
+        return _Req(run)
+
+
+class FakeDocs:
+    """Docs API: get returns a body whose end index tracks the text."""
+
+    def __init__(self, drive: FakeDrive):
+        self.drive = drive
+        self.batches: list[tuple[str, list]] = []
+        self.fail_style = 0
+
+    def documents(self):
+        return _Documents(self)
+
+
+class _Documents:
+    def __init__(self, docs: FakeDocs):
+        self.docs = docs
+
+    def get(self, documentId, **_):
+        def run():
+            text = self.docs.drive.store[documentId]["content"]
+            # A Doc body starts at index 1 and ends with a newline that
+            # cannot be styled past; endIndex counts UTF-16 code units.
+            end = 1 + len(text.encode("utf-16-le")) // 2 + (0 if text.endswith("\n") else 1)
+            return {"body": {"content": [{"endIndex": 1, "sectionBreak": {}},
+                                         {"endIndex": end, "paragraph": {}}]}}
+        return _Req(run)
+
+    def batchUpdate(self, documentId, body, **_):
+        def run():
+            if self.docs.fail_style:
+                self.docs.fail_style -= 1
+                raise FakeHttpError(503, "styling interrupted")
+            self.docs.batches.append((documentId, body["requests"]))
+            return {}
+        return _Req(run)
