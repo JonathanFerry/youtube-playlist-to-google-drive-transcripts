@@ -20,6 +20,11 @@ time, and only on whole words:
                      added ("We took the train" + "the train to Rome." ->
                      "We took the train to Rome.")
 
+Only YouTube's rolling auto-captions are de-duplicated. They are
+recognised by the inline word timings (<00:00:01.234>) in their cue
+text. Any other track, such as captions written by a person, keeps every
+cue in order.
+
 Because the checks need adjacency in time, a speaker who repeats
 themselves later, a one-word answer ("No"), or a number spoken on its own
 ("42") is kept. Lines are compared on word boundaries, so "No" is never
@@ -55,6 +60,7 @@ class Cue:
     start: float
     end: float
     lines: list[str] = field(default_factory=list)
+    timed: bool = False   # raw text carried inline word timings
 
 
 def _seconds(h, m, s, ms) -> float:
@@ -103,8 +109,9 @@ def _cue_from_block(block: list[str]) -> Cue | None:
         if m:
             start = _seconds(*m.groups()[:4])
             end = _seconds(*m.groups()[4:])
-            text = [c for c in (_clean_line(t) for t in block[i + 1:]) if c]
-            return Cue(start, end, text)
+            raw = block[i + 1:]
+            text = [c for c in (_clean_line(t) for t in raw) if c]
+            return Cue(start, end, text, any(TIMING_TAG.search(t) for t in raw))
     return None
 
 
@@ -186,7 +193,7 @@ def vtt_to_text(vtt: str) -> tuple[str, dict]:
     """Return (prose, stats). Stats are for reporting, not control flow."""
     cues = parse_cues(vtt)
     raw = [t for c in cues for t in c.lines]
-    kept = _dedup(cues)
+    kept = _dedup(cues) if any(c.timed for c in cues) else raw
     body = WS.sub(" ", " ".join(kept)).strip()
     body = PUNCT_SPACE.sub(r"\1", body)
     return body, {

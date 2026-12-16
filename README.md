@@ -187,9 +187,11 @@ All of them run offline against stand-ins for YouTube, Drive and Docs.
   `en` tracks. A video with none of them is reported as "no captions" and
   retried later; how many there are depends on the playlist. The track
   name does not say whether a person or YouTube's recogniser wrote it.
-- **Rolling captions.** A word or phrase repeated right after a line that
-  ends with the same words is indistinguishable from YouTube's own
-  repetition and is dropped once.
+- **Rolling captions.** De-duplication applies only to YouTube's rolling
+  auto-captions, recognised by their inline word timings; other tracks
+  keep every cue. In an auto-caption track, a word or phrase repeated
+  right after a line that ends with the same words is indistinguishable
+  from YouTube's own repetition and is dropped once.
 - **One computer at a time.** The folder lock stops two runs on the same
   computer. It cannot see a run on another computer.
 - **Google Docs output** has been exercised against the in-memory Drive

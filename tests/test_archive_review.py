@@ -249,7 +249,7 @@ class ArchiveReview(unittest.TestCase):
         self.assertEqual(clean.vtt_to_text(cues)[0], "How many? 42")
 
     def test_overlap_in_a_rolling_cue(self):
-        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe took the train\n\n"
+        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe<00:00:01.000><c> took</c> the train\n\n"
                 "00:00:02.000 --> 00:00:05.000\nthe train to Rome.\n")
         self.assertEqual(clean.vtt_to_text(cues)[0], "We took the train to Rome.")
 

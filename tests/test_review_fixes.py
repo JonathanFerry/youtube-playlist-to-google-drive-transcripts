@@ -692,14 +692,27 @@ class Cleaner(unittest.TestCase):
                          "Who's there? It's me. Caf\u00e9 & \u201cquotes\u201d 7 Who's there?")
 
     def test_repetition_later_in_time_is_kept(self):
-        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nI agree.\n\n"
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nI<00:00:00.500><c> agree.</c>\n\n"
                "00:00:09.000 --> 00:00:10.000\nI agree.\n")
         self.assertEqual(self.text(vtt), "I agree. I agree.")
 
     def test_one_word_overlap_is_not_merged(self):
-        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nwhat I said was that\n\n"
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nwhat<00:00:00.500><c> I</c> said was that\n\n"
                "00:00:02.000 --> 00:00:04.000\nthat is wrong\n")
         self.assertEqual(self.text(vtt), "what I said was that that is wrong")
+
+    def test_manual_captions_keep_every_cue(self):
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nSo is the answer yes or no?\n\n"
+               "00:00:02.000 --> 00:00:03.000\nNo.\n\n"
+               "00:00:03.000 --> 00:00:05.000\nI said the answer is yes.\n\n"
+               "00:00:05.000 --> 00:00:06.000\nThe answer is yes.\n")
+        self.assertEqual(self.text(vtt), "So is the answer yes or no? No. "
+                         "I said the answer is yes. The answer is yes.")
+
+    def test_rolling_captions_are_still_deduplicated(self):
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \nwe<00:00:01.000><c> took</c>\n\n"
+               "00:00:02.000 --> 00:00:04.000\nwe took\nthe<00:00:03.000><c> train</c>\n")
+        self.assertEqual(self.text(vtt), "we took the train")
 
     def test_windows_line_endings_and_no_header(self):
         vtt = "00:00:00.000 --> 00:00:01.000\r\nHello.\r\n\r\n00:00:05.000 --> 00:00:06.000\r\nBye.\r\n"
