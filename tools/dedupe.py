@@ -29,16 +29,13 @@ Exit status: 0 done (or nothing to do), 1 a read or trash failed,
 2 refused to start (missing or mismatched manifest).
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
 
 import argparse
 import json
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 from pipeline import auth
 from pipeline import format as fmt
@@ -62,16 +59,20 @@ def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
         data = json.loads(manifest_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         print(f"unreadable manifest {manifest_path}: {exc}")
-        raise SystemExit(2)
+        raise SystemExit(2) from None
     stored = data.get("folder_id", "")
     if stored != folder_id:
-        print("REFUSING: the manifest does not belong to this folder.\n"
-              f"  manifest folder : {stored or '(none recorded)'}\n"
-              f"  --folder-id     : {folder_id}")
+        print(
+            "REFUSING: the manifest does not belong to this folder.\n"
+            f"  manifest folder : {stored or '(none recorded)'}\n"
+            f"  --folder-id     : {folder_id}"
+        )
         raise SystemExit(2)
-    return {e["drive_file_id"]: vid
-            for vid, e in data.get("entries", {}).items()
-            if e.get("drive_file_id")}
+    return {
+        e["drive_file_id"]: vid
+        for vid, e in data.get("entries", {}).items()
+        if e.get("drive_file_id")
+    }
 
 
 def plan(drive, docs: list[dict], tracked: dict[str, str]):
@@ -93,19 +94,20 @@ def plan(drive, docs: list[dict], tracked: dict[str, str]):
         if doc["id"] not in texts:
             try:
                 texts[doc["id"]] = fmt.split_document(
-                    read_text(drive, doc["id"], doc.get("mimeType", "")))
+                    read_text(drive, doc["id"], doc.get("mimeType", ""))
+                )
             except Exception as exc:
                 print(f"  could not read {doc['name'][:50]}: {str(exc)[:70]}")
                 texts[doc["id"]] = None
         return texts[doc["id"]]
 
     to_trash, review = [], []
-    for name, group in by_name.items():
+    for group in by_name.values():
         if len(group) < 2:
             continue
         for doc in group:
             if doc["id"] in tracked:
-                continue                       # tracked files are never candidates
+                continue  # tracked files are never candidates
             parsed = body_of(doc)
             if parsed is None:
                 review.append((doc, "could not be read"))
@@ -161,8 +163,7 @@ def main() -> int:
         return int(exc.code or 2)
 
     if args.apply:
-        return run_locked(args.folder_id, f"dedupe {args.manifest}",
-                          lambda: _dedupe(args, tracked))
+        return run_locked(args.folder_id, f"dedupe {args.manifest}", lambda: _dedupe(args, tracked))
     return _dedupe(args, tracked)
 
 
@@ -207,9 +208,10 @@ def _dedupe(args, tracked) -> int:
                 skipped += 1
                 print(f"  SKIPPED {doc['name'][:40]}: {why}")
                 continue
-            with_retry(lambda: drive.files().update(
-                fileId=doc["id"], body={"trashed": True}).execute(),
-                label="trash")
+            with_retry(
+                lambda: drive.files().update(fileId=doc["id"], body={"trashed": True}).execute(),
+                label="trash",
+            )
             done += 1
             if done % 100 == 0:
                 print(f"  trashed {done}/{len(to_trash)}", flush=True)
@@ -217,9 +219,11 @@ def _dedupe(args, tracked) -> int:
             failed += 1
             print(f"  FAILED {doc['name'][:40]}: {str(exc)[:70]}")
 
-    print(f"\n  trashed {done} of {len(to_trash)}"
-          + (f", skipped {skipped}" if skipped else "")
-          + (f", FAILED {failed}" if failed else ""))
+    print(
+        f"\n  trashed {done} of {len(to_trash)}"
+        + (f", skipped {skipped}" if skipped else "")
+        + (f", FAILED {failed}" if failed else "")
+    )
     print("  Recoverable from Drive trash for 30 days.")
     return 1 if failed else 0
 

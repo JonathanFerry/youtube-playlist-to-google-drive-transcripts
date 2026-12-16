@@ -21,17 +21,14 @@ be throttling. Reporting both as "failed" would be useless.
     python -m tools.audit --manifest one.json      # just one manifest
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
 
 import argparse
 import json
+import sys
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 from pipeline.paths import CONFIG_DIR, STATE_DIR
 
@@ -44,6 +41,7 @@ def default_manifests() -> list[str]:
     jobs_path = CONFIG_DIR / "jobs.toml"
     if jobs_path.exists():
         from pipeline.config import read_toml
+
         for job in read_toml(jobs_path).get("job", []):
             if isinstance(job, dict) and isinstance(job.get("name"), str):
                 names.append(f"{job['name'].lower()}.json")
@@ -104,8 +102,7 @@ def build(selected: list[str] | None = None):
     the latest playlist listing are counted in the totals; the playlist
     columns are split out in render().
     """
-    out = ["# Transcript capture report",
-           "", f"Generated {datetime.now():%Y-%m-%d %H:%M}", ""]
+    out = ["# Transcript capture report", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}", ""]
     explicit = bool(selected)
     names = selected or default_manifests()
     grand = Counter()
@@ -166,26 +163,41 @@ def render(selected: list[str] | None = None):
     tot_ok = sum(o for _, _, o, _ in per_playlist)
     pct = 100 * tot_ok / tot_seen if tot_seen else 0
 
-    out += ["## Summary", "",
-            f"**{tot_ok:,} transcripts captured from {tot_seen:,} videos "
-            f"({pct:.1f}%).**", "",
-            "| Manifest | Videos | Captured | Rate | No longer in playlist |",
-            "|---|---:|---:|---:|---:|"]
+    out += [
+        "## Summary",
+        "",
+        f"**{tot_ok:,} transcripts captured from {tot_seen:,} videos ({pct:.1f}%).**",
+        "",
+        "| Manifest | Videos | Captured | Rate | No longer in playlist |",
+        "|---|---:|---:|---:|---:|",
+    ]
     for name, total, ok, _ in per_playlist:
         r = 100 * ok / total if total else 0
         out.append(f"| {name} | {total:,} | {ok:,} | {r:.1f}% | {retained(name):,} |")
-    out += [f"| **Total** | **{tot_seen:,}** | **{tot_ok:,}** | **{pct:.1f}%** | |", "",
-            "Videos counts every video a manifest has recorded, including ones "
-            "kept after leaving the playlist.", ""]
+    out += [
+        f"| **Total** | **{tot_seen:,}** | **{tot_ok:,}** | **{pct:.1f}%** | |",
+        "",
+        "Videos counts every video a manifest has recorded, including ones "
+        "kept after leaving the playlist.",
+        "",
+    ]
 
-    out += ["## Why videos were not captured", "",
-            "| Reason | Count | Recoverable |", "|---|---:|---|"]
+    out += [
+        "## Why videos were not captured",
+        "",
+        "| Reason | Count | Recoverable |",
+        "|---|---:|---|",
+    ]
     for reason, n in grand.most_common():
         if reason == "captured":
             continue
         rec = "no"
-        if reason in ("rate limited by YouTube", "sign-in required", "age-restricted",
-                      "formatting pending"):
+        if reason in (
+            "rate limited by YouTube",
+            "sign-in required",
+            "age-restricted",
+            "formatting pending",
+        ):
             rec = "yes"
         elif reason.startswith("error:"):
             rec = "retry"
@@ -197,17 +209,22 @@ def render(selected: list[str] | None = None):
 def main() -> int:
     ap = argparse.ArgumentParser(description="Report what was captured and why not.")
     ap.add_argument("-o", "--output", default="")
-    ap.add_argument("--manifest", action="append", default=[],
-                    help="manifest file to include (repeatable; default: "
-                         "manifest.json and one per jobs.toml job)")
-    ap.add_argument("--full", action="store_true",
-                    help="list every uncaptured video, not just a sample")
+    ap.add_argument(
+        "--manifest",
+        action="append",
+        default=[],
+        help="manifest file to include (repeatable; default: "
+        "manifest.json and one per jobs.toml job)",
+    )
+    ap.add_argument(
+        "--full", action="store_true", help="list every uncaptured video, not just a sample"
+    )
     args = ap.parse_args()
 
     out, per_playlist = render(args.manifest)
 
     out += ["## Videos not captured", ""]
-    for name, total, ok, misses in per_playlist:
+    for name, total, _ok, misses in per_playlist:
         if not misses:
             continue
         out += [f"### {name} ({len(misses)} of {total})", ""]
@@ -217,8 +234,7 @@ def main() -> int:
             flag = " **[recoverable]**" if recoverable else ""
             out.append(f"- `{vid}` {title[:70]} — {reason}{flag}")
         if len(misses) > len(shown):
-            out.append(f"- _...and {len(misses) - len(shown)} more "
-                       f"(use --full to list all)_")
+            out.append(f"- _...and {len(misses) - len(shown)} more (use --full to list all)_")
         out.append("")
 
     text = "\n".join(out)

@@ -84,12 +84,16 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     and the difference matters.
     """
     cmd = _base_cmd(cookies_browser) + [
-        "--flat-playlist", "--print", "%(id)s\t%(title)s", "--", url,
+        "--flat-playlist",
+        "--print",
+        "%(id)s\t%(title)s",
+        "--",
+        url,
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s")
+        raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s") from None
 
     videos, bad_ids = [], 0
     for line in proc.stdout.splitlines():
@@ -105,8 +109,7 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     if proc.returncode != 0 and videos:
         raise PlaylistIncomplete(
             f"yt-dlp exited {proc.returncode} after listing {len(videos)} videos; "
-            "the list may be incomplete, so nothing was changed.\n"
-            + proc.stderr.strip()[-400:]
+            "the list may be incomplete, so nothing was changed.\n" + proc.stderr.strip()[-400:]
         )
     if not videos:
         raise Unavailable(
@@ -179,16 +182,21 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         # downloads fine, so it goes before "en" too.
         cmd = _base_cmd(cookies_browser) + [
             "--skip-download",
-            "--write-sub", "--write-auto-sub",
-            "--sub-lang", "en-orig,en-US,en",
-            "--sub-format", "vtt",
-            "-o", str(tmpdir / "%(id)s"),
-            "--", url,
+            "--write-sub",
+            "--write-auto-sub",
+            "--sub-lang",
+            "en-orig,en-US,en",
+            "--sub-format",
+            "vtt",
+            "-o",
+            str(tmpdir / "%(id)s"),
+            "--",
+            url,
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s")
+            raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 
         files = sorted(tmpdir.glob("*.vtt"))
         if not files:

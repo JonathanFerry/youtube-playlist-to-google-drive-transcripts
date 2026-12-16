@@ -42,7 +42,7 @@ from pipeline import paths
 
 LOCK_DIR = paths.STATE_DIR / ".locks"
 
-if os.name == "nt":                     # pragma: no cover - not exercised in CI
+if os.name == "nt":  # pragma: no cover - not exercised in CI
     import msvcrt
 
     def _try_lock(fd: int) -> bool:
@@ -96,7 +96,7 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True   # exists, owned by someone else
+        return True  # exists, owned by someone else
 
 
 def _read_owner(fd: int) -> dict:
@@ -148,12 +148,18 @@ class FolderLock:
             print(f"  reclaiming stale lock from pid {previous['pid']} (no longer running)")
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, json.dumps({
-            "pid": os.getpid(),
-            "label": self.label,
-            "folder_id": self.folder_id,
-            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }, indent=2).encode("utf-8"))
+        os.write(
+            fd,
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "label": self.label,
+                    "folder_id": self.folder_id,
+                    "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                },
+                indent=2,
+            ).encode("utf-8"),
+        )
         self._fd = fd
         return self
 

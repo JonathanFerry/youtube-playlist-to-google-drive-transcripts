@@ -1,13 +1,14 @@
 """Synthetic regression tests. Run with python -m unittest tests.test_archive_review -v."""
+
 import io
 import json
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, BrokenBarrierError
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
@@ -19,8 +20,10 @@ from tools import audit, bootstrap, dedupe, dedupe_all, export, normalize_typogr
 
 A, B = "a1234567890", "b1234567890"
 VTT = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOne small step.\n"
-CFG = ('[auth]\naccount = "home"\n[source]\nplaylist_url = "https://www.youtube.com/playlist?list=PLsample"\n'
-       '[destination]\nfolder_id = "FOLDER0000"\n[behaviour]\n')
+CFG = (
+    '[auth]\naccount = "home"\n[source]\nplaylist_url = "https://www.youtube.com/playlist?list=PLsample"\n'
+    '[destination]\nfolder_id = "FOLDER0000"\n[behaviour]\n'
+)
 
 
 class ArchiveReview(unittest.TestCase):
@@ -33,7 +36,8 @@ class ArchiveReview(unittest.TestCase):
         self.api.create.return_value.execute.side_effect = [{"id": "d1"}, {"id": "d2"}]
         self.docs = MagicMock()
         self.docs.documents().get().execute.return_value = {
-            "body": {"content": [{"endIndex": 19, "paragraph": {}}]}}
+            "body": {"content": [{"endIndex": 19, "paragraph": {}}]}
+        }
         self.cfg = config.Config("playlist", "", "F", "txt", "home", False, True, 60)
         self.mc = self.root / "manifest.json"
         self.cfgfile = self.root / "config.toml"
@@ -45,15 +49,20 @@ class ArchiveReview(unittest.TestCase):
             self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
-        for mod, names in ((run_queue, ("CONFIG_DIR", "STATE_DIR")),
-                           (audit, ("CONFIG_DIR", "STATE_DIR")),
-                           (dedupe, ("STATE_DIR",)), (export, ("STATE_DIR",))):
+        for mod, names in (
+            (run_queue, ("CONFIG_DIR", "STATE_DIR")),
+            (audit, ("CONFIG_DIR", "STATE_DIR")),
+            (dedupe, ("STATE_DIR",)),
+            (export, ("STATE_DIR",)),
+        ):
             for name in names:
                 self.enterContext(patch.object(mod, name, self.root))
         self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
         for mod in (manifest, auth):
             self.enterContext(patch.object(mod, "BASE_DIR", self.root))
-        self.enterContext(patch.object(auth, "get_credentials", side_effect=AssertionError("offline")))
+        self.enterContext(
+            patch.object(auth, "get_credentials", side_effect=AssertionError("offline"))
+        )
         self.enterContext(patch.object(run.time, "sleep"))
         self.enterContext(patch.object(drive, "list_docs", return_value=self.files))
         self.enterContext(patch.object(fetch, "playlist", return_value=self.videos))
@@ -106,14 +115,18 @@ class ArchiveReview(unittest.TestCase):
         self.add_file(mime=drive.DOC_MIME)
         run._run(self.args, self.cfg, False)
         row = json.loads(self.mc.read_text())["entries"][A]
-        self.assertEqual((self.api.create.call_count, row["status"], row["drive_file_id"]),
-                         (1, "completed", "d1"), self.log.getvalue())
+        self.assertEqual(
+            (self.api.create.call_count, row["status"], row["drive_file_id"]),
+            (1, "completed", "d1"),
+            self.log.getvalue(),
+        )
         self.docs.documents().batchUpdate.assert_called()
 
     def test_style_failure_preserves_file_id(self):
         self.cfg.file_format = "gdoc"
-        with patch.object(drive, "apply_typography", create=True,
-                          side_effect=RuntimeError("style interrupted")):
+        with patch.object(
+            drive, "apply_typography", create=True, side_effect=RuntimeError("style interrupted")
+        ):
             run._run(self.args, self.cfg, False)
         row = json.loads(self.mc.read_text())["entries"][A]
         self.assertEqual(row.get("drive_file_id"), "d1")
@@ -148,10 +161,12 @@ class ArchiveReview(unittest.TestCase):
 
     def test_unrelated_link_is_not_a_transcript(self):
         self.add_file()
-        with patch.object(config, "load", return_value=self.cfg), \
-                patch.object(bootstrap, "list_docs", return_value=self.files), \
-                patch.object(bootstrap, "playlist_titles", return_value={}), \
-                patch.object(bootstrap, "read_header", return_value=f"Notes\nSee https://youtu.be/{A}"):
+        with (
+            patch.object(config, "load", return_value=self.cfg),
+            patch.object(bootstrap, "list_docs", return_value=self.files),
+            patch.object(bootstrap, "playlist_titles", return_value={}),
+            patch.object(bootstrap, "read_header", return_value=f"Notes\nSee https://youtu.be/{A}"),
+        ):
             self.cli(bootstrap, "--manifest", self.mc, "--apply")
         if self.mc.exists():
             self.assertNotIn(A, json.loads(self.mc.read_text())["entries"])
@@ -183,8 +198,11 @@ class ArchiveReview(unittest.TestCase):
             except BrokenBarrierError:
                 pass
 
-        with patch.object(lock, "_pid_alive", return_value=True), \
-                patch.object(Path, "exists", exists), ThreadPoolExecutor(2) as pool:
+        with (
+            patch.object(lock, "_pid_alive", return_value=True),
+            patch.object(Path, "exists", exists),
+            ThreadPoolExecutor(2) as pool,
+        ):
             list(pool.map(attempt, ("one", "two")))
         self.assertEqual(len(winners), 1, winners)
 
@@ -203,8 +221,11 @@ class ArchiveReview(unittest.TestCase):
             # which read the shared file).
             seen.append(cmd[cmd.index("--account") + 1])
             return NS(returncode=0)
+
         with patch.object(run_queue.subprocess, "run", side_effect=child):
-            run_queue.run_job(dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2)
+            run_queue.run_job(
+                dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2
+            )
             run_queue.run_job(dict(name="B", playlist_url="two", folder_id="F2"), 2, 2)
         self.assertEqual(seen, ["work", "home"])
 
@@ -242,18 +263,24 @@ class ArchiveReview(unittest.TestCase):
         self.fail("missing network error")
 
     def test_short_word_is_spoken(self):
-        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nNobody left.\n\n"
-                "00:00:06.000 --> 00:00:07.000\nNo\n")
+        cues = (
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nNobody left.\n\n"
+            "00:00:06.000 --> 00:00:07.000\nNo\n"
+        )
         self.assertEqual(clean.vtt_to_text(cues)[0], "Nobody left. No")
 
     def test_numeric_answer_is_spoken(self):
-        cues = ("WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nHow many?\n\n"
-                "2\n00:00:03.000 --> 00:00:04.000\n42\n")
+        cues = (
+            "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nHow many?\n\n"
+            "2\n00:00:03.000 --> 00:00:04.000\n42\n"
+        )
         self.assertEqual(clean.vtt_to_text(cues)[0], "How many? 42")
 
     def test_overlap_in_a_rolling_cue(self):
-        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe<00:00:01.000><c> took</c> the train\n\n"
-                "00:00:02.000 --> 00:00:05.000\nthe train to Rome.\n")
+        cues = (
+            "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe<00:00:01.000><c> took</c> the train\n\n"
+            "00:00:02.000 --> 00:00:05.000\nthe train to Rome.\n"
+        )
         self.assertEqual(clean.vtt_to_text(cues)[0], "We took the train to Rome.")
 
     def test_plain_text_export_uses_media(self):
@@ -268,18 +295,24 @@ class ArchiveReview(unittest.TestCase):
 
     def test_only_docs_are_sent_to_docs(self):
         self.add_file()
-        with patch.object(config, "load", return_value=self.cfg), \
-                patch.object(normalize_typography, "list_docs", return_value=self.files):
+        with (
+            patch.object(config, "load", return_value=self.cfg),
+            patch.object(normalize_typography, "list_docs", return_value=self.files),
+        ):
             self.cli(normalize_typography)
         self.docs.documents.return_value.get.return_value.execute.assert_not_called()
 
     def test_batch_cleanup_targets_real_script(self):
         jobs = self.root / "jobs.toml"
-        jobs.write_text('[[job]]\nname = "A"\nfolder_id = "FOLDER0001"\n'
-                        'playlist_url = "https://www.youtube.com/playlist?list=PL"\n',
-                        encoding="utf-8")
-        with patch.object(dedupe_all, "JOBS_PATH", jobs), \
-                patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn:
+        jobs.write_text(
+            '[[job]]\nname = "A"\nfolder_id = "FOLDER0001"\n'
+            'playlist_url = "https://www.youtube.com/playlist?list=PL"\n',
+            encoding="utf-8",
+        )
+        with (
+            patch.object(dedupe_all, "JOBS_PATH", jobs),
+            patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn,
+        ):
             self.cli(dedupe_all)
         cmd = spawn.call_args.args[0]
         self.assertTrue(str(Path(dedupe.__file__).resolve()) in cmd or "tools.dedupe" in cmd, cmd)

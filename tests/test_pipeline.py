@@ -1,25 +1,28 @@
+# ruff: noqa: E402, E701, E702
 """Cases that are easy to get wrong silently."""
 
-import sys
 import json
-import tempfile
 import pathlib
+import tempfile
 from pathlib import Path
 
-
-from pipeline import format as fmt
 from pipeline import clean
-from pipeline.manifest import Manifest, Entry, COMPLETED
+from pipeline import format as fmt
+from pipeline.manifest import COMPLETED, Entry, Manifest
 from tools import audit
 
 fails = []
+
+
 def check(name, cond, detail=""):
     print(f"  {'PASS' if cond else 'FAIL'}  {name}{'  ' + detail if detail and not cond else ''}")
-    if not cond: fails.append(name)
+    if not cond:
+        fails.append(name)
+
 
 # empty caption input
 body, stats = clean.vtt_to_text("")
-check("empty VTT does not crash", body == "" and stats['words'] == 0)
+check("empty VTT does not crash", body == "" and stats["words"] == 0)
 
 # VTT with only headers
 body, _ = clean.vtt_to_text("WEBVTT\nKind: captions\nLanguage: en\n")
@@ -57,11 +60,15 @@ fields, body = fmt.split_document(txt)
 check("txt body splits cleanly", body == "alpha beta: gamma", f"got {body!r}")
 check("txt fields parse", fields.get("Video ID") == "abc12345678" and fields.get("Title") == tricky)
 conv = fmt.build_markdown(fields["Title"], fields["Video ID"], body, fields["Source"])
-check("converted markdown keeps word count", fmt.parse_header(conv).get("Words") == fields.get("Words"))
+check(
+    "converted markdown keeps word count",
+    fmt.parse_header(conv).get("Words") == fields.get("Words"),
+)
 
 # Front matter must be valid YAML, which a title with ": " breaks unless quoted.
 try:
     import yaml
+
     fm = yaml.safe_load(md.split("---\n")[1])
     check("front matter is valid YAML", fm["Title"] == tricky and fm["Video ID"] == "-a_b1234567")
 except ImportError:
@@ -72,22 +79,33 @@ check("unrecognised text yields nothing", fmt.split_document("just some words") 
 
 # A video listed twice in a playlist must be processed once, not uploaded twice.
 from pipeline.fetch import Video, unique
+
 vids, repeats = unique([Video("a", "A"), Video("b", "B"), Video("a", "A again"), Video("c", "C")])
-check("repeated playlist entries dropped", [v.video_id for v in vids] == ["a", "b", "c"] and repeats == 1)
+check(
+    "repeated playlist entries dropped",
+    [v.video_id for v in vids] == ["a", "b", "c"] and repeats == 1,
+)
 check("first occurrence kept", vids[0].title == "A")
 
 # audit classify on placeholder titles
-r, rec = audit.classify({"status": "unavailable", "title": "[Private video]",
-                         "note": "Please sign in. Use --cookies-from-browser"})
+r, rec = audit.classify(
+    {
+        "status": "unavailable",
+        "title": "[Private video]",
+        "note": "Please sign in. Use --cookies-from-browser",
+    }
+)
 check("private title beats sign-in note", r == "private video" and not rec, f"got {r}")
 
-r, rec = audit.classify({"status": "unavailable", "title": "Real Title",
-                         "note": "rate limited: throttling"})
+r, rec = audit.classify(
+    {"status": "unavailable", "title": "Real Title", "note": "rate limited: throttling"}
+)
 check("genuine rate limit still recoverable", r == "rate limited by YouTube" and rec)
 
 # manifest folder mismatch guard
 with tempfile.TemporaryDirectory() as d:
     from pipeline import manifest as mm
+
     old = mm.BASE_DIR
     mm.BASE_DIR = pathlib.Path(d)
     m = Manifest(pathlib.Path(d) / "x.json", "FOLDER_A")
@@ -105,11 +123,15 @@ with tempfile.TemporaryDirectory() as d:
 # The circuit breaker and the retry policy decide whether an eight-hour run
 # survives a bad afternoon, so they are worth testing directly.
 
-from pipeline.resilience import (
-    CircuitBreaker, with_retry, QuotaExhausted, is_transient,
-)
 from googleapiclient.errors import HttpError
+
 import pipeline.resilience as _res
+from pipeline.resilience import (
+    CircuitBreaker,
+    QuotaExhausted,
+    is_transient,
+    with_retry,
+)
 
 
 class _Resp:
@@ -134,16 +156,22 @@ for i in range(3):
 check("three consecutive failures trip it", b.tripped)
 
 b2 = CircuitBreaker(consecutive_limit=3, total_limit=10)
-b2.record_failure("a"); b2.record_failure("b")
-b2.record_success(); b2.record_failure("c")
+b2.record_failure("a")
+b2.record_failure("b")
+b2.record_success()
+b2.record_failure("c")
 check("a success resets the consecutive count", not b2.tripped)
 
 _saved_retry = (_res.MAX_ATTEMPTS, _res.BASE_DELAY)
 _res.MAX_ATTEMPTS, _res.BASE_DELAY = 2, 0.01
 calls = {"n": 0}
+
+
 def _always_429():
     calls["n"] += 1
     raise _http(429)
+
+
 try:
     with_retry(_always_429)
     check("exhausted 429 raises QuotaExhausted", False)
@@ -151,9 +179,13 @@ except QuotaExhausted:
     check("exhausted 429 raises QuotaExhausted", calls["n"] == 2)
 
 calls2 = {"n": 0}
+
+
 def _always_404():
     calls2["n"] += 1
     raise _http(404)
+
+
 try:
     with_retry(_always_404)
 except HttpError:
@@ -166,7 +198,7 @@ _res.MAX_ATTEMPTS, _res.BASE_DELAY = _saved_retry
 # Two writers on one folder duplicate every document. This is the guard.
 
 import pipeline.lock as _lock_mod
-from pipeline.lock import FolderLock, AlreadyRunning, _lock_path
+from pipeline.lock import AlreadyRunning, FolderLock, _lock_path
 
 # A private lock directory, so the test never touches (or deletes) a lock
 # held by a real run in this checkout.

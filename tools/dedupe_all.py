@@ -13,21 +13,18 @@ Each folder runs the same checks as a single-folder dedupe (see
 tools/dedupe.py), with the same interpreter as this command.
 """
 
-
 from __future__ import annotations
-
-import sys
-from pathlib import Path
-
 
 import argparse
 import subprocess
+import sys
+from pathlib import Path
 
 from pipeline.config import read_toml
 from pipeline.paths import CONFIG_DIR
 from run_queue import validate_jobs
 
-BASE = Path(__file__).resolve().parent.parent   # code checkout
+BASE = Path(__file__).resolve().parent.parent  # code checkout
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 
@@ -48,10 +45,18 @@ def main() -> int:
 
     for job in jobs:
         manifest = f"{job['name'].lower()}.json"
-        cmd = [sys.executable, "-u", "-m", "tools.dedupe",
-               "--manifest", manifest,
-               "--folder-id", job["folder_id"],
-               "--show", "0"]
+        cmd = [
+            sys.executable,
+            "-u",
+            "-m",
+            "tools.dedupe",
+            "--manifest",
+            manifest,
+            "--folder-id",
+            job["folder_id"],
+            "--show",
+            "0",
+        ]
         if job.get("account"):
             # The job's own account, as run_queue.py uses it. Without one,
             # dedupe falls back to config.toml, which the queue never edits.

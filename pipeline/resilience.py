@@ -50,8 +50,7 @@ def _reasons(exc: HttpError) -> set[str]:
     if not isinstance(err, dict):
         return set()
     items = (err.get("errors") or []) + (err.get("details") or [])
-    return {str(i.get("reason", "")).replace("_", "").lower()
-            for i in items if isinstance(i, dict)}
+    return {str(i.get("reason", "")).replace("_", "").lower() for i in items if isinstance(i, dict)}
 
 
 def is_rate_limit(exc: Exception) -> bool:
@@ -87,8 +86,10 @@ def with_retry(fn, *args, label: str = "", **kwargs):
             delay = min(BASE_DELAY * (2 ** (attempt - 1)), MAX_DELAY)
             delay += random.uniform(0, delay * 0.25)
             status = _status_of(exc)
-            print(f"        retry {attempt}/{MAX_ATTEMPTS - 1} after {delay:.0f}s "
-                  f"(HTTP {status}{' ' + label if label else ''})")
+            print(
+                f"        retry {attempt}/{MAX_ATTEMPTS - 1} after {delay:.0f}s "
+                f"(HTTP {status}{' ' + label if label else ''})"
+            )
             time.sleep(delay)
 
     if is_rate_limit(last):

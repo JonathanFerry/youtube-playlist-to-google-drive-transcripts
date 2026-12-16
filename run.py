@@ -31,23 +31,27 @@ import sys
 import time
 from collections import defaultdict
 
+from pipeline import auth, fetch
 from pipeline import config as config_mod
 from pipeline import drive as drive_mod
-from pipeline import fetch
 from pipeline import format as fmt
-from pipeline import auth
-from pipeline.auth import drive_service, docs_service
+from pipeline.auth import docs_service, drive_service
 from pipeline.clean import vtt_to_text
+from pipeline.lock import AlreadyRunning, FolderLock
 from pipeline.manifest import (
-    Manifest, Entry, ManifestSaveError,
-    COMPLETED, FORMAT_PENDING, NO_CAPTIONS, UNAVAILABLE, FAILED,
+    COMPLETED,
+    FAILED,
+    FORMAT_PENDING,
+    NO_CAPTIONS,
+    UNAVAILABLE,
+    Entry,
+    Manifest,
+    ManifestSaveError,
 )
 from pipeline.resilience import CircuitBreaker, QuotaExhausted
-from pipeline.lock import FolderLock, AlreadyRunning
-
 
 CAPTION_ATTEMPTS = 4
-CAPTION_BASE_DELAY = 15.0   # YouTube throttles for longer than an API does
+CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
 PLACEHOLDER_TITLE = re.compile(r"^\[(Deleted|Private|Unavailable) video\]$")
 
 EXIT_OK, EXIT_START, EXIT_STOPPED, EXIT_LOCKED, EXIT_PARTIAL, EXIT_UNSAVED = 0, 1, 2, 3, 4, 5
@@ -70,8 +74,11 @@ def fetch_captions_with_backoff(video_id, cookies_browser, on_throttle=None):
                 raise
             delay = CAPTION_BASE_DELAY * (2 ** (attempt - 1))
             delay += random.uniform(0, delay * 0.25)
-            print(f"        throttled by YouTube, waiting {delay:.0f}s "
-                  f"(attempt {attempt}/{CAPTION_ATTEMPTS - 1})", flush=True)
+            print(
+                f"        throttled by YouTube, waiting {delay:.0f}s "
+                f"(attempt {attempt}/{CAPTION_ATTEMPTS - 1})",
+                flush=True,
+            )
             time.sleep(delay)
 
 
@@ -102,8 +109,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
     base = Entry(video_id=video.video_id, status=FAILED, title=video.title)
 
     try:
-        vtt = fetch_captions_with_backoff(
-            video.video_id, cfg.cookies_from_browser, on_throttle)
+        vtt = fetch_captions_with_backoff(video.video_id, cfg.cookies_from_browser, on_throttle)
     except fetch.RateLimited as exc:
         # Counts as a failure so the circuit breaker can see a sustained
         # throttle. Retryable on a later run.
@@ -137,25 +143,29 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
         return base, stats
 
     base.drive_file_id = drive_mod.upload_document(
-        drive, cfg.folder_id, title, text,
-        file_format=cfg.file_format, video_id=video.video_id)
+        drive, cfg.folder_id, title, text, file_format=cfg.file_format, video_id=video.video_id
+    )
     return finish_upload(base, cfg.file_format == "gdoc", docs_api, checkpoint), stats
 
 
 def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry:
     """Record a file an earlier, interrupted run created for this video."""
-    entry = Entry(video_id=video.video_id, status=FAILED,
-                  title=fmt.normalize_title(video.title),
-                  drive_file_id=found["id"], source="captions")
+    entry = Entry(
+        video_id=video.video_id,
+        status=FAILED,
+        title=fmt.normalize_title(video.title),
+        drive_file_id=found["id"],
+        source="captions",
+    )
     try:
         _, body = fmt.split_document(
-            drive_mod.read_text(drive, found["id"], found.get("mimeType", "")))
+            drive_mod.read_text(drive, found["id"], found.get("mimeType", ""))
+        )
         entry.word_count = len(body.split())
     except Exception:
-        pass   # the count is informational; the file itself is what matters
+        pass  # the count is informational; the file itself is what matters
     print(f"        found the file an earlier run created ({found['id']}); not uploading again")
-    return finish_upload(entry, found.get("mimeType") == drive_mod.DOC_MIME,
-                         docs_api, checkpoint)
+    return finish_upload(entry, found.get("mimeType") == drive_mod.DOC_MIME, docs_api, checkpoint)
 
 
 def file_format_of(mime: str) -> str:
@@ -181,9 +191,12 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = config_mod.load(
-        account=args.account, account_email=(args.account_email or "").lower(),
-        playlist_url=args.playlist_url, folder_id=args.folder_id,
-        file_format=args.file_format)
+        account=args.account,
+        account_email=(args.account_email or "").lower(),
+        playlist_url=args.playlist_url,
+        folder_id=args.folder_id,
+        file_format=args.file_format,
+    )
     auth.set_profile(cfg.account)
     dry = not args.apply
 
@@ -206,8 +219,11 @@ def _run(args, cfg, dry) -> int:
     docs_api = docs_service()
     manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
 
-    folder = drive.files().get(
-        fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)").execute()
+    folder = (
+        drive.files()
+        .get(fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)")
+        .execute()
+    )
     folder_name = folder["name"]
 
     # Check who is signed in and whether they can write here before any
@@ -216,8 +232,10 @@ def _run(args, cfg, dry) -> int:
     if cfg.account_email:
         who = auth.signed_in_email(drive)
         if who != cfg.account_email:
-            print(f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
-                  f"but this run expects {cfg.account_email}.")
+            print(
+                f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
+                f"but this run expects {cfg.account_email}."
+            )
             return EXIT_START
     if not dry and folder.get("capabilities", {}).get("canAddChildren") is False:
         print(f"REFUSING: the signed-in account cannot add files to folder {folder_name!r}.")
@@ -239,9 +257,11 @@ def _run(args, cfg, dry) -> int:
         return EXIT_START
 
     videos, repeats = fetch.unique(videos)
-    print(f"Playlist has {len(videos)} videos."
-          + (f" ({repeats} repeated entr{'y' if repeats == 1 else 'ies'} skipped)" if repeats else "")
-          + "\n")
+    print(
+        f"Playlist has {len(videos)} videos."
+        + (f" ({repeats} repeated entr{'y' if repeats == 1 else 'ies'} skipped)" if repeats else "")
+        + "\n"
+    )
     playlist_ids = {v.video_id for v in videos}
 
     # Reconcile against Drive. A manifest entry marked complete whose
@@ -257,12 +277,18 @@ def _run(args, cfg, dry) -> int:
         if vid and f["id"] not in tracked_ids:
             created_for[vid].append(f)
 
-    missing = [e for e in manifest.entries.values()
-               if e.status in (COMPLETED, FORMAT_PENDING) and e.drive_file_id
-               and e.drive_file_id not in live]
+    missing = [
+        e
+        for e in manifest.entries.values()
+        if e.status in (COMPLETED, FORMAT_PENDING)
+        and e.drive_file_id
+        and e.drive_file_id not in live
+    ]
     if missing:
-        print(f"{len(missing)} manifest entries point at documents no longer "
-              f"in Drive — they will be reprocessed:")
+        print(
+            f"{len(missing)} manifest entries point at documents no longer "
+            f"in Drive — they will be reprocessed:"
+        )
         for e in missing[:10]:
             print(f"  - {e.video_id}  {e.title[:50]}")
         if len(missing) > 10:
@@ -278,7 +304,9 @@ def _run(args, cfg, dry) -> int:
         todo = todo[: args.limit]
 
     print(f"To process : {len(todo)}")
-    print(f"Skipping   : {sum(1 for v in videos if manifest.is_done(v.video_id))} already complete\n")
+    print(
+        f"Skipping   : {sum(1 for v in videos if manifest.is_done(v.video_id))} already complete\n"
+    )
 
     processed, skipped_nc, unavailable, failed, pending, renamed = [], [], [], [], [], []
     rename_failures = []
@@ -302,8 +330,11 @@ def _run(args, cfg, dry) -> int:
     def on_throttle():
         throttle_state["count"] += 1
         throttle_state["multiplier"] = min(throttle_state["multiplier"] * 1.5, 8.0)
-        print(f"        pacing: {throttle_state['multiplier']:.1f}x slower "
-              f"({throttle_state['count']} throttles this run)", flush=True)
+        print(
+            f"        pacing: {throttle_state['multiplier']:.1f}x slower "
+            f"({throttle_state['count']} throttles this run)",
+            flush=True,
+        )
 
     for i, video in enumerate(todo, 1):
         # Progress with an estimate, so a multi-hour run is legible.
@@ -319,20 +350,30 @@ def _run(args, cfg, dry) -> int:
         existing = manifest.get(video.video_id)
         stats = None
         try:
-            if not dry and existing and existing.status == FORMAT_PENDING \
-                    and existing.drive_file_id in live:
+            if (
+                not dry
+                and existing
+                and existing.status == FORMAT_PENDING
+                and existing.drive_file_id in live
+            ):
                 print("        styling the document uploaded earlier")
                 entry = finish_upload(existing, True, docs_api)
             elif not dry and len(created_for.get(video.video_id, [])) == 1:
-                entry = adopt_created_file(video, created_for[video.video_id][0],
-                                           drive, docs_api, checkpoint)
+                entry = adopt_created_file(
+                    video, created_for[video.video_id][0], drive, docs_api, checkpoint
+                )
             elif not dry and len(created_for.get(video.video_id, [])) > 1:
-                entry = Entry(video_id=video.video_id, status=FAILED, title=video.title,
-                              note=f"{len(created_for[video.video_id])} files already "
-                                   "created for this video; review the folder")
+                entry = Entry(
+                    video_id=video.video_id,
+                    status=FAILED,
+                    title=video.title,
+                    note=f"{len(created_for[video.video_id])} files already "
+                    "created for this video; review the folder",
+                )
             else:
-                entry, stats = process_one(video, cfg, drive, docs_api, dry,
-                                           on_throttle, checkpoint)
+                entry, stats = process_one(
+                    video, cfg, drive, docs_api, dry, on_throttle, checkpoint
+                )
         except QuotaExhausted as exc:
             stopped_early = str(exc)
             print(f"        STOPPING: {exc}")
@@ -345,23 +386,27 @@ def _run(args, cfg, dry) -> int:
             # run of several thousand items. The failure is recorded in
             # the manifest and counted by the circuit breaker, so it is
             # visible and bounded rather than silent.
-            entry = Entry(video_id=video.video_id, status=FAILED,
-                          title=video.title, note=str(exc)[:200])
+            entry = Entry(
+                video_id=video.video_id, status=FAILED, title=video.title, note=str(exc)[:200]
+            )
 
         if entry.status == COMPLETED:
-            note = (f"{stats['raw_lines']}->{stats['kept_lines']} lines, {stats['words']} words"
-                    if stats else f"{entry.word_count} words")
+            note = (
+                f"{stats['raw_lines']}->{stats['kept_lines']} lines, {stats['words']} words"
+                if stats
+                else f"{entry.word_count} words"
+            )
             print(f"        ok   ({note})")
             processed.append(entry)
             breaker.record_success()
         elif entry.status == NO_CAPTIONS:
             print("        skip (no captions)")
             skipped_nc.append(entry)
-            breaker.record_success()   # not a failure; the video simply has none
+            breaker.record_success()  # not a failure; the video simply has none
         elif entry.status == UNAVAILABLE:
             print(f"        skip ({entry.note})")
             unavailable.append(entry)
-            breaker.record_success()   # permanent, and not our fault
+            breaker.record_success()  # permanent, and not our fault
         elif entry.status == FORMAT_PENDING:
             print(f"        uploaded, {entry.note}")
             pending.append(entry)
@@ -374,10 +419,11 @@ def _run(args, cfg, dry) -> int:
         manifest.record(entry)
         if not dry:
             try:
-                manifest.save()      # incremental: an interrupted run resumes
+                manifest.save()  # incremental: an interrupted run resumes
             except ManifestSaveError as exc:
                 unsaved = f"{exc} (after {video.video_id}" + (
-                    f", Drive file {entry.drive_file_id})" if entry.drive_file_id else ")")
+                    f", Drive file {entry.drive_file_id})" if entry.drive_file_id else ")"
+                )
                 break
 
         if breaker.tripped:
@@ -406,9 +452,12 @@ def _run(args, cfg, dry) -> int:
                 try:
                     drive_mod.rename(drive, e.drive_file_id, wanted, file_format=stored)
                     if stored == "gdoc" and not drive_mod.update_title_line(
-                            docs_api, e.drive_file_id, e.title, wanted):
-                        print(f"  renamed {video.video_id}; its header Title line was "
-                              "not the expected text, so it was left as it is")
+                        docs_api, e.drive_file_id, e.title, wanted
+                    ):
+                        print(
+                            f"  renamed {video.video_id}; its header Title line was "
+                            "not the expected text, so it was left as it is"
+                        )
                     renamed.append((e.title, wanted))
                     e.title = wanted
                 except Exception as exc:
@@ -420,8 +469,11 @@ def _run(args, cfg, dry) -> int:
 
     # Videos in the manifest but no longer in the playlist. Reported only —
     # their transcripts may be the last surviving record.
-    dropped = [e for vid, e in manifest.entries.items()
-               if vid not in playlist_ids and e.status == COMPLETED]
+    dropped = [
+        e
+        for vid, e in manifest.entries.items()
+        if vid not in playlist_ids and e.status == COMPLETED
+    ]
 
     print("\n" + "=" * 64)
     print(f"Processed   : {len(processed)}")
@@ -431,8 +483,10 @@ def _run(args, cfg, dry) -> int:
     if pending:
         print(f"Formatting pending : {len(pending)}")
     if renamed or rename_failures:
-        print(f"Renamed     : {len(renamed)}"
-              + (f" ({len(rename_failures)} failed)" if rename_failures else ""))
+        print(
+            f"Renamed     : {len(renamed)}"
+            + (f" ({len(rename_failures)} failed)" if rename_failures else "")
+        )
     print(f"Kept (no longer in playlist) : {len(dropped)}")
 
     def show(label, entries, fmt_fn):
@@ -444,16 +498,27 @@ def _run(args, cfg, dry) -> int:
         if len(entries) > 25:
             print(f"  ... and {len(entries) - 25} more")
 
-    show("No captions available — not processed, will retry on later runs:",
-         skipped_nc, lambda e: f"{e.video_id}  {e.title[:55]}")
-    show("Unavailable — private, deleted, or restricted:",
-         unavailable, lambda e: f"{e.video_id}  {e.title[:45]} ({e.note})")
-    show("Failed — will retry on the next run:",
-         failed, lambda e: f"{e.video_id}  {e.note[:60]}")
-    show("Uploaded, formatting still to apply on the next run:",
-         pending, lambda e: f"{e.video_id}  {e.drive_file_id}")
-    show("In Drive but no longer in the playlist (kept deliberately):",
-         dropped, lambda e: f"{e.video_id}  {e.title[:55]}")
+    show(
+        "No captions available — not processed, will retry on later runs:",
+        skipped_nc,
+        lambda e: f"{e.video_id}  {e.title[:55]}",
+    )
+    show(
+        "Unavailable — private, deleted, or restricted:",
+        unavailable,
+        lambda e: f"{e.video_id}  {e.title[:45]} ({e.note})",
+    )
+    show("Failed — will retry on the next run:", failed, lambda e: f"{e.video_id}  {e.note[:60]}")
+    show(
+        "Uploaded, formatting still to apply on the next run:",
+        pending,
+        lambda e: f"{e.video_id}  {e.drive_file_id}",
+    )
+    show(
+        "In Drive but no longer in the playlist (kept deliberately):",
+        dropped,
+        lambda e: f"{e.video_id}  {e.title[:55]}",
+    )
 
     if renamed:
         print("\nRenamed:")
@@ -487,8 +552,10 @@ def _run(args, cfg, dry) -> int:
         print("RUN STOPPED EARLY")
         print(f"  {stopped_early}")
         print(f"  Reached {done} of {len(todo)}.")
-        print("  The manifest is accurate for what completed. Re-run to "
-              "resume from where this stopped.")
+        print(
+            "  The manifest is accurate for what completed. Re-run to "
+            "resume from where this stopped."
+        )
         print("!" * 64)
         return EXIT_STOPPED
 

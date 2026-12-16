@@ -22,10 +22,7 @@ state directory (pipeline/paths.py); the desktop notification and speech are mac
 skipped quietly elsewhere.
 """
 
-
 from __future__ import annotations
-
-
 
 import argparse
 import subprocess
@@ -38,8 +35,9 @@ STALL_MINUTES = 20
 
 
 def alive(pattern: str) -> bool:
-    return bool(subprocess.run(["pgrep", "-f", pattern],
-                               capture_output=True, text=True).stdout.strip())
+    return bool(
+        subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.strip()
+    )
 
 
 def alert(title: str, message: str, speak: str) -> None:
@@ -66,10 +64,15 @@ def alert(title: str, message: str, speak: str) -> None:
         pass
 
     try:
-        subprocess.run([
-            "osascript", "-e",
-            f'display notification "{message}" with title "{title}" sound name "Basso"'
-        ], capture_output=True, timeout=10)
+        subprocess.run(
+            [
+                "osascript",
+                "-e",
+                f'display notification "{message}" with title "{title}" sound name "Basso"',
+            ],
+            capture_output=True,
+            timeout=10,
+        )
         subprocess.run(["say", speak], capture_output=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         # Notification and speech are conveniences; the marker file
@@ -80,6 +83,7 @@ def alert(title: str, message: str, speak: str) -> None:
 def newest_manifest_age() -> float:
     """Minutes since any manifest was last written."""
     from tools.status import manifest_paths
+
     files = manifest_paths()
     if not files:
         return 0.0
@@ -89,14 +93,21 @@ def newest_manifest_age() -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--interval", type=int, default=120,
-                    help="seconds between checks (default 120)")
-    ap.add_argument("--stall", type=int, default=STALL_MINUTES,
-                    help="minutes without a manifest write before alerting")
+    ap.add_argument(
+        "--interval", type=int, default=120, help="seconds between checks (default 120)"
+    )
+    ap.add_argument(
+        "--stall",
+        type=int,
+        default=STALL_MINUTES,
+        help="minutes without a manifest write before alerting",
+    )
     args = ap.parse_args()
 
-    print(f"watchdog started {datetime.now():%H:%M:%S} — checking every "
-          f"{args.interval}s, stall threshold {args.stall} min")
+    print(
+        f"watchdog started {datetime.now():%H:%M:%S} — checking every "
+        f"{args.interval}s, stall threshold {args.stall} min"
+    )
     print("Ctrl-C stops watching. The runs are unaffected.\n", flush=True)
 
     warned = set()
@@ -109,9 +120,11 @@ def main() -> int:
 
             if not worker and not supervisor:
                 if "done" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          "All processes stopped — finished or crashed",
-                          "transcript pipeline has stopped")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        "All processes stopped — finished or crashed",
+                        "transcript pipeline has stopped",
+                    )
                     warned.add("done")
                     print("  check: python -m tools.status", flush=True)
                 time.sleep(args.interval)
@@ -119,29 +132,39 @@ def main() -> int:
 
             if worker and not supervisor:
                 if "chain" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          "Supervisor died — nothing will run after this job",
-                          "supervisor died. the queue is broken")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        "Supervisor died — nothing will run after this job",
+                        "supervisor died. the queue is broken",
+                    )
                     warned.add("chain")
-                    print("  re-arm: nohup python -u run_queue.py "
-                          "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
-                          "| head -1) > /tmp/queue_next.log 2>&1 &", flush=True)
+                    print(
+                        "  re-arm: nohup python -u run_queue.py "
+                        "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
+                        "| head -1) > /tmp/queue_next.log 2>&1 &",
+                        flush=True,
+                    )
             else:
                 warned.discard("chain")
 
             if worker and age > args.stall:
                 if "stall" not in warned:
-                    alert("youtube-playlist-to-google-drive-transcripts",
-                          f"No manifest write for {age:.0f} minutes — possibly hung",
-                          "the run appears to be stalled")
+                    alert(
+                        "youtube-playlist-to-google-drive-transcripts",
+                        f"No manifest write for {age:.0f} minutes — possibly hung",
+                        "the run appears to be stalled",
+                    )
                     warned.add("stall")
             elif age < args.stall / 2:
                 warned.discard("stall")
 
             state = "ok" if (worker and supervisor) else "DEGRADED"
-            print(f"[{stamp}] {state}  worker={'y' if worker else 'n'} "
-                  f"supervisor={'y' if supervisor else 'n'} "
-                  f"last write {age:.0f} min ago", flush=True)
+            print(
+                f"[{stamp}] {state}  worker={'y' if worker else 'n'} "
+                f"supervisor={'y' if supervisor else 'n'} "
+                f"last write {age:.0f} min ago",
+                flush=True,
+            )
 
             time.sleep(args.interval)
     except KeyboardInterrupt:

@@ -35,7 +35,7 @@ from pathlib import Path
 from pipeline import config as config_mod
 from pipeline import lock, paths
 
-BASE = Path(__file__).resolve().parent      # where run.py is
+BASE = Path(__file__).resolve().parent  # where run.py is
 CONFIG_DIR, STATE_DIR = paths.CONFIG_DIR, paths.STATE_DIR
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
@@ -45,7 +45,7 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # with the default manifest or with credential and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-EXIT_PARTIAL = 4   # run.py: finished, some items failed (retryable)
+EXIT_PARTIAL = 4  # run.py: finished, some items failed (retryable)
 
 
 def load_jobs() -> list[dict]:
@@ -77,17 +77,22 @@ def validate_jobs(jobs: list[dict]) -> None:
         if not JOB_NAME.fullmatch(name) or RESERVED.match(name.lower()):
             raise SystemExit(f"{where}: name {name!r} cannot be used as a manifest name")
         if name.lower() in names:
-            raise SystemExit(f"{where}: name {name!r} repeats {names[name.lower()]!r} "
-                             "(names are case-insensitive: they become manifest files)")
+            raise SystemExit(
+                f"{where}: name {name!r} repeats {names[name.lower()]!r} "
+                "(names are case-insensitive: they become manifest files)"
+            )
         names[name.lower()] = name
         folder = job["folder_id"].strip()
-        problem = (config_mod.folder_id_problem(folder)
-                   or config_mod.playlist_url_problem(job["playlist_url"].strip()))
+        problem = config_mod.folder_id_problem(folder) or config_mod.playlist_url_problem(
+            job["playlist_url"].strip()
+        )
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
-            raise SystemExit(f"{where}: {name!r} writes to the same folder as "
-                             f"{folders[folder]!r}; two jobs on one folder duplicate documents")
+            raise SystemExit(
+                f"{where}: {name!r} writes to the same folder as "
+                f"{folders[folder]!r}; two jobs on one folder duplicate documents"
+            )
         folders[folder] = name
 
 
@@ -114,12 +119,22 @@ def job_settings(job: dict, base) -> dict:
 
 def child_command(job: dict, base) -> list[str]:
     s = job_settings(job, base)
-    cmd = [sys.executable, "-u", "run.py", "--apply",
-           "--manifest", manifest_name(job),
-           "--account", s["account"],
-           "--playlist-url", s["playlist_url"],
-           "--folder-id", s["folder_id"],
-           "--file-format", s["file_format"]]
+    cmd = [
+        sys.executable,
+        "-u",
+        "run.py",
+        "--apply",
+        "--manifest",
+        manifest_name(job),
+        "--account",
+        s["account"],
+        "--playlist-url",
+        s["playlist_url"],
+        "--folder-id",
+        s["folder_id"],
+        "--file-format",
+        s["file_format"],
+    ]
     if s["account_email"]:
         cmd += ["--account-email", s["account_email"]]
     return cmd
@@ -149,8 +164,10 @@ def run_job(job: dict, index: int, total: int, base=None) -> int:
     print("\n" + "=" * 70)
     print(f"JOB {index}/{total}: {name}")
     print(f"  folder   : {job['folder_id']}")
-    print(f"  account  : {settings['account']}"
-          + (f" ({settings['account_email']})" if settings["account_email"] else ""))
+    print(
+        f"  account  : {settings['account']}"
+        + (f" ({settings['account_email']})" if settings["account_email"] else "")
+    )
     print(f"  manifest : {manifest_name(job)} ({manifest_count(job)} existing)")
     print(f"  started  : {started:%H:%M:%S}")
     print("=" * 70, flush=True)
@@ -158,17 +175,20 @@ def run_job(job: dict, index: int, total: int, base=None) -> int:
     proc = subprocess.run(child_command(job, base), cwd=BASE)
 
     took = datetime.now() - started
-    print(f"\n--- {name} finished in {str(took).split('.')[0]} "
-          f"(exit {proc.returncode}, {manifest_count(job)} entries) ---",
-          flush=True)
+    print(
+        f"\n--- {name} finished in {str(took).split('.')[0]} "
+        f"(exit {proc.returncode}, {manifest_count(job)} entries) ---",
+        flush=True,
+    )
     return proc.returncode
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="actually run")
-    ap.add_argument("--wait-for-pid", type=int, default=0,
-                    help="wait for a running process to finish first")
+    ap.add_argument(
+        "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"
+    )
     args = ap.parse_args()
 
     # Both files are read and checked once, before anything runs.
@@ -180,9 +200,11 @@ def main() -> int:
 
     print(f"{len(jobs)} jobs queued:\n")
     for i, j in enumerate(jobs, 1):
-        print(f"  {i}. {j['name']:12s} manifest={manifest_name(j):18s} "
-              f"account={job_settings(j, base)['account']:12s} "
-              f"({manifest_count(j)} entries so far)")
+        print(
+            f"  {i}. {j['name']:12s} manifest={manifest_name(j):18s} "
+            f"account={job_settings(j, base)['account']:12s} "
+            f"({manifest_count(j)} entries so far)"
+        )
 
     if not args.apply:
         print("\nDry run. Re-run with --apply to start.")
@@ -208,12 +230,14 @@ def main() -> int:
         results.append((job["name"], code, manifest_count(job)))
 
         if code == EXIT_PARTIAL:
-            print(f"\n  {job['name']}: finished with failed items; they retry on the "
-                  "next run. Continuing the queue.", flush=True)
+            print(
+                f"\n  {job['name']}: finished with failed items; they retry on the "
+                "next run. Continuing the queue.",
+                flush=True,
+            )
         elif code != 0:
             print("\n" + "!" * 70)
-            print(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} "
-                  f"exited {code}.")
+            print(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} exited {code}.")
             print("  The run could not start or stopped early, which is")
             print("  almost always systemic — credentials, quota, network.")
             print("  Continuing would repeat the same failure across every")
@@ -225,10 +249,15 @@ def main() -> int:
     print("\n" + "=" * 70)
     print(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
     for name, code, count in results:
-        status = ("ok" if code == 0 else "finished with failures" if code == EXIT_PARTIAL
-                  else f"STOPPED (exit {code})")
+        status = (
+            "ok"
+            if code == 0
+            else "finished with failures"
+            if code == EXIT_PARTIAL
+            else f"STOPPED (exit {code})"
+        )
         print(f"  {name:12s} {count:6d} entries   {status}")
-    remaining = [j["name"] for j in jobs[len(results):]]
+    remaining = [j["name"] for j in jobs[len(results) :]]
     if remaining:
         print(f"  not started: {', '.join(remaining)}")
     print("=" * 70)

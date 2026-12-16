@@ -13,11 +13,7 @@ child running, so everything looks fine until that child finishes and
 nothing follows it.
 """
 
-
 from __future__ import annotations
-
-from pathlib import Path
-
 
 import argparse
 import json
@@ -26,24 +22,25 @@ import subprocess
 import time
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 from pipeline.paths import STATE_DIR
-
 
 
 def manifest_paths() -> list[Path]:
     """Only the configured manifests: never a glob over *.json, which also
     matches credentials.json and every token-<profile>.json."""
     from tools.audit import default_manifests
-    return [STATE_DIR / n for n in dict.fromkeys(default_manifests())
-            if (STATE_DIR / n).exists()]
+
+    return [STATE_DIR / n for n in dict.fromkeys(default_manifests()) if (STATE_DIR / n).exists()]
 
 
 def running(pattern: str) -> str | None:
     """Return the pid of a matching process, or None."""
     try:
-        out = subprocess.run(["pgrep", "-f", pattern],
-                             capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(
+            ["pgrep", "-f", pattern], capture_output=True, text=True
+        ).stdout.strip()
         return out.splitlines()[0] if out else None
     except (OSError, IndexError):
         return None
@@ -55,8 +52,9 @@ def current_manifest() -> str:
     if not pid:
         return ""
     try:
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", pid],
-                             capture_output=True, text=True).stdout
+        cmd = subprocess.run(
+            ["ps", "-o", "command=", "-p", pid], capture_output=True, text=True
+        ).stdout
         m = re.search(r"--manifest\s+(\S+)", cmd)
         return m.group(1) if m else ""
     except (OSError, AttributeError):
@@ -94,7 +92,9 @@ def summarise(path: Path) -> dict:
 
 def snapshot() -> None:
     print("=" * 74)
-    print(f"youtube-playlist-to-google-drive-transcripts status   {datetime.now():%Y-%m-%d %H:%M:%S}")
+    print(
+        f"youtube-playlist-to-google-drive-transcripts status   {datetime.now():%Y-%m-%d %H:%M:%S}"
+    )
     print("=" * 74)
 
     worker = running("run.py --apply")
@@ -108,7 +108,6 @@ def snapshot() -> None:
         print("    ^ the current job will finish, but nothing will start after it")
     if not worker and not supervisor:
         print("    ^ everything has stopped")
-
 
     manifests = manifest_paths()
     if manifests:
@@ -124,8 +123,10 @@ def snapshot() -> None:
             grand_seen += s["total"]
             mark = " <-- active" if p.name == active else ""
             pct = 100 * ok / s["total"] if s["total"] else 0
-            print(f"  {p.stem:14s} {s['total']:5d} seen   {ok:5d} ok ({pct:4.1f}%)"
-                  f"   last {s['updated']}{mark}")
+            print(
+                f"  {p.stem:14s} {s['total']:5d} seen   {ok:5d} ok ({pct:4.1f}%)"
+                f"   last {s['updated']}{mark}"
+            )
             detail = [f"{k}={v}" for k, v in sorted(c.items()) if k != "completed"]
             if detail:
                 print(f"                 {'  '.join(detail)}")
@@ -133,8 +134,7 @@ def snapshot() -> None:
 
     # Pick the most recently written log, not a fixed name — the queue is
     # often restarted into a new log file and a stale one reads as current.
-    logs = sorted(Path("/tmp").glob("queue*.log"), key=lambda p: p.stat().st_mtime,
-                  reverse=True)
+    logs = sorted(Path("/tmp").glob("queue*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     for log in logs:
         pos = log_position(log)
         if pos:
@@ -147,8 +147,7 @@ def snapshot() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--watch", action="store_true",
-                    help="refresh every 60 seconds")
+    ap.add_argument("--watch", action="store_true", help="refresh every 60 seconds")
     ap.add_argument("--interval", type=int, default=60)
     args = ap.parse_args()
 
@@ -158,7 +157,7 @@ def main() -> int:
 
     try:
         while True:
-            print("\033[2J\033[H", end="")   # clear screen
+            print("\033[2J\033[H", end="")  # clear screen
             snapshot()
             print(f"refreshing every {args.interval}s — Ctrl-C to stop")
             time.sleep(args.interval)

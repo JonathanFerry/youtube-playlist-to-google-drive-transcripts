@@ -38,7 +38,7 @@ CREDENTIALS_PATH = BASE_DIR / "credentials.json"
 # One token per named profile, so switching which Google account the tool
 # acts as is a config change rather than deleting a file and re-authorising.
 # Tokens for every profile persist, so switching back does not re-prompt.
-_TOKEN_PATH = BASE_DIR / "token.json"          # legacy, still honoured
+_TOKEN_PATH = BASE_DIR / "token.json"  # legacy, still honoured
 _profile: str | None = None
 
 
@@ -60,9 +60,12 @@ def _profile_from_config() -> str:
         with path.open("rb") as fh:
             raw = tomllib.load(fh)
     except tomllib.TOMLDecodeError as exc:
-        raise SystemExit(f"config.toml is not valid TOML: {exc}")
-    account = raw.get("auth", {}).get("account", "default") \
-        if isinstance(raw.get("auth", {}), dict) else None
+        raise SystemExit(f"config.toml is not valid TOML: {exc}") from None
+    account = (
+        raw.get("auth", {}).get("account", "default")
+        if isinstance(raw.get("auth", {}), dict)
+        else None
+    )
     if not isinstance(account, str):
         raise SystemExit(f"config.toml: auth.account must be a string, got {account!r}")
     return account.strip() or "default"

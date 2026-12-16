@@ -25,16 +25,14 @@ Exit status: 0 done, 1 something failed or conflicted.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-
 import argparse
 import json
 import os
 import re
+import sys
 import time
 from collections import Counter
+from pathlib import Path
 
 from pipeline import format as fmt
 from pipeline.auth import drive_service
@@ -55,18 +53,23 @@ def safe_filename(title: str, video_id: str, shared: bool, ext: str = ".txt") ->
 
 def plan_names(entries: list[dict]) -> dict[str, str]:
     """video_id -> base filename (no extension), stable across runs."""
-    plain = {e["video_id"]: safe_filename(e.get("title", ""), e["video_id"], False, "")
-             for e in entries}
+    plain = {
+        e["video_id"]: safe_filename(e.get("title", ""), e["video_id"], False, "") for e in entries
+    }
     uses = Counter(name.lower() for name in plain.values())
-    return {e["video_id"]: safe_filename(e.get("title", ""), e["video_id"],
-                                         uses[plain[e["video_id"]].lower()] > 1, "")
-            for e in entries}
+    return {
+        e["video_id"]: safe_filename(
+            e.get("title", ""), e["video_id"], uses[plain[e["video_id"]].lower()] > 1, ""
+        )
+        for e in entries
+    }
 
 
 def export_one(drive, file_id: str) -> tuple[str, str]:
     """(text, extension) for a stored transcript, read by its real type."""
-    meta = with_retry(lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(),
-                      label="meta")
+    meta = with_retry(
+        lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(), label="meta"
+    )
     mime = meta.get("mimeType", "")
     # read_text strips the BOM Drive prepends to exports and its CRLFs.
     return read_text(drive, file_id, mime), (".md" if mime in MD_MIMES else ".txt")
@@ -94,8 +97,7 @@ def main() -> int:
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")
-    ap.add_argument("--rate", type=int, default=30,
-                    help="exports per minute (default 30)")
+    ap.add_argument("--rate", type=int, default=30, help="exports per minute (default 30)")
     args = ap.parse_args()
 
     manifest_path = STATE_DIR / args.manifest
@@ -104,8 +106,11 @@ def main() -> int:
         return 1
 
     data = json.loads(manifest_path.read_text())
-    done = [e for e in data.get("entries", {}).values()
-            if e.get("status") == "completed" and e.get("drive_file_id")]
+    done = [
+        e
+        for e in data.get("entries", {}).values()
+        if e.get("status") == "completed" and e.get("drive_file_id")
+    ]
 
     out_dir = Path(args.out).expanduser().resolve()
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {args.manifest}")
@@ -148,8 +153,9 @@ def main() -> int:
             if got and got != vid:
                 raise ValueError(f"Drive file holds video {got}, manifest says {vid}")
             if target.exists():
-                raise FileExistsError(f"{target.name} exists and is not this video's "
-                                      "transcript; left untouched")
+                raise FileExistsError(
+                    f"{target.name} exists and is not this video's transcript; left untouched"
+                )
             write_atomically(target, text)
             written += 1
         except Exception as exc:
@@ -158,8 +164,7 @@ def main() -> int:
             failed.append((stem, str(exc)[:90]))
 
         if i % 100 == 0:
-            print(f"  {i}/{len(done)}  written={written} skipped={skipped}",
-                  flush=True)
+            print(f"  {i}/{len(done)}  written={written} skipped={skipped}", flush=True)
         time.sleep(delay)
 
     print(f"\n  written : {written}")

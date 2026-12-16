@@ -25,18 +25,16 @@ Without a jobs.toml, the folder in config.toml and manifest.json are used.
 
 from __future__ import annotations
 
-import sys
-
-
 import argparse
 import json
+import sys
 import time
 
 from pipeline import config as config_mod
 from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import FORMATS, download_text, replace_content
-from pipeline.lock import FolderLock, AlreadyRunning
+from pipeline.lock import AlreadyRunning, FolderLock
 from pipeline.paths import CONFIG_DIR, STATE_DIR
 from pipeline.resilience import with_retry
 from run_queue import validate_jobs
@@ -48,10 +46,19 @@ KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
 def list_txt(drive, folder_id: str) -> list[dict]:
     files, token = [], None
     while True:
-        resp = with_retry(lambda: drive.files().list(
-            q=f"'{folder_id}' in parents and trashed = false and mimeType = 'text/plain'",
-            fields="nextPageToken, files(id,name)", pageSize=1000, pageToken=token,
-        ).execute(), label="list")
+        resp = with_retry(
+            lambda: (
+                drive.files()
+                .list(
+                    q=f"'{folder_id}' in parents and trashed = false and mimeType = 'text/plain'",
+                    fields="nextPageToken, files(id,name)",
+                    pageSize=1000,
+                    pageToken=token,
+                )
+                .execute()
+            ),
+            label="list",
+        )
         files.extend(resp.get("files", []))
         token = resp.get("nextPageToken")
         if not token:
@@ -100,10 +107,17 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
     data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     if data.get("folder_id") != job["folder_id"]:
-        print(f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
-              "to another folder", flush=True)
-        return {"counts": {"error": 1}, "problems": [("-", manifest_path.name, "skip",
-                                                       "manifest missing or for another folder")]}
+        print(
+            f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
+            "to another folder",
+            flush=True,
+        )
+        return {
+            "counts": {"error": 1},
+            "problems": [
+                ("-", manifest_path.name, "skip", "manifest missing or for another folder")
+            ],
+        }
     entries = data.get("entries", {})
     by_file = {e["drive_file_id"]: e for e in entries.values() if e.get("drive_file_id")}
 
@@ -126,7 +140,7 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
         if i % 100 == 0:
             print(f"  ...{i}/{len(files)}", flush=True)
         if apply:
-            time.sleep(0.15)   # stay well under Drive's per-user write rate
+            time.sleep(0.15)  # stay well under Drive's per-user write rate
     print(f"{job['name']}: {counts}", flush=True)
     return {"counts": counts, "problems": problems}
 
@@ -137,15 +151,16 @@ def load_jobs() -> list[dict]:
     path = CONFIG_DIR / "jobs.toml"
     if not path.exists():
         cfg = config_mod.load()
-        return [{"name": "manifest", "folder_id": cfg.folder_id,
-                 "playlist_url": cfg.playlist_url}]
+        return [{"name": "manifest", "folder_id": cfg.folder_id, "playlist_url": cfg.playlist_url}]
     jobs = config_mod.read_toml(path).get("job", [])
     validate_jobs(jobs)
     return jobs
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Convert tracked .txt transcripts to Markdown in place.")
+    ap = argparse.ArgumentParser(
+        description="Convert tracked .txt transcripts to Markdown in place."
+    )
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
     ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
     ap.add_argument("--limit", type=int, default=0, help="first N files per job")
@@ -163,7 +178,10 @@ def main() -> int:
     account = config_mod.load().account
     other = [j["name"] for j in jobs if j.get("account", account) != account]
     if other:
-        print(f"jobs {other} use a different account than config.toml ({account}); run them separately")
+        print(
+            f"jobs {other} use a different account than config.toml ({account}); "
+            "run them separately"
+        )
         return 2
 
     drive = drive_service()

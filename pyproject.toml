@@ -45,6 +45,14 @@ extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
+# B023: the lambdas passed to with_retry are called before the loop moves on.
+ignore = ["B023"]
+
+[tool.ruff.lint.per-file-ignores]
+# The demo adds the checkout to sys.path before importing it.
+"examples/*" = ["E402"]
+# Test data (job tables, yt-dlp messages) reads better unwrapped.
+"tests/*" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["pipeline", "tools", "tests", "run", "run_queue", "yt2drive"]

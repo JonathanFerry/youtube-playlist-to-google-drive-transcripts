@@ -26,14 +26,17 @@ MAX_RATE_PER_MINUTE = 600
 FOLDER_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
 # A YouTube URL. yt-dlp would read anything starting with "-" as an option.
 PLAYLIST_URL = re.compile(
-    r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*")
+    r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*"
+)
 
 
 def folder_id_problem(value: str) -> str:
     if FOLDER_ID.fullmatch(value):
         return ""
-    return (f"folder_id {value!r} is not a Drive folder ID "
-            "(the string after /folders/ in the folder URL)")
+    return (
+        f"folder_id {value!r} is not a Drive folder ID "
+        "(the string after /folders/ in the folder URL)"
+    )
 
 
 def playlist_url_problem(value: str) -> str:
@@ -72,7 +75,7 @@ def _str(table: dict, key: str, where: str, default: str = "") -> str:
 def _bool(table: dict, key: str, where: str, default: bool) -> bool:
     value = table.get(key, default)
     if not isinstance(value, bool):
-        _fail(f'{where}.{key} must be true or false (unquoted), got {value!r}')
+        _fail(f"{where}.{key} must be true or false (unquoted), got {value!r}")
     return value
 
 
@@ -89,7 +92,7 @@ def read_toml(path: Path) -> dict:
         with path.open("rb") as fh:
             return tomllib.load(fh)
     except tomllib.TOMLDecodeError as exc:
-        raise SystemExit(f"{path.name} is not valid TOML: {exc}")
+        raise SystemExit(f"{path.name} is not valid TOML: {exc}") from None
 
 
 def parse(raw: dict) -> Config:
@@ -100,10 +103,11 @@ def parse(raw: dict) -> Config:
     beh = _table(raw, "behaviour")
 
     rate = beh.get("rate_limit_per_minute", 20)
-    if isinstance(rate, bool) or not isinstance(rate, int) \
-            or not 1 <= rate <= MAX_RATE_PER_MINUTE:
-        _fail(f"behaviour.rate_limit_per_minute must be a whole number from 1 "
-              f"to {MAX_RATE_PER_MINUTE}, got {rate!r}")
+    if isinstance(rate, bool) or not isinstance(rate, int) or not 1 <= rate <= MAX_RATE_PER_MINUTE:
+        _fail(
+            f"behaviour.rate_limit_per_minute must be a whole number from 1 "
+            f"to {MAX_RATE_PER_MINUTE}, got {rate!r}"
+        )
 
     cfg = Config(
         playlist_url=_str(src, "playlist_url", "source"),
@@ -124,18 +128,18 @@ def validate(cfg: Config) -> Config:
         _fail("source.playlist_url is empty")
     if not cfg.folder_id:
         _fail("destination.folder_id is empty")
-    for problem in (playlist_url_problem(cfg.playlist_url),
-                    folder_id_problem(cfg.folder_id)):
+    for problem in (playlist_url_problem(cfg.playlist_url), folder_id_problem(cfg.folder_id)):
         if problem:
             _fail(problem)
     if cfg.file_format not in FORMATS:
-        _fail(f'destination.file_format is "{cfg.file_format}"; '
-              'expected "txt", "md" or "gdoc"')
+        _fail(f'destination.file_format is "{cfg.file_format}"; expected "txt", "md" or "gdoc"')
     if cfg.delete_removed:
         # Never implemented, deliberately: a video pulled from YouTube
         # makes its transcript the only surviving copy.
-        _fail("behaviour.delete_removed = true is not supported; "
-              "removed videos always keep their transcripts")
+        _fail(
+            "behaviour.delete_removed = true is not supported; "
+            "removed videos always keep their transcripts"
+        )
     return cfg
 
 
@@ -146,9 +150,7 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     the process that runs it.
     """
     if not path.exists():
-        raise SystemExit(
-            f"Missing {path}\nCopy config.example.toml to that path and edit it."
-        )
+        raise SystemExit(f"Missing {path}\nCopy config.example.toml to that path and edit it.")
     cfg = parse(read_toml(path))
     given = {k: v for k, v in overrides.items() if v not in (None, "")}
     if given:

@@ -31,8 +31,7 @@ LEGACY_FILES = ("config.toml", "jobs.toml", "credentials.json", "token.json", "m
 
 
 def _uses_repo_folder(repo: Path) -> bool:
-    return (any((repo / name).exists() for name in LEGACY_FILES)
-            or any(repo.glob("token-*.json")))
+    return any((repo / name).exists() for name in LEGACY_FILES) or any(repo.glob("token-*.json"))
 
 
 def _user_dirs() -> tuple[Path, Path]:
