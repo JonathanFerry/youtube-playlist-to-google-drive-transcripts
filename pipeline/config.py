@@ -14,12 +14,9 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-# Anchored to the repository, not to a fixed home directory path.
-# Hardcoding ~/Documents made this work only on one machine, and
-# put working state inside a cloud-synced folder — which once
-# evicted a temp file mid-write and ended an eight-hour run.
-BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = BASE_DIR / "config.toml"
+from pipeline import paths
+
+CONFIG_PATH = paths.CONFIG_DIR / "config.toml"
 
 FORMATS = ("txt", "md", "gdoc")
 MAX_RATE_PER_MINUTE = 600
@@ -150,7 +147,7 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     """
     if not path.exists():
         raise SystemExit(
-            f"Missing {path}\nCopy config.example.toml to config.toml and edit it."
+            f"Missing {path}\nCopy config.example.toml to that path and edit it."
         )
     cfg = parse(read_toml(path))
     given = {k: v for k, v in overrides.items() if v not in (None, "")}

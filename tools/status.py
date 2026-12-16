@@ -30,7 +30,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import STATE_DIR
 
 
 
@@ -38,7 +38,8 @@ def manifest_paths() -> list[Path]:
     """Only the configured manifests: never a glob over *.json, which also
     matches credentials.json and every token-<profile>.json."""
     from tools.audit import default_manifests
-    return [BASE / n for n in dict.fromkeys(default_manifests()) if (BASE / n).exists()]
+    return [STATE_DIR / n for n in dict.fromkeys(default_manifests())
+            if (STATE_DIR / n).exists()]
 
 
 def running(pattern: str) -> str | None:

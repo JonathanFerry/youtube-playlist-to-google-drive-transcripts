@@ -42,7 +42,7 @@ from pipeline.auth import drive_service
 from pipeline.drive import MD_MIMES, read_text
 from pipeline.resilience import with_retry
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import STATE_DIR
 
 # Characters a filesystem will not accept, plus the control range.
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -100,7 +100,7 @@ def main() -> int:
                     help="exports per minute (default 30)")
     args = ap.parse_args()
 
-    manifest_path = BASE / args.manifest
+    manifest_path = STATE_DIR / args.manifest
     if not manifest_path.exists():
         print(f"missing manifest: {manifest_path}")
         return 1

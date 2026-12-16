@@ -33,9 +33,11 @@ from datetime import datetime
 from pathlib import Path
 
 from pipeline import config as config_mod
+from pipeline import paths
 
-BASE = Path(__file__).resolve().parent
-JOBS_PATH = BASE / "jobs.toml"
+BASE = Path(__file__).resolve().parent      # where run.py is
+CONFIG_DIR, STATE_DIR = paths.CONFIG_DIR, paths.STATE_DIR
+JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -48,7 +50,7 @@ EXIT_PARTIAL = 4   # run.py: finished, some items failed (retryable)
 
 def load_jobs() -> list[dict]:
     if not JOBS_PATH.exists():
-        raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to jobs.toml and edit it.")
+        raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
     jobs = config_mod.read_toml(JOBS_PATH).get("job", [])
     validate_jobs(jobs)
     return jobs
@@ -128,7 +130,7 @@ def manifest_name(job: dict) -> str:
 
 
 def manifest_count(job: dict) -> int:
-    p = BASE / manifest_name(job)
+    p = STATE_DIR / manifest_name(job)
     if not p.exists():
         return 0
     try:
@@ -139,7 +141,7 @@ def manifest_count(job: dict) -> int:
 
 def run_job(job: dict, index: int, total: int, base=None) -> int:
     if base is None:
-        base = config_mod.load(BASE / "config.toml")
+        base = config_mod.load(CONFIG_DIR / "config.toml")
     settings = job_settings(job, base)
     name = job["name"]
     started = datetime.now()
@@ -170,7 +172,7 @@ def main() -> int:
     args = ap.parse_args()
 
     # Both files are read and checked once, before anything runs.
-    base = config_mod.load(BASE / "config.toml")
+    base = config_mod.load(CONFIG_DIR / "config.toml")
     jobs = load_jobs()
     if not jobs:
         print("No jobs in jobs.toml")

@@ -30,11 +30,10 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-# Anchored to the repository, not to a fixed home directory path.
-# Hardcoding ~/Documents made this work only on one machine, and
-# put working state inside a cloud-synced folder — which once
-# evicted a temp file mid-write and ended an eight-hour run.
-BASE_DIR = Path(__file__).resolve().parent.parent
+from pipeline import paths
+
+# Manifests live in the state directory (see pipeline/paths.py).
+BASE_DIR = paths.STATE_DIR
 
 COMPLETED = "completed"
 FORMAT_PENDING = "format_pending"
@@ -109,6 +108,7 @@ class Manifest:
         data = json.dumps(payload, indent=2)
         tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
+            paths.ensure_dir(self.path.parent)
             tmp.write_text(data, encoding="utf-8")
             fd = os.open(tmp, os.O_RDONLY)
             try:

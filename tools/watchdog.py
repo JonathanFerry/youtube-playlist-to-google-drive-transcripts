@@ -18,7 +18,7 @@ Three conditions, each needing a different response:
     python -m tools.watchdog --interval 300  # every 5 minutes
 
 Needs pgrep (macOS, Linux). Alerts always go to ALERT.txt in the
-checkout; the desktop notification and speech are macOS extras and are
+state directory (pipeline/paths.py); the desktop notification and speech are macOS extras and are
 skipped quietly elsewhere.
 """
 
@@ -36,7 +36,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import STATE_DIR
 STALL_MINUTES = 20
 
 
@@ -62,7 +62,7 @@ def alert(title: str, message: str, speak: str) -> None:
     print(f"\n{line}", flush=True)
 
     try:
-        marker = BASE / "ALERT.txt"
+        marker = STATE_DIR / "ALERT.txt"
         with marker.open("a") as fh:
             fh.write(line + "\n")
     except OSError:

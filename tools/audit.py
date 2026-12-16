@@ -35,14 +35,14 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import CONFIG_DIR, STATE_DIR
 DEFAULT_MANIFEST = "manifest.json"
 
 
 def default_manifests() -> list[str]:
     """manifest.json and each jobs.toml job's manifest, in that order."""
     names = [DEFAULT_MANIFEST]
-    jobs_path = BASE / "jobs.toml"
+    jobs_path = CONFIG_DIR / "jobs.toml"
     if jobs_path.exists():
         from pipeline.config import read_toml
         for job in read_toml(jobs_path).get("job", []):
@@ -114,7 +114,7 @@ def build(selected: list[str] | None = None):
     problems = []
 
     for name in dict.fromkeys(names):
-        path = BASE / name
+        path = STATE_DIR / name
         if not path.exists():
             if explicit:
                 problems.append(f"{name}: missing")
@@ -152,7 +152,7 @@ def build(selected: list[str] | None = None):
 def retained(name: str) -> int:
     """Entries not seen in the manifest's latest playlist listing."""
     try:
-        entries = json.loads((BASE / f"{name}.json").read_text()).get("entries", {})
+        entries = json.loads((STATE_DIR / f"{name}.json").read_text()).get("entries", {})
     except (OSError, json.JSONDecodeError):
         return 0
     stamps = [e.get("last_seen_in_playlist", "") for e in entries.values()]

@@ -67,7 +67,7 @@ def main() -> int:
         patch.object(run, "drive_service", return_value=drive),
         patch.object(run, "docs_service", return_value=docs),
         patch.object(dedupe, "drive_service", return_value=drive),
-        patch.object(dedupe, "BASE", tmp),
+        patch.object(dedupe, "STATE_DIR", tmp),
         patch.object(run.fetch, "playlist", side_effect=lambda *a: list(playlist)),
         patch.object(run.fetch, "captions", side_effect=captions),
         patch.object(run.time, "sleep"),

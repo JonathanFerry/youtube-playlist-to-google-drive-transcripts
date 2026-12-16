@@ -48,7 +48,7 @@ from pipeline.drive import list_docs, read_text
 from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import STATE_DIR
 
 
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
@@ -158,7 +158,7 @@ def main() -> int:
         auth.set_profile(args.account)
 
     try:
-        tracked = load_tracked(BASE / args.manifest, args.folder_id)
+        tracked = load_tracked(STATE_DIR / args.manifest, args.folder_id)
     except SystemExit as exc:
         return int(exc.code or 2)
 

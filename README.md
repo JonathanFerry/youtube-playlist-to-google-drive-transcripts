@@ -88,8 +88,28 @@ Requires Python 3.11+ and [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp config.example.toml config.toml   # then edit it
+mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"   # macOS
+cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcripts/config.toml"
 ```
+
+### Where files are kept
+
+Configuration and credentials (`config.toml`, `jobs.toml`,
+`credentials.json`, `token-<profile>.json`) go in a config directory, and
+the manifests and lock files in a state directory, outside the code
+checkout:
+
+| System | Config directory | State directory |
+|---|---|---|
+| macOS | `~/Library/Application Support/yt-playlist-transcripts` | same |
+| Linux | `~/.config/yt-playlist-transcripts` | `~/.local/state/yt-playlist-transcripts` |
+| Windows | `%APPDATA%\yt-playlist-transcripts` | same |
+
+Set `YT2DRIVE_HOME` to use one directory of your choice for both. A
+checkout that already has `config.toml`, `jobs.toml`, `credentials.json`,
+a token or `manifest.json` in the repository folder keeps using that
+folder, so existing setups need no changes. `python -m tools.check_auth`
+prints the directories in use.
 
 `yt-dlp` is invoked as a command, not imported, and needs updating far
 more often than anything else here; YouTube changes break it regularly.
@@ -105,12 +125,12 @@ it can be upgraded on its own schedule.
 4. Under **Audience**, publish the app. Apps left in Testing mode issue
    refresh tokens that expire after seven days
 5. Under **Clients**, create an OAuth client of type **Desktop app** and
-   download the JSON as `credentials.json`
+   download the JSON as `credentials.json` into the config directory
 
 The broad `auth/drive` scope is used rather than the narrower
 `drive.file` because the bootstrap reads transcripts the app did not
-create. Tokens are saved next to the code as `token-<profile>.json`,
-written readable by your user only, and are gitignored.
+create. Tokens are saved in the config directory as
+`token-<profile>.json`, written readable by your user only.
 
 If you use more than one Google account, give each a profile name
 (`[auth] account`) and its email (`[auth] email`). A run then refuses to
@@ -206,7 +226,7 @@ examples/demo.py        the offline demonstration above
 
 pipeline/               imported, never run directly
   auth  config  format  clean  fetch
-  drive  manifest  resilience  lock
+  drive  manifest  resilience  lock  paths
 
 tools/                  run occasionally, on their own
   bootstrap             record transcripts already in a folder
@@ -224,9 +244,11 @@ tests/                  offline tests and the in-memory Drive they use
 
 ## Files kept out of git
 
-`credentials.json`, every `token*.json`, `config.toml`, `jobs.toml`, the
-manifests, logs, `./export` and `report.md` are gitignored: secrets,
-your playlist and folder IDs, and machine-local state.
+These normally live outside the checkout (see "Where files are kept").
+For setups that keep them in the repository folder, `credentials.json`,
+every `token*.json`, `config.toml`, `jobs.toml`, the manifests, logs,
+`./export` and `report.md` are gitignored: secrets, your playlist and
+folder IDs, and machine-local state.
 
 ## Notes
 

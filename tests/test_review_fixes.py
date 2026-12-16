@@ -68,7 +68,7 @@ class Cleanup(Base):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(dedupe, "drive_service", return_value=self.drive))
-        self.enterContext(patch.object(dedupe, "BASE", self.root))
+        self.enterContext(patch.object(dedupe, "STATE_DIR", self.root))
 
     def run_dedupe(self, mpath, *extra):
         return self.cli(dedupe, "--manifest", mpath, "--folder-id", "F", *extra)
@@ -227,7 +227,8 @@ class Queue(Base):
         self.cfgfile = self.root / "config.toml"
         self.cfgfile.write_text(BASE_CFG, encoding="utf-8")
         self.original = self.cfgfile.read_bytes()
-        self.enterContext(patch.object(run_queue, "BASE", self.root))
+        self.enterContext(patch.object(run_queue, "CONFIG_DIR", self.root))
+        self.enterContext(patch.object(run_queue, "STATE_DIR", self.root))
         self.jobs = self.root / "jobs.toml"
         self.enterContext(patch.object(run_queue, "JOBS_PATH", self.jobs))
 
@@ -345,6 +346,40 @@ class ConfigValues(Base):
         cfg = config.load(path, account="work", folder_id="OTHERFOLDER")
         self.assertEqual((cfg.account, cfg.folder_id), ("work", "OTHERFOLDER"))
         self.assertEqual(path.read_text(encoding="utf-8"), BASE_CFG)
+
+
+class Paths(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", {"YT2DRIVE_HOME": ""}))
+
+    def test_existing_setup_in_the_checkout_keeps_working(self):
+        from pipeline import paths
+        for name in ("config.toml", "credentials.json", "token-work.json", "manifest.json"):
+            with self.subTest(name):
+                (self.repo / name).write_text("x")
+                self.assertEqual(paths.resolve(self.repo), (self.repo, self.repo))
+                (self.repo / name).unlink()
+
+    def test_new_install_uses_the_user_directories(self):
+        from pipeline import paths
+        config_dir, state_dir = paths.resolve(self.repo)
+        self.assertNotEqual(config_dir, self.repo)
+        self.assertEqual(config_dir.name, paths.APP)
+        self.assertEqual(state_dir.name, paths.APP)
+
+    def test_environment_variable_wins(self):
+        from pipeline import paths
+        (self.repo / "config.toml").write_text("x")
+        home = self.repo / "elsewhere"
+        with patch.dict("os.environ", {"YT2DRIVE_HOME": str(home)}):
+            self.assertEqual(paths.resolve(self.repo), (home, home))
+
+    def test_token_directory_is_private(self):
+        from pipeline import paths
+        target = self.repo / "a" / "b"
+        paths.ensure_dir(target, private=True)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o700)
 
 
 class Identity(Base):
@@ -547,7 +582,9 @@ class Maintenance(Base):
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
         for mod in (export, audit, convert_to_markdown):
-            self.enterContext(patch.object(mod, "BASE", self.root))
+            self.enterContext(patch.object(mod, "STATE_DIR", self.root))
+        for mod in (audit, convert_to_markdown):
+            self.enterContext(patch.object(mod, "CONFIG_DIR", self.root))
         self.enterContext(patch.object(export.time, "sleep"))
 
     def test_export_reads_each_type_and_names_shared_titles_stably(self):
@@ -651,7 +688,7 @@ class Maintenance(Base):
         (self.root / "credentials.json").write_text("{}")
         _, rows, _ = audit.build()
         self.assertEqual([r[0] for r in rows], ["manifest", "first"])
-        with patch.object(status, "BASE", self.root):
+        with patch.object(status, "STATE_DIR", self.root):
             self.assertEqual([p.name for p in status.manifest_paths()],
                              ["manifest.json", "first.json"])
 

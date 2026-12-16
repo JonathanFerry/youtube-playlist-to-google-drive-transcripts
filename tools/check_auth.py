@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 
-from pipeline import auth
+from pipeline import auth, paths
 from pipeline import config as config_mod
 from pipeline.auth import drive_service, docs_service
 
@@ -33,6 +33,7 @@ def main() -> int:
     auth.set_profile(cfg.account)
     results = []   # (status, check, detail); status is ok | FAIL | skipped
 
+    print(f"Config and tokens: {paths.CONFIG_DIR}\nManifests: {paths.STATE_DIR}")
     print(f"Profile '{cfg.account}' (token: {auth.token_path().name}). "
           "A browser window may open on first use.")
     drive = drive_service()

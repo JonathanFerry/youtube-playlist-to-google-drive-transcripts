@@ -39,7 +39,7 @@ from pipeline.drive import FORMATS, download_text, replace_content
 from pipeline.lock import FolderLock, AlreadyRunning
 from pipeline.resilience import with_retry
 
-BASE = Path(__file__).resolve().parent.parent
+from pipeline.paths import CONFIG_DIR, STATE_DIR
 MD_MIME = FORMATS["md"][1]
 KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
 
@@ -96,7 +96,7 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
-    manifest_path = BASE / f"{job['name'].lower()}.json"
+    manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
     data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     if data.get("folder_id") != job["folder_id"]:
         print(f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
@@ -137,7 +137,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="first N files per job")
     args = ap.parse_args()
 
-    jobs = config_mod.read_toml(BASE / "jobs.toml").get("job", [])
+    jobs = config_mod.read_toml(CONFIG_DIR / "jobs.toml").get("job", [])
     if args.job:
         jobs = [j for j in jobs if j["name"] == args.job]
         if not jobs:

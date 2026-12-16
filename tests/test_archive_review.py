@@ -45,8 +45,11 @@ class ArchiveReview(unittest.TestCase):
             self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
-        for mod in (run_queue, audit, dedupe, export):
-            self.enterContext(patch.object(mod, "BASE", self.root))
+        for mod, names in ((run_queue, ("CONFIG_DIR", "STATE_DIR")),
+                           (audit, ("CONFIG_DIR", "STATE_DIR")),
+                           (dedupe, ("STATE_DIR",)), (export, ("STATE_DIR",))):
+            for name in names:
+                self.enterContext(patch.object(mod, name, self.root))
         self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
         for mod in (manifest, auth):
             self.enterContext(patch.object(mod, "BASE_DIR", self.root))

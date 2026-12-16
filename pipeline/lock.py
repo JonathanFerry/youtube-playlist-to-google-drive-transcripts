@@ -38,8 +38,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
-LOCK_DIR = BASE / ".locks"
+from pipeline import paths
+
+LOCK_DIR = paths.STATE_DIR / ".locks"
 
 if os.name == "nt":                     # pragma: no cover - not exercised in CI
     import msvcrt
@@ -76,7 +77,7 @@ class AlreadyRunning(Exception):
 def _lock_path(folder_id: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
         raise SystemExit(f"folder ID {folder_id!r} cannot be used as a lock file name")
-    LOCK_DIR.mkdir(exist_ok=True)
+    paths.ensure_dir(LOCK_DIR)
     return LOCK_DIR / f"{folder_id}.lock"
 
 
