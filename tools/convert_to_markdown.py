@@ -19,6 +19,8 @@ guess.
     python -m tools.convert_to_markdown                      # dry run, all jobs
     python -m tools.convert_to_markdown --apply --limit 5    # first 5 files
     python -m tools.convert_to_markdown --apply --job FirstPlaylist
+
+Without a jobs.toml, the folder in config.toml and manifest.json are used.
 """
 
 from __future__ import annotations
@@ -37,9 +39,10 @@ from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import FORMATS, download_text, replace_content
 from pipeline.lock import FolderLock, AlreadyRunning
+from pipeline.paths import CONFIG_DIR, STATE_DIR
 from pipeline.resilience import with_retry
+from run_queue import validate_jobs
 
-BASE = Path(__file__).resolve().parent.parent
 MD_MIME = FORMATS["md"][1]
 KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
 
@@ -96,7 +99,7 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
-    manifest_path = BASE / f"{job['name'].lower()}.json"
+    manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
     data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     if data.get("folder_id") != job["folder_id"]:
         print(f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
@@ -130,6 +133,19 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     return {"counts": counts, "problems": problems}
 
 
+def load_jobs() -> list[dict]:
+    """The jobs in jobs.toml or, without one, the single config.toml folder
+    with its manifest.json."""
+    path = CONFIG_DIR / "jobs.toml"
+    if not path.exists():
+        cfg = config_mod.load()
+        return [{"name": "manifest", "folder_id": cfg.folder_id,
+                 "playlist_url": cfg.playlist_url}]
+    jobs = config_mod.read_toml(path).get("job", [])
+    validate_jobs(jobs)
+    return jobs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Convert tracked .txt transcripts to Markdown in place.")
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
@@ -137,7 +153,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="first N files per job")
     args = ap.parse_args()
 
-    jobs = config_mod.read_toml(BASE / "jobs.toml").get("job", [])
+    jobs = load_jobs()
     if args.job:
         jobs = [j for j in jobs if j["name"] == args.job]
         if not jobs:

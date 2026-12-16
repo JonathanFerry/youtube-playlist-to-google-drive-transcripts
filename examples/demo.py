@@ -51,7 +51,10 @@ def captions(video_id, *_):
              C: "a third video added later as a google doc"}[video_id].split()
     half = len(words) // 2
     first, second = " ".join(words[:half]), " ".join(words[half:])
-    return ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \n" + first + "\n\n"
+    # Auto-captions carry inline word timings; that is how they are recognised.
+    timed = words[0] + "".join(f"<00:00:00.{i}00><c> {w}</c>"
+                               for i, w in enumerate(words[1:half], 1))
+    return ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \n" + timed + "\n\n"
             "00:00:02.000 --> 00:00:04.000\n" + first + "\n" + second + "\n")
 
 
@@ -64,7 +67,7 @@ def main() -> int:
         patch.object(run, "drive_service", return_value=drive),
         patch.object(run, "docs_service", return_value=docs),
         patch.object(dedupe, "drive_service", return_value=drive),
-        patch.object(dedupe, "BASE", tmp),
+        patch.object(dedupe, "STATE_DIR", tmp),
         patch.object(run.fetch, "playlist", side_effect=lambda *a: list(playlist)),
         patch.object(run.fetch, "captions", side_effect=captions),
         patch.object(run.time, "sleep"),

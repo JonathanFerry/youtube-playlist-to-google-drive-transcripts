@@ -25,9 +25,11 @@ import argparse
 import subprocess
 
 from pipeline.config import read_toml
+from pipeline.paths import CONFIG_DIR
+from run_queue import validate_jobs
 
-BASE = Path(__file__).resolve().parent.parent
-JOBS_PATH = BASE / "jobs.toml"
+BASE = Path(__file__).resolve().parent.parent   # code checkout
+JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 
 def main() -> int:
@@ -36,10 +38,11 @@ def main() -> int:
     apply = ap.parse_args().apply
 
     if not JOBS_PATH.exists():
-        print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to jobs.toml and edit it.")
+        print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
         return 1
 
     jobs = read_toml(JOBS_PATH).get("job", [])
+    validate_jobs(jobs)
     if not jobs:
         print("no jobs defined in jobs.toml")
         return 1

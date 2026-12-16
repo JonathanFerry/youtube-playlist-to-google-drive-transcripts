@@ -1,8 +1,9 @@
 """
 auth.py - Google OAuth for Drive and Docs.
 
-Runs the installed-app flow once, caches the refresh token in token.json,
-and reuses it silently thereafter. Delete token.json to force re-consent.
+Runs the installed-app flow once, caches the refresh token in the config
+directory (pipeline/paths.py), and reuses it silently thereafter. Delete
+the token file to force re-consent.
 
 Neither credentials.json nor token.json should ever enter a git repo.
 """
@@ -20,17 +21,18 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
+from pipeline import paths
+
+# drive covers metadata reads too, so drive.metadata.readonly is not asked
+# for. Saved tokens refresh with the scopes recorded in them (see below).
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/documents",
-    "https://www.googleapis.com/auth/drive.metadata.readonly",
 ]
 
-# Anchored to the repository, not to a fixed home directory path.
-# Hardcoding ~/Documents made this work only on one machine, and
-# put working state inside a cloud-synced folder — which once
-# evicted a temp file mid-write and ended an eight-hour run.
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Credentials, tokens and config.toml live in the config directory
+# (see pipeline/paths.py), not in the code checkout.
+BASE_DIR = paths.CONFIG_DIR
 CREDENTIALS_PATH = BASE_DIR / "credentials.json"
 
 # One token per named profile, so switching which Google account the tool
@@ -104,7 +106,9 @@ def get_credentials() -> Credentials:
 
     tp = token_path()
     if tp.exists():
-        creds = Credentials.from_authorized_user_file(str(tp), SCOPES)
+        # Scopes come from the token file itself, so a token granted an
+        # earlier scope set refreshes exactly as it was granted.
+        creds = Credentials.from_authorized_user_file(str(tp))
 
     if creds and creds.valid:
         return creds
@@ -137,6 +141,7 @@ def get_credentials() -> Credentials:
 
 def _write_token(path: Path, creds) -> None:
     """Write a token readable by this user only, from the moment it exists."""
+    paths.ensure_dir(path.parent, private=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(creds.to_json())

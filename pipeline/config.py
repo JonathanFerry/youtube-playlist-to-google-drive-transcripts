@@ -9,19 +9,37 @@ rather than something to guess around.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-# Anchored to the repository, not to a fixed home directory path.
-# Hardcoding ~/Documents made this work only on one machine, and
-# put working state inside a cloud-synced folder — which once
-# evicted a temp file mid-write and ended an eight-hour run.
-BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = BASE_DIR / "config.toml"
+from pipeline import paths
+
+CONFIG_PATH = paths.CONFIG_DIR / "config.toml"
 
 FORMATS = ("txt", "md", "gdoc")
 MAX_RATE_PER_MINUTE = 600
+
+# A Drive folder ID is the string after /folders/ in the folder's URL.
+# It ends up in Drive queries and in the lock file name, so it is checked.
+FOLDER_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
+# A YouTube URL. yt-dlp would read anything starting with "-" as an option.
+PLAYLIST_URL = re.compile(
+    r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*")
+
+
+def folder_id_problem(value: str) -> str:
+    if FOLDER_ID.fullmatch(value):
+        return ""
+    return (f"folder_id {value!r} is not a Drive folder ID "
+            "(the string after /folders/ in the folder URL)")
+
+
+def playlist_url_problem(value: str) -> str:
+    if PLAYLIST_URL.fullmatch(value):
+        return ""
+    return f"playlist_url {value!r} is not a YouTube URL (https://www.youtube.com/...)"
 
 
 @dataclass
@@ -106,6 +124,10 @@ def validate(cfg: Config) -> Config:
         _fail("source.playlist_url is empty")
     if not cfg.folder_id:
         _fail("destination.folder_id is empty")
+    for problem in (playlist_url_problem(cfg.playlist_url),
+                    folder_id_problem(cfg.folder_id)):
+        if problem:
+            _fail(problem)
     if cfg.file_format not in FORMATS:
         _fail(f'destination.file_format is "{cfg.file_format}"; '
               'expected "txt", "md" or "gdoc"')
@@ -125,7 +147,7 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     """
     if not path.exists():
         raise SystemExit(
-            f"Missing {path}\nCopy config.example.toml to config.toml and edit it."
+            f"Missing {path}\nCopy config.example.toml to that path and edit it."
         )
     cfg = parse(read_toml(path))
     given = {k: v for k, v in overrides.items() if v not in (None, "")}

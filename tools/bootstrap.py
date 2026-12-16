@@ -75,7 +75,7 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     cmd = ["yt-dlp", "--flat-playlist", "--print", "%(id)s\t%(title)s"]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
-    cmd.append(playlist_url)
+    cmd += ["--", playlist_url]
 
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout
@@ -189,10 +189,13 @@ def _bootstrap(args, cfg, folder_id) -> int:
         source_text = fields.get("Source", "")
         kind = "asr" if "whisper" in source_text.lower() else "captions"
 
+        # The header title, not the filename: the filename carries the
+        # extension, and the next run would see that as a rename.
+        title = fields.get("Title", "").strip() or re.sub(r"\.(txt|md)$", "", f["name"])
         manifest.record(Entry(
             video_id=vid,
             status=COMPLETED,
-            title=f["name"],
+            title=fmt.normalize_title(title),
             drive_file_id=f["id"],
             source=kind,
             word_count=len(body.split()),

@@ -19,8 +19,8 @@ from tools import audit, bootstrap, dedupe, dedupe_all, export, normalize_typogr
 
 A, B = "a1234567890", "b1234567890"
 VTT = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOne small step.\n"
-CFG = ('[auth]\naccount = "home"\n[source]\nplaylist_url = "sample"\n'
-       '[destination]\nfolder_id = "F"\n[behaviour]\n')
+CFG = ('[auth]\naccount = "home"\n[source]\nplaylist_url = "https://www.youtube.com/playlist?list=PLsample"\n'
+       '[destination]\nfolder_id = "FOLDER0000"\n[behaviour]\n')
 
 
 class ArchiveReview(unittest.TestCase):
@@ -45,8 +45,11 @@ class ArchiveReview(unittest.TestCase):
             self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
-        for mod in (run_queue, audit, dedupe, export):
-            self.enterContext(patch.object(mod, "BASE", self.root))
+        for mod, names in ((run_queue, ("CONFIG_DIR", "STATE_DIR")),
+                           (audit, ("CONFIG_DIR", "STATE_DIR")),
+                           (dedupe, ("STATE_DIR",)), (export, ("STATE_DIR",))):
+            for name in names:
+                self.enterContext(patch.object(mod, name, self.root))
         self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
         for mod in (manifest, auth):
             self.enterContext(patch.object(mod, "BASE_DIR", self.root))
@@ -249,7 +252,7 @@ class ArchiveReview(unittest.TestCase):
         self.assertEqual(clean.vtt_to_text(cues)[0], "How many? 42")
 
     def test_overlap_in_a_rolling_cue(self):
-        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe took the train\n\n"
+        cues = ("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe<00:00:01.000><c> took</c> the train\n\n"
                 "00:00:02.000 --> 00:00:05.000\nthe train to Rome.\n")
         self.assertEqual(clean.vtt_to_text(cues)[0], "We took the train to Rome.")
 
@@ -272,7 +275,9 @@ class ArchiveReview(unittest.TestCase):
 
     def test_batch_cleanup_targets_real_script(self):
         jobs = self.root / "jobs.toml"
-        jobs.write_text('[[job]]\nname = "A"\nfolder_id = "F"\n', encoding="utf-8")
+        jobs.write_text('[[job]]\nname = "A"\nfolder_id = "FOLDER0001"\n'
+                        'playlist_url = "https://www.youtube.com/playlist?list=PL"\n',
+                        encoding="utf-8")
         with patch.object(dedupe_all, "JOBS_PATH", jobs), \
                 patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn:
             self.cli(dedupe_all)

@@ -34,11 +34,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
-LOCK_DIR = BASE / ".locks"
+from pipeline import paths
+
+LOCK_DIR = paths.STATE_DIR / ".locks"
 
 if os.name == "nt":                     # pragma: no cover - not exercised in CI
     import msvcrt
@@ -73,12 +75,14 @@ class AlreadyRunning(Exception):
 
 
 def _lock_path(folder_id: str) -> Path:
-    LOCK_DIR.mkdir(exist_ok=True)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
+        raise SystemExit(f"folder ID {folder_id!r} cannot be used as a lock file name")
+    paths.ensure_dir(LOCK_DIR)
     return LOCK_DIR / f"{folder_id}.lock"
 
 
 def _pid_alive(pid: int) -> bool:
-    """Whether a process with this pid still exists. Diagnostic only.
+    """Whether a process with this pid still exists.
 
     Signal 0 checks existence without sending anything on POSIX. On
     Windows os.kill(pid, 0) TERMINATES the process, so it is never called
