@@ -12,16 +12,21 @@ chosen way, including "the create committed but the response was lost".
 from __future__ import annotations
 
 import itertools
+import json
 import re
+
+import httplib2
+from googleapiclient.errors import HttpError
 
 DOC_MIME = "application/vnd.google-apps.document"
 
 
-class FakeHttpError(Exception):
-    """Shaped like an API error: carries a status code."""
+class FakeHttpError(HttpError):
+    """A real googleapiclient HttpError, so the retry code treats it as one."""
 
     def __init__(self, status: int, message: str):
-        super().__init__(f"{status} {message}")
+        body = json.dumps({"error": {"code": status, "message": message}}).encode("utf-8")
+        super().__init__(httplib2.Response({"status": status}), body)
         self.status = status
 
 
@@ -223,7 +228,9 @@ class _Documents:
         def run():
             if self.docs.fail_style:
                 self.docs.fail_style -= 1
-                raise FakeHttpError(503, "styling interrupted")
+                # A dropped connection, which with_retry does not retry, so
+                # the run records format_pending.
+                raise ConnectionResetError("styling interrupted")
             self.docs.batches.append((documentId, body["requests"]))
             return {}
 

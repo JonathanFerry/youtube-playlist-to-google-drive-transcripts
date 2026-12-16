@@ -129,3 +129,21 @@ def test_permanent_errors_are_not_retried(monkeypatch):
     with pytest.raises(HttpError):
         resilience.with_retry(always_404)
     assert len(calls) == 1
+
+
+def test_fake_errors_take_the_real_retry_path(monkeypatch, capsys):
+    from pipeline import resilience
+    from tests.fakes import FakeHttpError
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    outcomes = [FakeHttpError(503, "backend error"), "ok"]
+
+    def flaky():
+        result = outcomes.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    assert resilience.with_retry(flaky, label="test") == "ok"
+    assert "retry 1/" in capsys.readouterr().out
+    assert not resilience.is_transient(FakeHttpError(404, "File not found"))

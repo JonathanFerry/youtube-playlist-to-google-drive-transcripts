@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import run
 import run_queue
-from pipeline import auth, config, drive, fetch, lock, manifest
+from pipeline import auth, config, drive, fetch, lock, manifest, resilience
 from pipeline import format as fmt
 from pipeline import manifest as mf
 from tests.fakes import FakeDocs, FakeDrive
@@ -57,6 +57,8 @@ class Base(unittest.TestCase):
         self.docs = FakeDocs(self.drive)
         self.enterContext(patch.object(mf, "BASE_DIR", self.root))
         self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
+        # time is one module object, so this also covers drive and run.
+        self.enterContext(patch.object(resilience.time, "sleep"))
 
     def manifest(self, rows, folder="F", name="m.json"):
         m = mf.Manifest(self.root / name, folder)
