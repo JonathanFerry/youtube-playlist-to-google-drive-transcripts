@@ -9,6 +9,7 @@ Neither credentials.json nor token.json should ever enter a git repo.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -49,18 +50,37 @@ def _profile_from_config() -> str:
     path = BASE_DIR / "config.toml"
     if not path.exists():
         return "default"
+    # A config file that exists but cannot be read is an error, not an
+    # absent setting: falling back to "default" would pick a different
+    # account's token without saying so.
     try:
         with path.open("rb") as fh:
-            return (tomllib.load(fh).get("auth", {})
-                    .get("account", "default").strip() or "default")
-    except (OSError, tomllib.TOMLDecodeError):
-        return "default"
+            raw = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"config.toml is not valid TOML: {exc}")
+    account = raw.get("auth", {}).get("account", "default") \
+        if isinstance(raw.get("auth", {}), dict) else None
+    if not isinstance(account, str):
+        raise SystemExit(f"config.toml: auth.account must be a string, got {account!r}")
+    return account.strip() or "default"
+
+
+PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 def set_profile(name: str) -> None:
-    """Override the configured profile. Rarely needed."""
+    """Override the configured profile (queue jobs pass one explicitly)."""
     global _profile
-    _profile = (name or "default").strip() or "default"
+    name = (name or "default").strip() or "default"
+    if not PROFILE_NAME.fullmatch(name):
+        raise SystemExit(f"invalid account profile name {name!r}")
+    _profile = name
+
+
+def signed_in_email(drive) -> str:
+    """The email of the account the current token belongs to."""
+    about = drive.about().get(fields="user(emailAddress)").execute()
+    return about.get("user", {}).get("emailAddress", "").lower()
 
 
 def active_profile() -> str:
