@@ -1,13 +1,16 @@
 name: tests
 
-# Runs on every push and pull request. The tests touch only pure-Python
-# modules — no Google credentials are needed, and none are available to
-# this workflow.
+# Runs on every push to main and every pull request. The tests use
+# generated captions and in-memory stand-ins for YouTube, Drive and Docs —
+# no Google credentials are needed, and none are available to this workflow.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -19,9 +22,9 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -29,7 +32,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyflakes
+          # Test-only: pyflakes for lint, PyYAML so the front-matter check
+          # actually runs instead of being skipped.
+          pip install pyflakes PyYAML
 
       - name: Lint
         run: pyflakes *.py pipeline/*.py tools/*.py tests/*.py
@@ -38,15 +43,31 @@ jobs:
         # Catches the failure class that hurt most here: a local module
         # shadowing a standard library name breaks on import, not on use,
         # so it passes a lint check and then kills every spawned job.
+        # Covers the entry points and tools, not just the pipeline.
         run: |
           python -c "
           import importlib, pathlib, sys
           sys.path.insert(0, '.')
-          for p in sorted(pathlib.Path('pipeline').glob('*.py')):
-              if p.stem != '__init__':
-                  importlib.import_module(f'pipeline.{p.stem}')
-          print('all pipeline modules import')
+          for pkg in ('pipeline', 'tools'):
+              for p in sorted(pathlib.Path(pkg).glob('*.py')):
+                  if p.stem != '__init__':
+                      importlib.import_module(f'{pkg}.{p.stem}')
+          for name in ('run', 'run_queue'):
+              importlib.import_module(name)
+          print('all modules import')
           "
 
-      - name: Tests
+      - name: Command-line help for every entry point
+        run: |
+          for m in run run_queue; do python $m.py --help > /dev/null; done
+          for t in tools/*.py; do
+            n=$(basename "$t" .py)
+            [ "$n" = "__init__" ] && continue
+            python -m "tools.$n" --help > /dev/null
+          done
+
+      - name: Legacy checks
         run: python tests/test_pipeline.py
+
+      - name: Behaviour tests
+        run: python -m unittest discover -s tests -p "test_*review*.py" -v
