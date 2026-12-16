@@ -719,6 +719,46 @@ class Cleaner(unittest.TestCase):
         self.assertEqual(self.text(vtt), "Hello. Bye.")
 
 
+class Retry(unittest.TestCase):
+    """Drive's per-user rate limits arrive as 403 and must be retried."""
+
+    def http(self, status, reason):
+        import httplib2
+        from googleapiclient.errors import HttpError
+        body = {"error": {"code": status, "message": "x",
+                          "errors": [{"domain": "usageLimits", "reason": reason,
+                                      "message": "x"}]}}
+        return HttpError(httplib2.Response({"status": status}), json.dumps(body).encode())
+
+    def calls(self, exc):
+        from pipeline import resilience
+        n = []
+
+        def fail():
+            n.append(1)
+            raise exc
+        with patch.object(resilience.time, "sleep"), redirect_stdout(io.StringIO()):
+            try:
+                resilience.with_retry(fail)
+            except Exception as raised:
+                return len(n), raised
+        self.fail("no error raised")
+
+    def test_403_rate_limits_are_retried(self):
+        from pipeline import resilience
+        for reason in ("userRateLimitExceeded", "rateLimitExceeded"):
+            with self.subTest(reason):
+                n, raised = self.calls(self.http(403, reason))
+                self.assertEqual(n, resilience.MAX_ATTEMPTS)
+                self.assertIsInstance(raised, resilience.QuotaExhausted)
+
+    def test_403_forbidden_is_not_retried(self):
+        from googleapiclient.errors import HttpError
+        n, raised = self.calls(self.http(403, "insufficientFilePermissions"))
+        self.assertEqual(n, 1)
+        self.assertIsInstance(raised, HttpError)
+
+
 LOCK_HOLDER = """
 import sys, time
 sys.path.insert(0, {root!r})

@@ -14,6 +14,7 @@ manifest becomes useless for resuming.
 
 from __future__ import annotations
 
+import json
 import random
 import time
 
@@ -21,6 +22,9 @@ from googleapiclient.errors import HttpError
 
 # Worth retrying: rate limits and transient server faults.
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+# Drive reports its per-user limits as 403 with one of these reasons.
+# Any other 403 (no permission, for example) is permanent.
+RATE_LIMIT_REASONS = {"ratelimitexceeded", "userratelimitexceeded"}
 
 MAX_ATTEMPTS = 5
 BASE_DELAY = 2.0
@@ -37,8 +41,28 @@ def _status_of(exc: Exception) -> int | None:
     return None
 
 
+def _reasons(exc: HttpError) -> set[str]:
+    """The machine-readable reasons in an API error body, lowercased."""
+    try:
+        err = json.loads(exc.content.decode("utf-8")).get("error", {})
+    except (ValueError, AttributeError, UnicodeDecodeError):
+        return set()
+    if not isinstance(err, dict):
+        return set()
+    items = (err.get("errors") or []) + (err.get("details") or [])
+    return {str(i.get("reason", "")).replace("_", "").lower()
+            for i in items if isinstance(i, dict)}
+
+
+def is_rate_limit(exc: Exception) -> bool:
+    status = _status_of(exc)
+    if status == 429:
+        return True
+    return status == 403 and bool(_reasons(exc) & RATE_LIMIT_REASONS)
+
+
 def is_transient(exc: Exception) -> bool:
-    return _status_of(exc) in TRANSIENT_STATUS
+    return _status_of(exc) in TRANSIENT_STATUS or is_rate_limit(exc)
 
 
 def with_retry(fn, *args, label: str = "", **kwargs):
@@ -67,7 +91,7 @@ def with_retry(fn, *args, label: str = "", **kwargs):
                   f"(HTTP {status}{' ' + label if label else ''})")
             time.sleep(delay)
 
-    if _status_of(last) == 429:
+    if is_rate_limit(last):
         raise QuotaExhausted(
             f"rate limited after {MAX_ATTEMPTS} attempts; stopping so the "
             f"manifest stays accurate and the run can resume"
