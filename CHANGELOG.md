@@ -6,6 +6,9 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Fixed
+- A sync rename of a `.txt` file now updates the Title line in its header
+  too, as it already did for `.md`, so `rename_to_titles` no longer
+  renames the file back to the old title.
 - A network failure while refreshing the Google token is retried, then
   stops the run with exit 2. It no longer opens a browser sign-in.
 - A browser sign-in starts only in an interactive terminal and when

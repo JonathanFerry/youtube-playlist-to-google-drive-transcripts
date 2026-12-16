@@ -18,6 +18,7 @@ from tests.support import (
 from yt2drive import sync as run
 from yt2drive.pipeline import config, drive, fetch
 from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
 
 
@@ -209,6 +210,34 @@ class Sync(Base):
         f = self.drive.store[self.row()["drive_file_id"]]
         self.assertEqual(f["name"], "Interview, renamed.txt")
         self.assertEqual(self.docs.batches, [])
+
+    def test_rename_updates_the_header_and_rename_to_titles_agrees(self):
+        from yt2drive.tools import rename_to_titles
+
+        for file_format, name in (("txt", "Interview (2019).txt"), ("md", "Interview (2019).md")):
+            with self.subTest(file_format):
+                self.drive.store.clear()
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.videos[:] = [fetch.Video(A, "Interview")]
+                self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                fid = self.row()["drive_file_id"]
+                body = fmt.split_document(self.drive.store[fid]["content"])[1]
+
+                self.videos[:] = [fetch.Video(A, "Interview (2019)")]
+                self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                f = self.drive.store[fid]
+                fields, new_body = fmt.split_document(f["content"])
+                self.assertEqual((f["name"], fields["Title"]), (name, "Interview (2019)"))
+                self.assertEqual(new_body, body)
+                if file_format == "md":
+                    self.assertIn("\n# Interview (2019)\n", f["content"])
+
+                # The header names the new title, so the rename sticks.
+                with patch.object(rename_to_titles, "drive_service", return_value=self.drive):
+                    self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+                self.assertEqual(self.drive.store[fid]["name"], name)
+                self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                self.assertEqual(self.drive.store[fid]["name"], name)
 
 
 class SyncWithMockedDrive(MockedServices):

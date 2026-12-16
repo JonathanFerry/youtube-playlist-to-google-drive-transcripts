@@ -218,23 +218,23 @@ def replace_content(drive, file_id: str, text: str, name: str, mime: str) -> Non
 
 
 def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> None:
-    """Rename the Drive file.
+    """Rename the Drive file and keep the title in its header in step.
 
-    A Markdown file also carries the title in its front matter and heading,
-    so it is rewritten in place to match; a plain-text file keeps its old
-    in-body Title line (rewriting it is not worth a re-upload).
+    A plain-text or Markdown file carries the title in its header (and a
+    Markdown file in its heading too), and tools.rename_to_titles names
+    files from that header, so the header is rewritten in place in the
+    same update as the name. A Google Doc's header is updated separately
+    (update_title_line), through the Docs API. A file with no recognisable
+    header is only renamed.
     """
     file_format = file_format or "txt"
     name = file_name(new_title, file_format)
-    if file_format == "md":
+    if file_format in ("txt", "md"):
         from yt2drive.pipeline import format as fmt
 
-        fields, body = fmt.split_document(download_text(drive, file_id))
-        if fields:
-            text = fmt.build_markdown(
-                new_title, fields.get("Video ID", ""), body, fields.get("Source", "")
-            )
-            replace_content(drive, file_id, text, name, FORMATS["md"][1])
+        text = fmt.retitle(download_text(drive, file_id), new_title)
+        if text is not None:
+            replace_content(drive, file_id, text, name, FORMATS[file_format][1])
             return
     with_retry(
         lambda: drive.files().update(fileId=file_id, body={"name": name}).execute(), label="rename"
