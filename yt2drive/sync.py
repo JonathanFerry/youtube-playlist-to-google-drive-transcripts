@@ -183,7 +183,7 @@ def file_format_of(mime: str) -> str:
     return "txt"
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Archive a playlist's English captions to Drive.")
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
@@ -196,21 +196,35 @@ def main() -> int:
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
     ap.add_argument("--account", help="account profile (token) to act as")
-    ap.add_argument("--account-email", help="refuse to write unless signed in as this email")
+    ap.add_argument(
+        "--account-email",
+        help="refuse to write unless signed in as this email (empty: no check)",
+    )
     ap.add_argument("--playlist-url")
     ap.add_argument("--folder-id")
     ap.add_argument("--file-format", choices=config_mod.FORMATS)
     plog.add_arguments(ap)
-    args = ap.parse_args()
-    plog.configure(args.verbose, args.quiet)
+    return ap.parse_args(argv)
 
-    cfg = config_mod.load(
+
+def load_config(args: argparse.Namespace, path=None) -> config_mod.Config:
+    """config.toml with this run's explicit settings applied."""
+    email = args.account_email
+    return config_mod.load(
+        *([path] if path else []),
         account=args.account,
-        account_email=(args.account_email or "").lower(),
+        account_email=None if email is None else email.strip().lower(),
         playlist_url=args.playlist_url,
         folder_id=args.folder_id,
         file_format=args.file_format,
     )
+
+
+def main() -> int:
+    args = parse_args()
+    plog.configure(args.verbose, args.quiet)
+
+    cfg = load_config(args)
     auth.set_profile(cfg.account)
     dry = not args.apply
 

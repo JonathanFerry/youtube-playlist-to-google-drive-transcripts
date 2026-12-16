@@ -69,10 +69,39 @@ class Queue(Base):
             [
                 ("work", "w@example.com", "FOLDER0001", "one.json", "md"),
                 ("home", "me@example.com", "FOLDER0002", "two.json", "md"),
-                ("work", None, "FOLDER0003", "three.json", "md"),
+                ("work", "", "FOLDER0003", "three.json", "md"),
             ],
         )
         self.assertEqual(self.cfgfile.read_bytes(), self.original)
+
+    def child_config(self, job: dict):
+        """The config a queue child ends up with, through sync's own parser."""
+        base = run.config_mod.load(self.cfgfile)
+        cmd = run_queue.child_command(job, base)
+        self.assertEqual(cmd[2:4], ["-m", run_queue.SYNC_MODULE])
+        return run.load_config(run.parse_args(cmd[4:]), self.cfgfile)
+
+    def test_child_settings_for_each_kind_of_job(self):
+        job = {"name": "One", "folder_id": "FOLDER0001", "playlist_url": PLAYLIST + "1"}
+        cases = [
+            # (job fields, account, email the child checks)
+            ({}, "home", "me@example.com"),
+            ({"account": "work"}, "work", ""),
+            ({"account": "work", "email": "W@example.com"}, "work", "w@example.com"),
+            ({"email": ""}, "home", ""),
+            ({"account": "home"}, "home", "me@example.com"),
+        ]
+        for fields, account, email in cases:
+            with self.subTest(fields):
+                cfg = self.child_config({**job, **fields})
+                self.assertEqual((cfg.account, cfg.account_email), (account, email))
+                self.assertEqual(cfg.folder_id, "FOLDER0001")
+
+    def test_direct_run_for_another_account_drops_the_base_email(self):
+        cfg = run.load_config(run.parse_args(["--account", "work"]), self.cfgfile)
+        self.assertEqual((cfg.account, cfg.account_email), ("work", ""))
+        cfg = run.load_config(run.parse_args([]), self.cfgfile)
+        self.assertEqual((cfg.account, cfg.account_email), ("home", "me@example.com"))
 
     def test_config_unchanged_after_a_failed_job(self):
         rc, seen = self.run_children(

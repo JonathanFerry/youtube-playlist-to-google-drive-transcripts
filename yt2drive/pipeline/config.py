@@ -147,12 +147,21 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     """Load config.toml, then apply explicit overrides (for queue jobs).
 
     Overrides never touch the file on disk: a job's settings live only in
-    the process that runs it.
+    the process that runs it. None means "not given"; for account_email,
+    "" is given and turns the account check off. auth.email belongs to the
+    configured account, so an override naming another account without an
+    email of its own runs with no email check.
     """
     if not path.exists():
         raise SystemExit(f"Missing {path}\nCopy config.example.toml to that path and edit it.")
     cfg = parse(read_toml(path))
-    given = {k: v for k, v in overrides.items() if v not in (None, "")}
+    given = {
+        k: v.strip() if isinstance(v, str) else v
+        for k, v in overrides.items()
+        if v is not None and (v != "" or k == "account_email")
+    }
+    if given.get("account", cfg.account) != cfg.account and "account_email" not in given:
+        given["account_email"] = ""
     if given:
         cfg = validate(replace(cfg, **given))
     return cfg

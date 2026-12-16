@@ -145,8 +145,9 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
         "--file-format",
         s["file_format"],
     ]
-    if s["account_email"]:
-        cmd += ["--account-email", s["account_email"]]
+    # Always passed, empty included, so the child never falls back to the
+    # base account's email.
+    cmd += ["--account-email", s["account_email"]]
     # Appended last, so "yt2drive.sync --apply" stays together for tools.status.
     return cmd + (extra or [])
 
