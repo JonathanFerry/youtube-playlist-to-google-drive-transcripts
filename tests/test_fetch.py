@@ -8,6 +8,8 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+import pytest
+
 from tests.support import (
     A,
     real_captions,
@@ -170,3 +172,88 @@ def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
     videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
     assert videos == [fetch.Video("aaaaaaaaaaa", "First"), fetch.Video("bbbbbbbbbbb", "Second")]
     assert "manual" in real_captions("aaaaaaaaaaa")  # the en track wins over en-orig
+
+
+# Stand-in for yt-dlp's caption download. It reads the video's tracks
+# from tracks.json beside it ({"manual": [...], "auto": [...], "fail":
+# lang}) and acts as yt-dlp does: a person's track wins over an automatic
+# one of the same language, --sub-lang entries are regexes matched in
+# order, --print-to-file writes the "subtitles" field (the person-written
+# tracks, "NA" when there are none) before any download, and a failed
+# track stops the rest.
+TRACK_YTDLP = """\
+import json, re, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+video = json.loads((Path(sys.argv[0]).parent / "tracks.json").read_text())
+vid = args[-1].rsplit("=", 1)[-1]
+out = args[args.index("-o") + 1].replace("%(id)s", vid)
+manual, auto = video["manual"], [x for x in video["auto"] if x not in video["manual"]]
+available = manual + auto
+if "--print-to-file" in args:
+    i = args.index("--print-to-file")
+    assert args[i + 1] == "%(subtitles)j"
+    body = json.dumps({x: [{"ext": "vtt"}] for x in manual}) if manual else "NA"
+    Path(args[i + 2]).write_text(body + "\\n")
+wanted = []
+for pattern in args[args.index("--sub-lang") + 1].split(","):
+    wanted += [x for x in available if re.fullmatch(pattern, x, re.I) and x not in wanted]
+for lang in wanted:
+    if lang == video.get("fail"):
+        sys.exit("ERROR: Unable to download video subtitles for 'en': HTTP Error 429")
+    kind = "manual" if lang in manual else "auto"
+    Path(f"{out}.{lang}.vtt").write_text(
+        f"WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n{kind} {lang}\\n"
+    )
+"""
+
+AUTO = ["en-orig", "en"]
+TRACK_CASES = {
+    "person en-US beats automatic en": ({"manual": ["en-US"], "auto": AUTO}, "manual en-US"),
+    "person en-GB is requested and chosen": ({"manual": ["en-GB"], "auto": AUTO}, "manual en-GB"),
+    "other regional English is requested": ({"manual": ["en-CA"], "auto": AUTO}, "manual en-CA"),
+    "person en first": ({"manual": ["en-GB", "en", "en-US"], "auto": AUTO}, "manual en"),
+    "en-US before en-GB": ({"manual": ["en-GB", "en-US"], "auto": AUTO}, "manual en-US"),
+    "en-GB before other en-*": ({"manual": ["en-AU", "en-GB"], "auto": AUTO}, "manual en-GB"),
+    "other en-* from A to Z": ({"manual": ["en-IE", "en-AU"], "auto": AUTO}, "manual en-AU"),
+    "only automatic: en": ({"manual": [], "auto": AUTO}, "auto en"),
+    "automatic en refused: en-orig": ({"manual": [], "auto": AUTO, "fail": "en"}, "auto en-orig"),
+    "person en-GB survives a refused en": (
+        {"manual": ["en-GB"], "auto": AUTO, "fail": "en"},
+        "manual en-GB",
+    ),
+    "a person's other language is ignored": ({"manual": ["es"], "auto": AUTO}, "auto en"),
+}
+
+
+@pytest.mark.parametrize(("video", "want"), TRACK_CASES.values(), ids=list(TRACK_CASES.keys()))
+def test_track_choice(video, want, tmp_path, monkeypatch):
+    import json
+    import os
+    import stat
+    import sys
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    (tmp_path / "tracks.json").write_text(json.dumps(video))
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    assert want in real_captions("aaaaaaaaaaa")
+
+
+def test_choose_track_without_a_track_list(tmp_path):
+    # When yt-dlp says nothing about who wrote the tracks, "en" wins,
+    # then the first file by name.
+    files = [tmp_path / f"aaaaaaaaaaa.{x}.vtt" for x in ("en-US", "en-orig", "en")]
+    assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en.vtt"
+    assert fetch.choose_track(files[:2], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
+    assert fetch.choose_track(files, "aaaaaaaaaaa", {"en-US"}).name == "aaaaaaaaaaa.en-US.vtt"
+
+
+def test_track_list_that_is_not_a_dict(tmp_path):
+    (tmp_path / fetch.TRACKS_FILE).write_text("NA\n")
+    assert fetch._human_langs(tmp_path) == set()
+    (tmp_path / fetch.TRACKS_FILE).write_text("[]\n")
+    assert fetch._human_langs(tmp_path) == set()
+    assert fetch._human_langs(tmp_path / "missing") is None

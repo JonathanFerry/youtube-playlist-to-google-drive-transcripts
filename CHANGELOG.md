@@ -16,6 +16,9 @@ All notable changes to this project. Versions follow
 - Rolling auto-captions are cleaned by their cue layout (the new line of
   each cue) instead of by matching words, so speech the speaker really
   repeats ("no, no", "in Paris, in Paris") is no longer dropped.
+- A video with English captions written by a person (`en`, `en-US`,
+  `en-GB` or another `en-*`) now uses them instead of YouTube's automatic
+  captions. `en-GB` and other regional tracks were not requested before.
 - A sync rename of a `.txt` file now updates the Title line in its header
   too, as it already did for `.md`, so `rename_to_titles` no longer
   renames the file back to the old title.

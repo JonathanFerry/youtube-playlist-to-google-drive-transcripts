@@ -168,6 +168,23 @@ opens a browser and caches a refresh token per profile. After that:
 - With `[auth] email` set, every command that writes checks the token's
   account first and refuses to write as anyone else.
 
+## Caption track choice
+
+`pipeline/fetch.py` asks yt-dlp for the English tracks
+`en-orig,en-US,en-GB,en-.*,en` (`en-.*` is a regex for any other
+regional English, such as `en-CA`). The automatic `en` track is asked
+for last because YouTube often refuses it with 429, and a refused track
+stops yt-dlp from fetching the rest. In the same call yt-dlp writes the
+video's `subtitles` field, the tracks a person wrote, before it
+downloads anything. One file is then chosen in this order:
+
+1. A track written by a person: `en`, `en-US`, `en-GB`, then any other
+   `en-*` from A to Z.
+2. Otherwise the automatic captions: `en`, then the first file by name
+   (`en-orig`).
+
+If yt-dlp wrote no track list, every file is ranked as in step 2.
+
 ## Caption cleaning
 
 YouTube's automatic captions roll: each cue shows the line already
