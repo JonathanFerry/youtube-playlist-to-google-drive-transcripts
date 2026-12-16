@@ -13,10 +13,12 @@ video pulled from YouTube makes its transcript the only surviving copy.
 Exit status:
   0  every video was handled (a video with no captions, or a private or
      deleted one, is a handled outcome, not a failure)
-  1  could not start: configuration, account, folder, or an incomplete
-     playlist listing
+  1  could not start: configuration, account, folder, an incomplete
+     playlist listing, or a Google sign-in is needed and there is no
+     terminal to do it in
   2  stopped early: the circuit breaker tripped, quota ran out, or the
-     playlist could not be listed because of throttling or the network
+     playlist could not be listed or the Google token refreshed because
+     of throttling or the network
   3  another run holds this folder
   4  finished, but some videos failed, still need formatting, or could
      not be renamed; the next run retries them

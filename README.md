@@ -193,12 +193,24 @@ Every command is a dry run until `--apply`.
 
 ### Exit status of `run.py`
 
-`0` done · `1` could not start (config, account, folder, or an
-incomplete playlist listing) · `2` stopped early (circuit breaker,
-quota, or YouTube throttling or a network failure while listing the
-playlist) · `3` another run holds the folder · `4` finished, but some
-videos failed or still need formatting; the next run retries them ·
-`5` the manifest could not be saved, so the run stopped.
+`0` done · `1` could not start (config, account, folder, an
+incomplete playlist listing, or a Google sign-in is needed outside a
+terminal) · `2` stopped early (circuit breaker, quota, or YouTube
+throttling or a network failure while listing the playlist or
+refreshing the Google token) · `3` another run holds the folder · `4`
+finished, but some videos failed, still need formatting, or could not
+be renamed; the next run retries them · `5` the manifest could not be
+saved, so the run stopped.
+
+### Unattended runs
+
+A command opens a browser to sign in only when it runs in a terminal
+(stdin and stdout both a TTY) and `YT2DRIVE_NO_BROWSER` is not set. In
+cron, launchd, or with output redirected to a log, a token Google has
+revoked stops the run with exit 1 and a message to run `yt2drive
+check-auth` from a terminal. A network failure while refreshing the
+token is retried four times over about half a minute, then stops the run
+with exit 2; nothing is written, and the next run carries on.
 
 ### Maintenance
 

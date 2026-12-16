@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -146,6 +148,59 @@ def token_path() -> Path:
     return BASE_DIR / f"token-{name}.json"
 
 
+# A token refresh that fails on the network is retried, then the run stops
+# with exit 2 (try again later). Only a token Google rejects needs a new
+# sign-in, and that opens a browser only in an interactive terminal.
+REFRESH_ATTEMPTS = 4
+REFRESH_DELAY = 5.0  # seconds, doubled after each failed attempt
+NO_BROWSER_ENV = "YT2DRIVE_NO_BROWSER"
+EXIT_NETWORK = 2  # sync's "stopped early" status: the next run retries
+EXIT_SIGN_IN = 1  # sync's "could not start" status
+
+
+def can_prompt() -> bool:
+    """Whether a browser sign-in may be started: a terminal on stdin and stdout."""
+    if os.environ.get(NO_BROWSER_ENV, "").strip() not in ("", "0"):
+        return False
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):  # stdin closed or replaced
+        return False
+
+
+def _transient(exc: Exception) -> bool:
+    """A network failure, or a token-endpoint error Google marks as retryable."""
+    if isinstance(exc, RefreshError):
+        return bool(getattr(exc, "retryable", False))
+    return isinstance(exc, (TransportError, OSError))
+
+
+def _refresh(creds) -> None:
+    """Refresh creds, retrying network failures; exit 2 when they persist."""
+    delay = REFRESH_DELAY
+    for attempt in range(1, REFRESH_ATTEMPTS + 1):
+        try:
+            creds.refresh(Request())
+            return
+        except (RefreshError, TransportError, OSError) as exc:
+            if not _transient(exc):
+                raise
+            if attempt == REFRESH_ATTEMPTS:
+                log.error(
+                    f"Could not refresh the Google token for profile '{active_profile()}' "
+                    f"after {attempt} attempts: {exc}\n"
+                    "This looks like a network problem, not a sign-in problem. "
+                    "Nothing was changed; run again later."
+                )
+                raise SystemExit(EXIT_NETWORK) from None
+            log.warning(
+                f"Token refresh failed ({exc}); retrying in {delay:.0f}s "
+                f"({attempt}/{REFRESH_ATTEMPTS})."
+            )
+            time.sleep(delay)
+            delay *= 2
+
+
 def get_credentials() -> Credentials:
     """Return valid credentials, running the consent flow only if needed."""
     creds = None
@@ -159,17 +214,21 @@ def get_credentials() -> Credentials:
     if creds and creds.valid:
         return creds
 
+    reason = "no saved token"
     if creds and creds.expired and creds.refresh_token:
         try:
-            creds.refresh(Request())
-            _write_token(tp, creds)
+            _refresh(creds)
+        except RefreshError as exc:
+            # Revoked, expired or otherwise rejected by Google.
+            reason = f"the saved token was rejected ({exc})"
+        else:
+            try:
+                _write_token(tp, creds)
+            except OSError as exc:
+                log.warning(f"Could not save the refreshed token to {tp}: {exc}")
             return creds
-        except (RefreshError, TransportError, OSError) as exc:
-            # A revoked or expired refresh token, a network failure, or an
-            # unwritable token file. Anything else is a bug in this code and
-            # should surface rather than be papered over with a login prompt.
-            log.warning(f"Token refresh failed ({exc}); re-authorizing.")
-            creds = None
+    elif creds:
+        reason = "the saved token cannot be refreshed"
 
     if not CREDENTIALS_PATH.exists():
         raise SystemExit(
@@ -178,8 +237,20 @@ def get_credentials() -> Credentials:
             "Console and save it there."
         )
 
+    if not can_prompt():
+        log.error(
+            f"Profile '{active_profile()}' needs a new Google sign-in: {reason}.\n"
+            "Not opening a browser because this is not an interactive terminal"
+            + (f" ({NO_BROWSER_ENV} is set)" if os.environ.get(NO_BROWSER_ENV) else "")
+            + ".\nSign in from a terminal with `yt2drive check-auth` "
+            "(`python -m tools.check_auth` in a code checkout), then run again."
+        )
+        raise SystemExit(EXIT_SIGN_IN)
+
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
-    log.info(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
+    log.info(
+        f"Authorising profile '{active_profile()}': {reason}. Sign in as the intended account."
+    )
     creds = flow.run_local_server(port=0)
     _write_token(tp, creds)
     return creds

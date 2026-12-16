@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+from google.auth.exceptions import RefreshError, TransportError
 
 from tests.support import (
     A,
@@ -138,3 +142,94 @@ class ProfileConfig(MockedServices):
         self.cfgfile.write_text("[auth\n", encoding="utf-8")
         with self.assertRaises((ValueError, SystemExit)):
             auth._profile_from_config()
+
+
+class RefreshFailures(unittest.TestCase):
+    """A failed token refresh never opens a browser outside a terminal."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "credentials.json").write_text("{}")
+        self.token = root / "token.json"
+        self.token.write_text("{}")
+        self.creds = MagicMock(valid=False, expired=True, refresh_token="r")
+        self.flow = MagicMock()
+        self.flow.run_local_server.return_value = MagicMock(to_json=lambda: '{"token": "new"}')
+        self.sleep = self.enterContext(patch.object(auth.time, "sleep"))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch.object(auth, "_TOKEN_PATH", self.token))
+        self.enterContext(patch.object(auth, "CREDENTIALS_PATH", root / "credentials.json"))
+        self.enterContext(patch.object(auth, "_profile", "default"))
+        self.enterContext(patch.dict(auth.os.environ, {}, clear=False))
+        auth.os.environ.pop(auth.NO_BROWSER_ENV, None)
+        self.enterContext(
+            patch.object(auth.Credentials, "from_authorized_user_file", return_value=self.creds)
+        )
+        self.enterContext(
+            patch.object(auth.InstalledAppFlow, "from_client_secrets_file", return_value=self.flow)
+        )
+
+    def tty(self, on: bool):
+        return patch.object(auth, "can_prompt", return_value=on)
+
+    def test_network_error_retries_then_exits_2_without_a_prompt(self):
+        self.creds.refresh.side_effect = TransportError("Unable to find the server")
+        with self.tty(True), self.assertRaises(SystemExit) as stop:
+            auth.get_credentials()
+        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.assertEqual(self.creds.refresh.call_count, auth.REFRESH_ATTEMPTS)
+        self.assertEqual(self.sleep.call_count, auth.REFRESH_ATTEMPTS - 1)
+        self.flow.run_local_server.assert_not_called()
+
+    def test_network_blip_recovers_on_retry(self):
+        self.creds.refresh.side_effect = [OSError("reset"), None]
+        self.creds.to_json.return_value = '{"token": "fresh"}'
+        self.assertIs(auth.get_credentials(), self.creds)
+        self.flow.run_local_server.assert_not_called()
+        self.assertEqual(json.loads(self.token.read_text())["token"], "fresh")
+
+    def test_retryable_token_endpoint_error_is_not_a_sign_in(self):
+        self.creds.refresh.side_effect = RefreshError("server error", retryable=True)
+        with self.tty(True), self.assertRaises(SystemExit) as stop:
+            auth.get_credentials()
+        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.flow.run_local_server.assert_not_called()
+
+    def test_revoked_token_without_a_terminal_exits_with_instructions(self):
+        self.creds.refresh.side_effect = RefreshError("invalid_grant: Token has been revoked.")
+        out = io.StringIO()
+        with self.tty(False), redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            auth.get_credentials()
+        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.assertEqual(self.creds.refresh.call_count, 1)
+        self.flow.run_local_server.assert_not_called()
+        self.assertIn("check-auth", out.getvalue())
+        self.assertIn("invalid_grant", out.getvalue())
+
+    def test_revoked_token_in_a_terminal_signs_in_again(self):
+        self.creds.refresh.side_effect = RefreshError("invalid_grant")
+        with self.tty(True):
+            auth.get_credentials()
+        self.flow.run_local_server.assert_called_once()
+        self.assertEqual(json.loads(self.token.read_text())["token"], "new")
+
+    def test_no_token_without_a_terminal_does_not_prompt(self):
+        self.token.unlink()
+        with self.tty(False), self.assertRaises(SystemExit) as stop:
+            auth.get_credentials()
+        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.flow.run_local_server.assert_not_called()
+
+    def test_can_prompt_needs_a_terminal_and_no_opt_out(self):
+        tty = MagicMock(isatty=lambda: True)
+        pipe = MagicMock(isatty=lambda: False)
+        with patch.object(auth.sys, "stdin", tty), patch.object(auth.sys, "stdout", tty):
+            self.assertTrue(auth.can_prompt())
+            with patch.dict(auth.os.environ, {auth.NO_BROWSER_ENV: "1"}):
+                self.assertFalse(auth.can_prompt())
+        with patch.object(auth.sys, "stdin", pipe), patch.object(auth.sys, "stdout", tty):
+            self.assertFalse(auth.can_prompt())
+        with patch.object(auth.sys, "stdin", tty), patch.object(auth.sys, "stdout", pipe):
+            self.assertFalse(auth.can_prompt())
+        with patch.object(auth.sys, "stdin", None), patch.object(auth.sys, "stdout", tty):
+            self.assertFalse(auth.can_prompt())
