@@ -260,10 +260,11 @@ def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) ->
         if text.rstrip("\n") == f"Title: {old_title}":
             start = el["startIndex"] + len("Title: ")
             end = el["endIndex"] - 1  # keep the paragraph's newline
-            requests = [
-                {"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}},
-                {"insertText": {"location": {"index": start}, "text": new_title}},
-            ]
+            requests = [{"insertText": {"location": {"index": start}, "text": new_title}}]
+            if end > start:  # the Docs API rejects an empty range
+                requests.insert(
+                    0, {"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}}
+                )
             with_retry(
                 lambda: (
                     docs_api.documents()

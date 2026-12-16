@@ -169,6 +169,24 @@ class Maintenance(Base):
         self.assertEqual(reqs[1]["insertText"], {"location": {"index": 8}, "text": "Renamed"})
         self.assertFalse(drive_mod.update_title_line(docs, "d1", "Not there", "X"))
 
+    def test_empty_title_line_gets_an_insert_only(self):
+        text = "Title: \n"
+        docs = unittest.mock.MagicMock()
+        docs.documents().get().execute.return_value = {
+            "body": {
+                "content": [
+                    {
+                        "startIndex": 1,
+                        "endIndex": 1 + len(text),
+                        "paragraph": {"elements": [{"textRun": {"content": text}}]},
+                    }
+                ]
+            }
+        }
+        self.assertTrue(drive_mod.update_title_line(docs, "d1", "", "Named"))
+        reqs = docs.documents().batchUpdate.call_args.kwargs["body"]["requests"]
+        self.assertEqual(reqs, [{"insertText": {"location": {"index": 8}, "text": "Named"}}])
+
     def test_convert_needs_a_tracked_file_and_its_own_folder(self):
         tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
         self.drive.add("Stray.txt", txt("Stray", B), folder=FID)

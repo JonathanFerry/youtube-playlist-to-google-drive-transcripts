@@ -22,6 +22,8 @@ All notable changes to this project. Versions follow
   the ` [videoId]` suffix by the files themselves (the one already holding
   the plain name, else the oldest), not by listing order, so a second run
   renames nothing.
+- Renaming a Google Doc whose header `Title:` line is empty no longer sends
+  an empty delete range, which the Docs API rejects.
 - A manifest written by a newer version (unknown keys) loads, and a
   truncated or corrupt manifest stops the run with its path instead of a
   traceback. Manifests now record `"schema": 1`.
