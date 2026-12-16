@@ -139,3 +139,32 @@ def test_empty_listing_is_classified_by_its_cause():
     assert isinstance(missing, fetch.Unavailable)
     assert "Check the URL" in str(missing)
     assert isinstance(_listing("", code=0), fetch.Unavailable)
+
+
+FAKE_YTDLP = """#!/bin/sh
+# Stand-in for yt-dlp: a two-video playlist, and en-orig plus en caption files.
+for last; do :; done
+case "$*" in
+  *--flat-playlist*) printf 'aaaaaaaaaaa\\tFirst\\nbbbbbbbbbbb\\tSecond\\n' ;;
+  *)
+    while [ "$1" != "-o" ]; do shift; done
+    out=$(echo "$2" | sed "s/%(id)s/${last##*=}/")
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\norig\\n' > "$out.en-orig.vtt"
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\nmanual\\n' > "$out.en.vtt"
+    ;;
+esac
+"""
+
+
+def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(FAKE_YTDLP)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    assert fetch.ytdlp_path() == str(script)
+    videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video("aaaaaaaaaaa", "First"), fetch.Video("bbbbbbbbbbb", "Second")]
+    assert "manual" in real_captions("aaaaaaaaaaa")  # the en track wins over en-orig
