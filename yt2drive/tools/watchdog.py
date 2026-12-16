@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -45,10 +46,15 @@ STALL_MINUTES = 20
 LOG_DIR = STATE_DIR / "logs"
 
 
+PGREP_MISSING = "The watchdog needs pgrep to see running processes, and it is not installed."
+
+
 def alive(pattern: str) -> bool:
-    return bool(
-        subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.strip()
-    )
+    try:
+        proc = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    except OSError:
+        raise SystemExit(PGREP_MISSING) from None
+    return bool(proc.stdout.strip())
 
 
 def alert(title: str, message: str, speak: str) -> None:
@@ -115,6 +121,9 @@ def main() -> int:
         help="minutes without a manifest write before alerting",
     )
     args = ap.parse_args()
+    if not shutil.which("pgrep"):
+        print(PGREP_MISSING)
+        return 1
 
     print(
         f"watchdog started {datetime.now():%H:%M:%S} — checking every "
