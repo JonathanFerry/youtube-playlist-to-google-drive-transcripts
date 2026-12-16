@@ -37,6 +37,7 @@ from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.manifest import COMPLETED, Entry, Manifest
+from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -119,7 +120,9 @@ def main() -> int:
 
 def _bootstrap(args, cfg, folder_id) -> int:
     drive = drive_service()
-    meta = drive.files().get(fileId=folder_id, fields="name").execute()
+    meta = with_retry(
+        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+    )
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} folder: {meta['name']}")
     print(f"          id: {folder_id}\n")

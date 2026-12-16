@@ -32,6 +32,7 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.resilience import with_retry
 
 
 def _effective(own: dict, named: dict, kind: str, style_type: str) -> dict:
@@ -68,7 +69,9 @@ def audit(docs_api, file_id: str) -> list[str]:
     The body's final newline cannot be styled (the API refuses a range
     that includes it), so only explicit values are checked on that run.
     """
-    doc = docs_api.documents().get(documentId=file_id).execute()
+    doc = with_retry(
+        lambda: docs_api.documents().get(documentId=file_id).execute(), label="docs get"
+    )
     named = {s.get("namedStyleType"): s for s in doc.get("namedStyles", {}).get("styles", [])}
     content = doc.get("body", {}).get("content", [])
     body_end = max((el.get("endIndex", 0) for el in content), default=0)
@@ -138,7 +141,9 @@ def _normalize(args, folder_id) -> int:
         return 2
     docs_api = docs_service()
 
-    name = drive.files().get(fileId=folder_id, fields="name").execute()["name"]
+    name = with_retry(
+        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+    )["name"]
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {name}")
     print(
         f"  target: {fmt.FONT_FAMILY} {fmt.FONT_SIZE_PT}pt, single spacing, no paragraph spacing\n"

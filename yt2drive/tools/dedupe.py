@@ -138,14 +138,24 @@ def plan(drive, docs: list[dict], tracked: dict[str, str]):
 def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
     """Re-check a planned trash at apply time. Returns '' or the reason not to."""
     fields = "parents,trashed,modifiedTime"
-    now = drive.files().get(fileId=doc["id"], fields=fields).execute()
+
+    def get(file_id):
+        return with_retry(
+            lambda: drive.files().get(fileId=file_id, fields=fields).execute(), label="recheck"
+        )
+
+    now = get(doc["id"])
     if now.get("trashed") or folder_id not in now.get("parents", []):
         return "no longer in the folder"
     if doc.get("modifiedTime") and now.get("modifiedTime") != doc["modifiedTime"]:
         return "changed since the preview"
-    kept = drive.files().get(fileId=keeper["id"], fields=fields).execute()
+    kept = get(keeper["id"])
     if kept.get("trashed") or folder_id not in kept.get("parents", []):
         return "the tracked copy is no longer in the folder"
+    # If the tracked copy was edited, the duplicate may be the last
+    # unedited original.
+    if keeper.get("modifiedTime") and kept.get("modifiedTime") != keeper["modifiedTime"]:
+        return "the tracked copy changed since the preview"
     return ""
 
 
