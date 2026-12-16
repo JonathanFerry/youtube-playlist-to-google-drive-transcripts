@@ -1,0 +1,8 @@
+# The source distribution carries what the test suite needs.
+graft tests
+graft examples
+graft pipeline
+graft tools
+include run.py run_queue.py config.example.toml jobs.example.toml
+include requirements.txt CHANGELOG.md CITATION.cff
+global-exclude *.py[cod] __pycache__
