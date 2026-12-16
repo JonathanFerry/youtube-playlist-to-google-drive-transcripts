@@ -1,62 +1,122 @@
 """
-queue.py - work through several playlists in series.
+run_queue.py - work through several playlists in series.
 
-Each job writes config.toml, runs the pipeline with its own manifest, and
-reports. Jobs are independent: one can be re-run without touching the
-others.
+Each job runs the pipeline with its own manifest and its own settings,
+passed to run.py explicitly on the command line. config.toml is read once
+as the base and never written: a job that names no account gets the base
+account, not whichever account the previous job used.
 
-A job that stops early stops the QUEUE, not just itself. run.py exits
-non-zero when its circuit breaker trips, and that almost always means
-something systemic — expired credentials, exhausted quota, no network.
-Continuing would burn through the remaining playlists producing the same
-failure thousands of times.
+Every job is checked before the first one starts: names must be distinct
+and safe as file names, and two jobs may not share a destination folder.
 
-    python queue.py            # show the plan and current state
-    python queue.py --apply    # run it
+A job that stops early stops the QUEUE, not just itself. run.py exits 2
+when its circuit breaker trips or quota runs out, and that almost always
+means something systemic — expired credentials, exhausted quota, no
+network. Continuing would burn through the remaining playlists producing
+the same failure thousands of times. A job that finishes with a few
+failed items (exit 4) does not stop the queue; it is reported.
+
+    python run_queue.py            # show the plan and current state
+    python run_queue.py --apply    # run it
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import time
-import tomllib
 from datetime import datetime
 from pathlib import Path
 
+from pipeline import config as config_mod
+
 BASE = Path(__file__).resolve().parent
 JOBS_PATH = BASE / "jobs.toml"
-PY = str(BASE / ".venv" / "bin" / "python")
+
+JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
+JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+# A manifest is <name>.json in the checkout. These names would collide
+# with the default manifest or with credential and config files.
+RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
+
+EXIT_PARTIAL = 4   # run.py: finished, some items failed (retryable)
 
 
 def load_jobs() -> list[dict]:
-    with JOBS_PATH.open("rb") as fh:
-        return tomllib.load(fh).get("job", [])
+    if not JOBS_PATH.exists():
+        raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to jobs.toml and edit it.")
+    jobs = config_mod.read_toml(JOBS_PATH).get("job", [])
+    validate_jobs(jobs)
+    return jobs
 
 
-def write_config(job: dict) -> None:
-    """Point config.toml at this job. Behaviour settings are preserved.
+def validate_jobs(jobs: list[dict]) -> None:
+    """Refuse the whole queue up front rather than fail at job 4 of 5."""
+    names: dict[str, str] = {}
+    folders: dict[str, str] = {}
+    for i, job in enumerate(jobs, 1):
+        where = f"jobs.toml job {i}"
+        if not isinstance(job, dict):
+            raise SystemExit(f"{where}: not a table")
+        unknown = set(job) - JOB_KEYS
+        if unknown:
+            raise SystemExit(f"{where}: unknown keys {sorted(unknown)}")
+        for key in ("name", "folder_id", "playlist_url"):
+            if not isinstance(job.get(key), str) or not job[key].strip():
+                raise SystemExit(f"{where}: {key} is required")
+        for key in JOB_KEYS - {"name", "folder_id", "playlist_url"}:
+            if key in job and not isinstance(job[key], str):
+                raise SystemExit(f"{where}: {key} must be a string")
+        name = job["name"]
+        if not JOB_NAME.fullmatch(name) or RESERVED.match(name.lower()):
+            raise SystemExit(f"{where}: name {name!r} cannot be used as a manifest name")
+        if name.lower() in names:
+            raise SystemExit(f"{where}: name {name!r} repeats {names[name.lower()]!r} "
+                             "(names are case-insensitive: they become manifest files)")
+        names[name.lower()] = name
+        folder = job["folder_id"].strip()
+        if folder in folders:
+            raise SystemExit(f"{where}: {name!r} writes to the same folder as "
+                             f"{folders[folder]!r}; two jobs on one folder duplicate documents")
+        folders[folder] = name
 
-    A job may name its own account. Destinations owned by different Google
-    accounts otherwise mean editing config between every run, and getting
-    it wrong means either a permission failure or files written under the
-    wrong owner.
+
+def job_settings(job: dict, base) -> dict:
+    """The effective settings for one job, derived from the unchanged base.
+
+    A job without an account uses the base account, and with it the base
+    account's expected email. A job that names another account carries
+    only its own email, if any.
     """
-    path = BASE / "config.toml"
-    lines = path.read_text().splitlines()
-    out = []
-    for line in lines:
-        if line.startswith("playlist_url"):
-            out.append(f'playlist_url = "{job["playlist_url"]}"')
-        elif line.startswith("folder_id"):
-            out.append(f'folder_id = "{job["folder_id"]}"')
-        elif line.startswith("account") and job.get("account"):
-            out.append(f'account = "{job["account"]}"')
-        else:
-            out.append(line)
-    path.write_text("\n".join(out) + "\n")
+    account = job.get("account", "").strip() or base.account
+    if "email" in job:
+        email = job["email"].strip()
+    else:
+        email = base.account_email if account == base.account else ""
+    return {
+        "account": account,
+        "account_email": email,
+        "playlist_url": job["playlist_url"].strip(),
+        "folder_id": job["folder_id"].strip(),
+        "file_format": job.get("file_format", "").strip() or base.file_format,
+    }
+
+
+def child_command(job: dict, base) -> list[str]:
+    s = job_settings(job, base)
+    cmd = [sys.executable, "-u", "run.py", "--apply",
+           "--manifest", manifest_name(job),
+           "--account", s["account"],
+           "--playlist-url", s["playlist_url"],
+           "--folder-id", s["folder_id"],
+           "--file-format", s["file_format"]]
+    if s["account_email"]:
+        cmd += ["--account-email", s["account_email"]]
+    return cmd
 
 
 def manifest_name(job: dict) -> str:
@@ -73,25 +133,23 @@ def manifest_count(job: dict) -> int:
         return 0
 
 
-def run_job(job: dict, index: int, total: int) -> int:
+def run_job(job: dict, index: int, total: int, base=None) -> int:
+    if base is None:
+        base = config_mod.load(BASE / "config.toml")
+    settings = job_settings(job, base)
     name = job["name"]
     started = datetime.now()
 
     print("\n" + "=" * 70)
     print(f"JOB {index}/{total}: {name}")
     print(f"  folder   : {job['folder_id']}")
-    if job.get("account"):
-        print(f"  account  : {job['account']}")
+    print(f"  account  : {settings['account']}"
+          + (f" ({settings['account_email']})" if settings["account_email"] else ""))
     print(f"  manifest : {manifest_name(job)} ({manifest_count(job)} existing)")
     print(f"  started  : {started:%H:%M:%S}")
     print("=" * 70, flush=True)
 
-    write_config(job)
-
-    proc = subprocess.run(
-        [PY, "-u", "run.py", "--apply", "--manifest", manifest_name(job)],
-        cwd=BASE,
-    )
+    proc = subprocess.run(child_command(job, base), cwd=BASE)
 
     took = datetime.now() - started
     print(f"\n--- {name} finished in {str(took).split('.')[0]} "
@@ -107,6 +165,8 @@ def main() -> int:
                     help="wait for a running process to finish first")
     args = ap.parse_args()
 
+    # Both files are read and checked once, before anything runs.
+    base = config_mod.load(BASE / "config.toml")
     jobs = load_jobs()
     if not jobs:
         print("No jobs in jobs.toml")
@@ -115,6 +175,7 @@ def main() -> int:
     print(f"{len(jobs)} jobs queued:\n")
     for i, j in enumerate(jobs, 1):
         print(f"  {i}. {j['name']:12s} manifest={manifest_name(j):18s} "
+              f"account={job_settings(j, base)['account']:12s} "
               f"({manifest_count(j)} entries so far)")
 
     if not args.apply:
@@ -122,10 +183,14 @@ def main() -> int:
         return 0
 
     if args.wait_for_pid:
+        if os.name == "nt":
+            # On Windows os.kill(pid, 0) terminates the process instead of
+            # probing it.
+            print("--wait-for-pid is not supported on Windows")
+            return 1
         print(f"\nWaiting for pid {args.wait_for_pid} to finish...", flush=True)
         while True:
             try:
-                import os
                 os.kill(args.wait_for_pid, 0)
             except OSError:
                 break
@@ -136,15 +201,18 @@ def main() -> int:
     results = []
 
     for i, job in enumerate(jobs, 1):
-        code = run_job(job, i, len(jobs))
+        code = run_job(job, i, len(jobs), base)
         results.append((job["name"], code, manifest_count(job)))
 
-        if code != 0:
+        if code == EXIT_PARTIAL:
+            print(f"\n  {job['name']}: finished with failed items; they retry on the "
+                  "next run. Continuing the queue.", flush=True)
+        elif code != 0:
             print("\n" + "!" * 70)
             print(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} "
                   f"exited {code}.")
-            print("  A non-zero exit means the circuit breaker tripped, which")
-            print("  is almost always systemic — credentials, quota, network.")
+            print("  The run could not start or stopped early, which is")
+            print("  almost always systemic — credentials, quota, network.")
             print("  Continuing would repeat the same failure across every")
             print("  remaining playlist. Fix the cause, then re-run: each")
             print("  manifest resumes where it stopped.")
@@ -154,14 +222,17 @@ def main() -> int:
     print("\n" + "=" * 70)
     print(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
     for name, code, count in results:
-        status = "ok" if code == 0 else f"STOPPED (exit {code})"
+        status = ("ok" if code == 0 else "finished with failures" if code == EXIT_PARTIAL
+                  else f"STOPPED (exit {code})")
         print(f"  {name:12s} {count:6d} entries   {status}")
     remaining = [j["name"] for j in jobs[len(results):]]
     if remaining:
         print(f"  not started: {', '.join(remaining)}")
     print("=" * 70)
 
-    return 0 if all(c == 0 for _, c, _ in results) else 2
+    if remaining or any(c not in (0, EXIT_PARTIAL) for _, c, _ in results):
+        return 2
+    return EXIT_PARTIAL if any(c == EXIT_PARTIAL for _, c, _ in results) else 0
 
 
 if __name__ == "__main__":

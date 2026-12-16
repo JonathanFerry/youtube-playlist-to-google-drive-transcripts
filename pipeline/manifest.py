@@ -5,18 +5,27 @@ One JSON file per destination folder. Written incrementally so an
 interrupted run resumes rather than restarting.
 
 Statuses:
-  completed    - transcript exists in Drive; drive_file_id is set
-  no_captions  - video has no captions; retried on later runs
-  unavailable  - private, deleted, or region-blocked; retried on later runs
-  failed       - unexpected error; retried on later runs
+  completed       - transcript exists in Drive; drive_file_id is set
+  format_pending  - the Google Doc exists (drive_file_id is set) but its
+                    typography has not been applied yet; the next run
+                    styles that same file rather than uploading again
+  no_captions     - video has no captions; retried on later runs
+  unavailable     - private, deleted, or region-blocked; retried on later runs
+  failed          - unexpected error; retried on later runs
 
 Only 'completed' suppresses reprocessing. Everything else is retryable,
 so a video that becomes available later is picked up automatically.
+
+Saving is atomic: the new state goes to a temporary file in the same
+directory, is flushed to disk, and replaces the old file in one step. If
+that fails, the last good manifest is left exactly as it was and the
+failure is raised, never reported as a successful save.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,9 +37,14 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 COMPLETED = "completed"
+FORMAT_PENDING = "format_pending"
 NO_CAPTIONS = "no_captions"
 UNAVAILABLE = "unavailable"
 FAILED = "failed"
+
+
+class ManifestSaveError(Exception):
+    """The manifest could not be written. The previous copy is intact."""
 
 
 def _now() -> str:
@@ -76,8 +90,7 @@ class Manifest:
                 f"Manifest folder mismatch.\n"
                 f"  manifest.json targets : {stored_folder}\n"
                 f"  config.toml targets   : {folder_id}\n"
-                "Refusing to proceed. Use a separate manifest per folder, or "
-                "pass --migrate once the intent is deliberate."
+                "Refusing to proceed. Use a separate manifest per folder."
             )
         m.folder_id = stored_folder or folder_id
         m.created_at = data.get("created_at", m.created_at)
@@ -93,22 +106,25 @@ class Manifest:
             "entry_count": len(self.entries),
             "entries": {k: v.to_dict() for k, v in sorted(self.entries.items())},
         }
-        # Atomic rename where possible, but never fatal. Cloud-synced
-        # directories (iCloud manages ~/Documents) can move or evict a
-        # temp file between write and rename, and losing the whole run to
-        # a bookkeeping failure is far worse than a non-atomic write.
         data = json.dumps(payload, indent=2)
-        tmp = self.path.with_suffix(".json.tmp")
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
-            tmp.write_text(data)
-            tmp.replace(self.path)
-        except (FileNotFoundError, OSError):
+            tmp.write_text(data, encoding="utf-8")
+            fd = os.open(tmp, os.O_RDONLY)
             try:
-                self.path.write_text(data)
-            except OSError as exc:
-                # Disk full, permissions, a vanished directory. A TypeError
-                # from unserialisable state is a bug and must not be silenced.
-                print(f"  WARNING: manifest save failed ({exc}); continuing")
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            # Disk full, permissions, a vanished directory. The old file is
+            # untouched; whoever called save() decides what to do next. A
+            # TypeError from unserialisable state is a bug and is not caught.
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise ManifestSaveError(f"could not save {self.path.name}: {exc}") from exc
 
     def is_done(self, video_id: str) -> bool:
         e = self.entries.get(video_id)
@@ -119,6 +135,9 @@ class Manifest:
 
     def record(self, entry: Entry) -> None:
         entry.processed_at = entry.processed_at or _now()
+        previous = self.entries.get(entry.video_id)
+        if previous is not None and not entry.last_seen_in_playlist:
+            entry.last_seen_in_playlist = previous.last_seen_in_playlist
         self.entries[entry.video_id] = entry
 
     def mark_seen(self, video_ids: list[str]) -> None:

@@ -1,11 +1,16 @@
 """
 config.py - load and validate config.toml.
+
+A configuration mistake must stop the run before any credential is
+chosen or any file is written. A quoted "false" is a string, not a
+boolean, and a broken file is not an empty one, so both are errors
+rather than something to guess around.
 """
 
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 # Anchored to the repository, not to a fixed home directory path.
@@ -14,6 +19,9 @@ from pathlib import Path
 # evicted a temp file mid-write and ended an eight-hour run.
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_DIR / "config.toml"
+
+FORMATS = ("txt", "md", "gdoc")
+MAX_RATE_PER_MINUTE = 600
 
 
 @dataclass
@@ -26,40 +34,101 @@ class Config:
     delete_removed: bool
     sync_renames: bool
     rate_limit_per_minute: int
+    # Optional: the Google account email this profile must be signed in
+    # as. When set, a run refuses to write if the token belongs to anyone
+    # else. A profile name alone cannot prove which account it holds.
+    account_email: str = ""
 
 
-def load(path: Path = CONFIG_PATH) -> Config:
+def _fail(msg: str):
+    raise SystemExit(f"config.toml: {msg}")
+
+
+def _str(table: dict, key: str, where: str, default: str = "") -> str:
+    value = table.get(key, default)
+    if not isinstance(value, str):
+        _fail(f"{where}.{key} must be a string, got {value!r}")
+    return value.strip()
+
+
+def _bool(table: dict, key: str, where: str, default: bool) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        _fail(f'{where}.{key} must be true or false (unquoted), got {value!r}')
+    return value
+
+
+def _table(raw: dict, key: str) -> dict:
+    value = raw.get(key, {})
+    if not isinstance(value, dict):
+        _fail(f"[{key}] must be a table")
+    return value
+
+
+def read_toml(path: Path) -> dict:
+    """Parse a TOML file, or stop with a message naming the problem."""
+    try:
+        with path.open("rb") as fh:
+            return tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"{path.name} is not valid TOML: {exc}")
+
+
+def parse(raw: dict) -> Config:
+    """Validate an already-parsed config table."""
+    auth = _table(raw, "auth")
+    src = _table(raw, "source")
+    dst = _table(raw, "destination")
+    beh = _table(raw, "behaviour")
+
+    rate = beh.get("rate_limit_per_minute", 20)
+    if isinstance(rate, bool) or not isinstance(rate, int) \
+            or not 1 <= rate <= MAX_RATE_PER_MINUTE:
+        _fail(f"behaviour.rate_limit_per_minute must be a whole number from 1 "
+              f"to {MAX_RATE_PER_MINUTE}, got {rate!r}")
+
+    cfg = Config(
+        playlist_url=_str(src, "playlist_url", "source"),
+        cookies_from_browser=_str(src, "cookies_from_browser", "source"),
+        folder_id=_str(dst, "folder_id", "destination"),
+        file_format=_str(dst, "file_format", "destination", "txt").lower(),
+        account=_str(auth, "account", "auth", "default") or "default",
+        account_email=_str(auth, "email", "auth").lower(),
+        delete_removed=_bool(beh, "delete_removed", "behaviour", False),
+        sync_renames=_bool(beh, "sync_renames", "behaviour", True),
+        rate_limit_per_minute=rate,
+    )
+    return validate(cfg)
+
+
+def validate(cfg: Config) -> Config:
+    if not cfg.playlist_url:
+        _fail("source.playlist_url is empty")
+    if not cfg.folder_id:
+        _fail("destination.folder_id is empty")
+    if cfg.file_format not in FORMATS:
+        _fail(f'destination.file_format is "{cfg.file_format}"; '
+              'expected "txt", "md" or "gdoc"')
+    if cfg.delete_removed:
+        # Never implemented, deliberately: a video pulled from YouTube
+        # makes its transcript the only surviving copy.
+        _fail("behaviour.delete_removed = true is not supported; "
+              "removed videos always keep their transcripts")
+    return cfg
+
+
+def load(path: Path = CONFIG_PATH, **overrides) -> Config:
+    """Load config.toml, then apply explicit overrides (for queue jobs).
+
+    Overrides never touch the file on disk: a job's settings live only in
+    the process that runs it.
+    """
     if not path.exists():
         raise SystemExit(
             f"Missing {path}\nCopy config.example.toml to config.toml and edit it."
         )
-
-    with path.open("rb") as fh:
-        raw = tomllib.load(fh)
-
-    src = raw.get("source", {})
-    dst = raw.get("destination", {})
-    beh = raw.get("behaviour", {})
-
-    cfg = Config(
-        playlist_url=src.get("playlist_url", "").strip(),
-        cookies_from_browser=src.get("cookies_from_browser", "").strip(),
-        folder_id=dst.get("folder_id", "").strip(),
-        file_format=dst.get("file_format", "txt").strip().lower(),
-        account=raw.get("auth", {}).get("account", "default").strip(),
-        delete_removed=bool(beh.get("delete_removed", False)),
-        sync_renames=bool(beh.get("sync_renames", True)),
-        rate_limit_per_minute=int(beh.get("rate_limit_per_minute", 20)),
-    )
-
-    if not cfg.playlist_url:
-        raise SystemExit("config.toml: source.playlist_url is empty")
-    if not cfg.folder_id:
-        raise SystemExit("config.toml: destination.folder_id is empty")
-    if cfg.file_format not in ("txt", "md", "gdoc"):
-        raise SystemExit(
-            f'config.toml: destination.file_format is "{cfg.file_format}"; '
-            'expected "txt", "md" or "gdoc"'
-        )
-
+    cfg = parse(read_toml(path))
+    given = {k: v for k, v in overrides.items() if v not in (None, "")}
+    if given:
+        cfg = validate(replace(cfg, **given))
     return cfg

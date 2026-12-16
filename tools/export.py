@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
 """
-export.py - pull transcripts out of Drive as plain text.
+export.py - copy transcripts out of Drive to a local folder.
 
-Google Docs export to text/plain natively, so this fetches exactly what
-the pipeline uploaded. Downloading a .docx and converting it back would
-round-trip through a zipped XML format nobody in this chain wants, and
-risks style metadata bleeding into the text.
+Each file is read the way it is stored: a .txt or .md file is downloaded
+as it is, a Google Doc is exported to text/plain (never .docx, whose
+zipped XML would only have to be converted back). Markdown files keep
+.md; everything else is written as .txt.
 
-Idempotent: a file already present and non-empty is skipped, so an
-interrupted export resumes rather than restarting.
+Names come from titles. Two videos can share a title, so every title
+used by more than one video gets its video ID appended, decided up front
+so the names do not depend on the order of the manifest.
 
-    python tools/export.py --manifest playlist.json --out ./export
-    python tools/export.py --manifest playlist.json --out ./export --apply
+Resumable: a local file that already holds this video's transcript (its
+header names the same video ID) is skipped. A local file with the same
+name but a different video, or none, is never overwritten: it is listed
+as a conflict. Files are written to a temporary name and renamed into
+place, so an interrupted export never leaves a partial file.
+
+Exit status: 0 done, 1 something failed or conflicted.
+
+    python -m tools.export --manifest playlist.json --out ./export
+    python -m tools.export --manifest playlist.json --out ./export --apply
 """
 
 from __future__ import annotations
@@ -23,10 +32,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import json
+import os
 import re
 import time
+from collections import Counter
 
+from pipeline import format as fmt
 from pipeline.auth import drive_service
+from pipeline.drive import MD_MIMES, read_text
 from pipeline.resilience import with_retry
 
 BASE = Path(__file__).resolve().parent.parent
@@ -35,42 +48,51 @@ BASE = Path(__file__).resolve().parent.parent
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
-def safe_filename(title: str, video_id: str, seen: set[str]) -> str:
-    """A filesystem-safe name that stays unique.
-
-    Two videos can share a title, so a collision appends the video ID
-    rather than letting the second export overwrite the first.
-    """
+def safe_filename(title: str, video_id: str, shared: bool, ext: str = ".txt") -> str:
+    """A filesystem-safe name; titles used by several videos get the ID."""
     name = ILLEGAL.sub("", title).strip().rstrip(".")
     name = re.sub(r"\s+", " ", name)[:150] or video_id
-
-    candidate = f"{name}.txt"
-    if candidate.lower() in seen:
-        candidate = f"{name} [{video_id}].txt"
-    seen.add(candidate.lower())
-    return candidate
+    return f"{name} [{video_id}]{ext}" if shared else f"{name}{ext}"
 
 
-def export_one(drive, file_id: str) -> str:
-    """Fetch a Google Doc as plain text."""
-    data = with_retry(
-        lambda: drive.files().export(fileId=file_id, mimeType="text/plain").execute(),
-        label="export",
-    )
-    text = data.decode("utf-8") if isinstance(data, bytes) else str(data)
+def plan_names(entries: list[dict]) -> dict[str, str]:
+    """video_id -> base filename (no extension), stable across runs."""
+    plain = {e["video_id"]: safe_filename(e.get("title", ""), e["video_id"], False, "")
+             for e in entries}
+    uses = Counter(name.lower() for name in plain.values())
+    return {e["video_id"]: safe_filename(e.get("title", ""), e["video_id"],
+                                         uses[plain[e["video_id"]].lower()] > 1, "")
+            for e in entries}
 
-    # Drive prepends a UTF-8 BOM to text exports. Invisible in a word
-    # processor, but for machine ingestion it is a stray leading character
-    # on every file and it corrupts the first header field for anything
-    # that parses one.
-    text = text.lstrip("\ufeff")
 
-    # Drive also uses CRLF line endings on export.
-    return text.replace("\r\n", "\n")
+def export_one(drive, file_id: str) -> tuple[str, str]:
+    """(text, extension) for a stored transcript, read by its real type."""
+    meta = with_retry(lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(),
+                      label="meta")
+    mime = meta.get("mimeType", "")
+    # read_text strips the BOM Drive prepends to exports and its CRLFs.
+    return read_text(drive, file_id, mime), (".md" if mime in MD_MIMES else ".txt")
+
+
+def local_video_id(path: Path) -> str:
+    try:
+        return fmt.parse_header(path.read_text(encoding="utf-8")).get("Video ID", "")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def write_atomically(target: Path, text: str) -> None:
+    tmp = target.with_name(f".{target.name}.part")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")
@@ -96,10 +118,10 @@ def main() -> int:
         print("  nothing to export")
         return 0
 
+    names = plan_names(done)
     if not args.apply:
-        seen: set[str] = set()
         for e in done[:5]:
-            print(f"    {safe_filename(e.get('title', ''), e['video_id'], seen)}")
+            print(f"    {names[e['video_id']]}.txt / .md")
         if len(done) > 5:
             print(f"    ... and {len(done) - 5} more")
         print("\nDry run — nothing written. Re-run with --apply.")
@@ -109,25 +131,33 @@ def main() -> int:
     drive = drive_service()
     delay = 60.0 / max(args.rate, 1)
 
-    seen, written, skipped, failed = set(), 0, 0, []
+    written, skipped, failed = 0, 0, []
 
     for i, entry in enumerate(done, 1):
-        name = safe_filename(entry.get("title", ""), entry["video_id"], seen)
-        target = out_dir / name
+        vid = entry["video_id"]
+        stem = names[vid]
 
-        # Idempotent: an interrupted export resumes rather than restarting.
-        if target.exists() and target.stat().st_size > 0:
+        # Resume: a file already holding this video's transcript is kept.
+        existing = [out_dir / f"{stem}{ext}" for ext in (".txt", ".md")]
+        if any(p.exists() and local_video_id(p) == vid for p in existing):
             skipped += 1
             continue
 
         try:
-            target.write_text(export_one(drive, entry["drive_file_id"]),
-                              encoding="utf-8")
+            text, ext = export_one(drive, entry["drive_file_id"])
+            target = out_dir / f"{stem}{ext}"
+            got = fmt.parse_header(text).get("Video ID", "")
+            if got and got != vid:
+                raise ValueError(f"Drive file holds video {got}, manifest says {vid}")
+            if target.exists():
+                raise FileExistsError(f"{target.name} exists and is not this video's "
+                                      "transcript; left untouched")
+            write_atomically(target, text)
             written += 1
         except Exception as exc:
             # Broad on purpose: one unexportable document must not end a
             # run of thousands. The failure is listed in the summary.
-            failed.append((name, str(exc)[:70]))
+            failed.append((stem, str(exc)[:90]))
 
         if i % 100 == 0:
             print(f"  {i}/{len(done)}  written={written} skipped={skipped}",
@@ -142,10 +172,10 @@ def main() -> int:
     if len(failed) > 20:
         print(f"    ... and {len(failed) - 20} more")
 
-    total_bytes = sum(f.stat().st_size for f in out_dir.glob("*.txt"))
-    print(f"\n  {len(list(out_dir.glob('*.txt'))):,} files, "
-          f"{total_bytes / 1_048_576:.1f} MB in {out_dir}")
-    return 0
+    files = [f for f in out_dir.iterdir() if f.suffix in (".txt", ".md")]
+    total_bytes = sum(f.stat().st_size for f in files)
+    print(f"\n  {len(files):,} files, {total_bytes / 1_048_576:.1f} MB in {out_dir}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -4,7 +4,26 @@
 # named, which said more about the destinations than it should have.
 /*.json
 /*.json.tmp
+# Manifest saves write a hidden temp file next to the manifest.
+/.*.tmp
 config.toml
+
+# Private exports and reports produced by the documented commands
+/export/
+/report.md
+# Dedicated private state and review folders
+/.local-state/
+/private-reports/
+# Optional local secrets and cookies
+.env
+.env.*
+!.env.example
+cookies.txt
+cookies-*.txt
+# Local config backups
+/config.toml.bak
+/jobs.toml.bak
+/*.json.bak
 
 # Pipeline state (machine-local)
 
@@ -18,6 +37,8 @@ __pycache__/
 # Scratch
 new_batch/
 *.vtt
+# Synthetic caption fixtures for the tests are not real captions.
+!tests/data/*.vtt
 *.log
 inspect_unparsed.py
 

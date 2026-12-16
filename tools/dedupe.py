@@ -1,20 +1,32 @@
 #!/usr/bin/env python3
 """
-dedupe.py - remove duplicate transcripts from a Drive folder.
+dedupe.py - move verified duplicate transcripts in a Drive folder to Trash.
 
 Duplicates arise when two pipeline instances process the same playlist
 into the same folder concurrently. Each writes a complete transcript, so
-nothing is lost — the folder just holds two copies of everything.
+the folder ends up holding two copies of the same video.
 
-Keeps the copy the manifest references, because that is the one the
-pipeline will recognise on future runs. Where the manifest references
-neither, keeps the oldest.
+A title cannot identify a video: two different interviews can share one.
+So a file is only proposed for Trash when ALL of these hold:
 
-Duplicates are moved to TRASH, not deleted. Drive holds trash for 30
-days, so a mistake here is recoverable; a permanent delete would not be.
+  - the manifest belongs to this folder;
+  - the file is NOT referenced by the manifest (every tracked file is
+    protected, whatever its name);
+  - its header names a video ID that the manifest tracks, under the same
+    filename as the tracked copy;
+  - its body is identical to the tracked copy's body (an edited copy is
+    left for review, not trashed);
+  - at apply time it is still in the folder, untrashed and unmodified
+    since the preview, and the tracked copy still exists.
 
-    python dedupe.py --manifest playlist.json --folder-id XXX
-    python dedupe.py --manifest playlist.json --folder-id XXX --apply
+Everything else is listed for review and left alone. Files are moved to
+Trash, never deleted: Drive keeps trash for 30 days.
+
+    python -m tools.dedupe --manifest playlist.json --folder-id XXX
+    python -m tools.dedupe --manifest playlist.json --folder-id XXX --apply
+
+Exit status: 0 done (or nothing to do), 1 a read or trash failed,
+2 refused to start (missing or mismatched manifest).
 """
 
 
@@ -27,78 +39,160 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import json
-import sys
 from collections import defaultdict
-from pathlib import Path
 
+from pipeline import auth
+from pipeline import format as fmt
 from pipeline.auth import drive_service
-from pipeline.drive import list_docs
+from pipeline.drive import list_docs, read_text
+from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
 
 BASE = Path(__file__).resolve().parent.parent
 
 
-def choose_keeper(group: list[dict], known: set[str]) -> dict:
-    """Which copy to keep.
+def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
+    """drive_file_id -> video_id for every tracked file.
 
-    The manifest's copy wins: it is the one the pipeline will recognise,
-    so keeping any other would leave the manifest pointing at a trashed
-    file and trigger a reprocess on the next run. Failing that, oldest.
+    Raises SystemExit(2) unless the manifest exists and belongs to this
+    folder. A manifest for another folder would protect the wrong files.
     """
-    for doc in group:
-        if doc["id"] in known:
-            return doc
-    return min(group, key=lambda d: d.get("createdTime", ""))
-
-
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", required=True)
-    ap.add_argument("--folder-id", required=True)
-    ap.add_argument("--apply", action="store_true", help="actually trash")
-    ap.add_argument("--show", type=int, default=8, help="examples to print")
-    args = ap.parse_args()
-
-    manifest_path = BASE / args.manifest
     if not manifest_path.exists():
         print(f"missing manifest: {manifest_path}")
-        return 1
-    data = json.loads(manifest_path.read_text())
-    known = {e.get("drive_file_id") for e in data.get("entries", {}).values()
-             if e.get("drive_file_id")}
+        raise SystemExit(2)
+    try:
+        data = json.loads(manifest_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"unreadable manifest {manifest_path}: {exc}")
+        raise SystemExit(2)
+    stored = data.get("folder_id", "")
+    if stored != folder_id:
+        print("REFUSING: the manifest does not belong to this folder.\n"
+              f"  manifest folder : {stored or '(none recorded)'}\n"
+              f"  --folder-id     : {folder_id}")
+        raise SystemExit(2)
+    return {e["drive_file_id"]: vid
+            for vid, e in data.get("entries", {}).items()
+            if e.get("drive_file_id")}
 
-    drive = drive_service()
-    docs = list_docs(drive, args.folder_id)
+
+def plan(drive, docs: list[dict], tracked: dict[str, str]):
+    """Return (to_trash, review). Reads only; changes nothing.
+
+    to_trash: list of (doc, keeper_doc) pairs, each a verified copy.
+    review:   list of (doc, reason) pairs left alone.
+    """
+    by_id = {d["id"]: d for d in docs}
+    keeper_for_video = {vid: by_id[fid] for fid, vid in tracked.items() if fid in by_id}
 
     by_name: dict[str, list[dict]] = defaultdict(list)
-    for doc in docs:
-        by_name[doc["name"]].append(doc)
+    for d in docs:
+        by_name[d["name"]].append(d)
 
-    to_trash: list[dict] = []
-    orphan_keeps = 0
+    texts: dict[str, tuple[dict, str] | None] = {}
+
+    def body_of(doc):
+        if doc["id"] not in texts:
+            try:
+                texts[doc["id"]] = fmt.split_document(
+                    read_text(drive, doc["id"], doc.get("mimeType", "")))
+            except Exception as exc:
+                print(f"  could not read {doc['name'][:50]}: {str(exc)[:70]}")
+                texts[doc["id"]] = None
+        return texts[doc["id"]]
+
+    to_trash, review = [], []
     for name, group in by_name.items():
         if len(group) < 2:
             continue
-        keeper = choose_keeper(group, known)
-        if keeper["id"] not in known:
-            orphan_keeps += 1
-        to_trash.extend(d for d in group if d["id"] != keeper["id"])
+        for doc in group:
+            if doc["id"] in tracked:
+                continue                       # tracked files are never candidates
+            parsed = body_of(doc)
+            if parsed is None:
+                review.append((doc, "could not be read"))
+                continue
+            fields, body = parsed
+            vid = fields.get("Video ID", "")
+            keeper = keeper_for_video.get(vid)
+            if not vid:
+                review.append((doc, "no video ID in its header"))
+            elif keeper is None:
+                review.append((doc, f"video {vid} has no tracked copy in this folder"))
+            elif keeper["name"] != doc["name"] or keeper.get("mimeType") != doc.get("mimeType"):
+                review.append((doc, f"tracked copy of {vid} has another name or format"))
+            else:
+                kept = body_of(keeper)
+                if kept is None:
+                    review.append((doc, "tracked copy could not be read"))
+                elif kept[0].get("Video ID") != vid or kept[1] != body:
+                    review.append((doc, "differs from the tracked copy (may hold edits)"))
+                else:
+                    to_trash.append((doc, keeper))
+    return to_trash, review
+
+
+def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
+    """Re-check a planned trash at apply time. Returns '' or the reason not to."""
+    fields = "parents,trashed,modifiedTime"
+    now = drive.files().get(fileId=doc["id"], fields=fields).execute()
+    if now.get("trashed") or folder_id not in now.get("parents", []):
+        return "no longer in the folder"
+    if doc.get("modifiedTime") and now.get("modifiedTime") != doc["modifiedTime"]:
+        return "changed since the preview"
+    kept = drive.files().get(fileId=keeper["id"], fields=fields).execute()
+    if kept.get("trashed") or folder_id not in kept.get("parents", []):
+        return "the tracked copy is no longer in the folder"
+    return ""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--manifest", required=True)
+    ap.add_argument("--folder-id", required=True)
+    ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
+    ap.add_argument("--show", type=int, default=8, help="examples to print")
+    ap.add_argument("--account", help="account profile to act as (default: config.toml)")
+    args = ap.parse_args()
+    if args.account:
+        auth.set_profile(args.account)
+
+    try:
+        tracked = load_tracked(BASE / args.manifest, args.folder_id)
+    except SystemExit as exc:
+        return int(exc.code or 2)
+
+    if args.apply:
+        return run_locked(args.folder_id, f"dedupe {args.manifest}",
+                          lambda: _dedupe(args, tracked))
+    return _dedupe(args, tracked)
+
+
+def _dedupe(args, tracked) -> int:
+    drive = drive_service()
+    docs = list_docs(drive, args.folder_id)
+    to_trash, review = plan(drive, docs, tracked)
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {args.manifest}")
-    print(f"  documents in Drive : {len(docs)}")
-    print(f"  unique titles      : {len(by_name)}")
-    print(f"  duplicates to trash: {len(to_trash)}")
-    print(f"  manifest file ids  : {len(known)}")
-    if orphan_keeps:
-        print(f"  kept oldest copy where the manifest referenced neither: {orphan_keeps}")
+    print(f"  documents in Drive     : {len(docs)}")
+    print(f"  tracked by manifest    : {len(tracked)} (never trashed)")
+    print(f"  verified copies        : {len(to_trash)}")
+    print(f"  left for review        : {len(review)}")
+
+    if review:
+        print("\n  left alone, for review:")
+        for doc, why in review[: max(args.show, 0) or len(review)]:
+            print(f"    {doc['name'][:50]}  ({why})")
+        if args.show and len(review) > args.show:
+            print(f"    ... and {len(review) - args.show} more")
 
     if not to_trash:
-        print("\n  nothing to do")
+        print("\n  nothing to trash")
         return 0
 
-    print("\n  examples:")
-    for doc in to_trash[: args.show]:
-        print(f"    {doc.get('createdTime','?')}  {doc['name'][:52]}")
+    print("\n  verified copies of a tracked transcript:")
+    for doc, keeper in to_trash[: args.show]:
+        print(f"    {doc['name'][:50]}  (keeps {keeper['id']})")
     if len(to_trash) > args.show:
         print(f"    ... and {len(to_trash) - args.show} more")
 
@@ -107,9 +201,14 @@ def main() -> int:
         return 0
 
     print()
-    done = 0
-    for doc in to_trash:
+    done, failed, skipped = 0, 0, 0
+    for doc, keeper in to_trash:
         try:
+            why = still_safe(drive, doc, keeper, args.folder_id)
+            if why:
+                skipped += 1
+                print(f"  SKIPPED {doc['name'][:40]}: {why}")
+                continue
             with_retry(lambda: drive.files().update(
                 fileId=doc["id"], body={"trashed": True}).execute(),
                 label="trash")
@@ -117,11 +216,14 @@ def main() -> int:
             if done % 100 == 0:
                 print(f"  trashed {done}/{len(to_trash)}", flush=True)
         except Exception as exc:
+            failed += 1
             print(f"  FAILED {doc['name'][:40]}: {str(exc)[:70]}")
 
-    print(f"\n  trashed {done} of {len(to_trash)}")
+    print(f"\n  trashed {done} of {len(to_trash)}"
+          + (f", skipped {skipped}" if skipped else "")
+          + (f", FAILED {failed}" if failed else ""))
     print("  Recoverable from Drive trash for 30 days.")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

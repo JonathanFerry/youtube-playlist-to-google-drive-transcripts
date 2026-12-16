@@ -41,6 +41,18 @@ class RateLimited(Exception):
     """
 
 
+class FetchFailed(RuntimeError):
+    """yt-dlp failed for a reason that says nothing about the video:
+    a network error, a timeout, an unrecognised message. Retryable, and
+    counted by the circuit breaker, unlike Unavailable."""
+
+
+class PlaylistIncomplete(RuntimeError):
+    """The playlist listing did not finish. A partial list must never be
+    treated as the playlist: everything missing from it would look
+    removed."""
+
+
 RATE_LIMIT_MARKERS = (
     "http error 429",
     "too many requests",
@@ -72,7 +84,10 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     cmd = _base_cmd(cookies_browser) + [
         "--flat-playlist", "--print", "%(id)s\t%(title)s", url,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s")
 
     videos = []
     for line in proc.stdout.splitlines():
@@ -80,6 +95,12 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
             vid, title = line.split("\t", 1)
             videos.append(Video(vid.strip(), title.strip()))
 
+    if proc.returncode != 0 and videos:
+        raise PlaylistIncomplete(
+            f"yt-dlp exited {proc.returncode} after listing {len(videos)} videos; "
+            "the list may be incomplete, so nothing was changed.\n"
+            + proc.stderr.strip()[-400:]
+        )
     if not videos:
         raise Unavailable(
             "Playlist returned no videos. Check the URL is correct and the "
@@ -104,24 +125,40 @@ def unique(videos: list[Video]) -> tuple[list[Video], int]:
     return out, len(videos) - len(out)
 
 
+# Messages that are about the video itself. Anything else is treated as a
+# failure of the fetch, not a fact about the video.
+PERMANENT_MARKERS = (
+    ("private video", "private video"),
+    ("video is private", "private video"),
+    ("video unavailable", "deleted or removed"),
+    ("has been removed", "deleted or removed"),
+    ("account associated with this video has been terminated", "deleted or removed"),
+    ("this video is no longer available", "deleted or removed"),
+    ("confirm your age", "age-restricted"),
+    ("not available in your country", "region-blocked"),
+    ("members-only", "members only"),
+    ("join this channel", "members only"),
+)
+
+
 def _why(stderr: str) -> str:
+    """The permanent reason in a yt-dlp error, or '' if there is none."""
     low = stderr.lower()
-    if "private" in low:
-        return "private video"
-    if "unavailable" in low or "removed" in low or "terminated" in low:
-        return "deleted or removed"
-    if "age" in low and "confirm" in low:
-        return "age-restricted"
-    first = stderr.strip().splitlines()
-    return first[-1][:160] if first else "unavailable"
+    for marker, reason in PERMANENT_MARKERS:
+        if marker in low:
+            return reason
+    return ""
 
 
 def captions(video_id: str, cookies_browser: str = "") -> str:
     """Return the raw English VTT for a video.
 
-    Prefers manual captions over auto-generated when both exist. Raises
-    NoCaptions if neither is available, which is a normal outcome rather
-    than an error - roughly 5% of videos.
+    Requests the en-orig, en-US and en tracks (see below) and returns the
+    "en" track when it arrived, else the first that did. The suffix alone
+    does not prove a track was written by a person. Raises NoCaptions when
+    yt-dlp succeeds but no English track exists, Unavailable when YouTube
+    says the video itself is gone or restricted, RateLimited when it is
+    throttling, and FetchFailed for anything else.
     """
     url = f"https://www.youtube.com/watch?v={video_id}"
 
@@ -141,14 +178,21 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             "-o", str(tmpdir / "%(id)s"),
             url,
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s")
 
         files = sorted(tmpdir.glob("*.vtt"))
         if not files:
             if _is_rate_limited(proc.stderr):
                 raise RateLimited("YouTube is throttling caption requests")
             if proc.returncode != 0:
-                raise Unavailable(_why(proc.stderr))
+                reason = _why(proc.stderr)
+                if reason:
+                    raise Unavailable(reason)
+                last = proc.stderr.strip().splitlines()
+                raise FetchFailed(last[-1][:160] if last else f"yt-dlp exited {proc.returncode}")
             raise NoCaptions("no English caption track")
 
         # "en" is the manual track when one exists, so it wins when it

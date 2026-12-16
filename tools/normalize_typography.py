@@ -9,9 +9,15 @@ applies the default NORMAL_TEXT style, which carries 1.15 line spacing and
 space after each paragraph. Those survive a font change, which is why
 manually reformatted documents end up loosely spaced.
 
-    python normalize_typography.py                    # dry run
-    python normalize_typography.py --apply
-    python normalize_typography.py --folder-id XXX
+Only Google Docs have typography. Plain-text and Markdown files in the
+folder are counted and left alone.
+
+    python -m tools.normalize_typography                    # dry run
+    python -m tools.normalize_typography --apply
+    python -m tools.normalize_typography --folder-id XXX
+
+Exit status: 0 done, 1 a document could not be checked or styled,
+3 another run holds the folder.
 """
 
 
@@ -29,7 +35,8 @@ from pipeline import config as config_mod
 from pipeline import drive as drive_mod
 from pipeline import format as fmt
 from pipeline.auth import drive_service, docs_service
-from pipeline.drive import list_docs
+from pipeline.drive import list_docs, DOC_MIME
+from pipeline.lock import run_locked
 
 
 def audit(docs_api, file_id: str) -> list[str]:
@@ -78,13 +85,20 @@ def audit(docs_api, file_id: str) -> list[str]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Apply the house typography to Google Docs.")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--folder-id", default="")
     args = ap.parse_args()
 
     cfg = config_mod.load()
     folder_id = args.folder_id or cfg.folder_id
+    if args.apply:
+        return run_locked(folder_id, "normalize_typography",
+                          lambda: _normalize(args, folder_id))
+    return _normalize(args, folder_id)
+
+
+def _normalize(args, folder_id) -> int:
     drive, docs_api = drive_service(), docs_service()
 
     name = drive.files().get(fileId=folder_id, fields="name").execute()["name"]
@@ -92,8 +106,9 @@ def main() -> int:
     print(f"  target: {fmt.FONT_FAMILY} {fmt.FONT_SIZE_PT}pt, "
           f"single spacing, no paragraph spacing\n")
 
-    files = list_docs(drive, folder_id)
-    print(f"{len(files)} documents\n")
+    listed = list_docs(drive, folder_id)
+    files = [f for f in listed if f.get("mimeType") == DOC_MIME]
+    print(f"{len(files)} Google Docs ({len(listed) - len(files)} text/Markdown files left alone)\n")
 
     changed, already, failed = 0, 0, []
 
@@ -122,7 +137,7 @@ def main() -> int:
 
     if not args.apply and changed:
         print("\nDry run — nothing written. Re-run with --apply.")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -27,20 +27,27 @@ import time
 
 from pipeline.auth import drive_service, docs_service
 from pipeline import format as fmt
-from pipeline.drive import list_docs, read_header
+from pipeline.drive import DOC_MIME, MD_MIMES, list_docs, read_header
+from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
 
 
 
-def wanted_name(header: str, current: str) -> str | None:
-    """The filename this file should have, or None if it cannot be told."""
+def wanted_name(header: str, current: str, mime: str = "") -> str | None:
+    """The filename this file should have, or None if it cannot be told.
+
+    The extension follows the file's stored type: a Google Doc has none,
+    Markdown keeps .md, plain text keeps .txt.
+    """
     title = fmt.parse_header(header).get("Title", "").strip()
     if not title:
         return None
     # Drive accepts everything except a forward slash, which it treats as
     # a path separator. Nothing else needs stripping.
     title = title.replace("/", "-")
-    ext = ".md" if current.endswith(".md") else ".txt"
+    if mime == DOC_MIME:
+        return title
+    ext = ".md" if mime in MD_MIMES or (not mime and current.endswith(".md")) else ".txt"
     return title if title.endswith(ext) else f"{title}{ext}"
 
 
@@ -54,13 +61,18 @@ def rename(drive, file_id: str, name: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Rename files to the titles in their headers.")
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--show", type=int, default=10)
     ap.add_argument("--rate", type=int, default=60, help="renames per minute")
     args = ap.parse_args()
+    if args.apply:
+        return run_locked(args.folder_id, "rename_to_titles", lambda: _rename_all(args))
+    return _rename_all(args)
 
+
+def _rename_all(args) -> int:
     drive, docs_api = drive_service(), docs_service()
 
     meta = with_retry(lambda: drive.files().get(
@@ -91,7 +103,7 @@ def main() -> int:
             unreadable.append((f["name"], str(exc)[:60]))
             continue
 
-        want = wanted_name(head, f["name"])
+        want = wanted_name(head, f["name"], f.get("mimeType", ""))
         if not want:
             unreadable.append((f["name"], "no Title line in header"))
             continue
@@ -103,7 +115,8 @@ def main() -> int:
             vid = fmt.parse_header(head).get("Video ID", "")
             if vid:
                 stem, dot, ext = want.rpartition(".")
-                want = f"{stem} [{vid}].{ext}"
+                want = f"{stem} [{vid}].{ext}" if dot and f.get("mimeType") != DOC_MIME \
+                    else f"{want} [{vid}]"
         seen[key] = True
 
         if want == f["name"]:
@@ -151,7 +164,7 @@ def main() -> int:
     print(f"  failed  : {len(failed)}")
     for old, why in failed[:10]:
         print(f"    - {old[:50]} ({why})")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

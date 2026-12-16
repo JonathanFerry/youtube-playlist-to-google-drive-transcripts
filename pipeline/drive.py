@@ -10,10 +10,31 @@ by format.build_document, so the header format lives in exactly one place.
 from __future__ import annotations
 
 import io
+import time
 
 from googleapiclient.http import MediaIoBaseUpload
 
-from pipeline.resilience import with_retry
+from pipeline.resilience import with_retry, is_transient
+
+# Every file this tool creates carries its video ID as a private app
+# property (visible only to this OAuth client). A create can commit on
+# Google's side and still fail on ours (a dropped connection, a 503 after
+# the write); the tag is how the next attempt finds that file instead of
+# making a second copy. Google does not offer pre-generated IDs for files
+# converted to Docs, so a stored tag is the portable choice.
+APP_VIDEO_KEY = "ytptVideoId"
+RECHECKS = 3          # listings to try before concluding a create did not land
+RECHECK_DELAY = 2.0
+CREATE_ATTEMPTS = 3
+
+
+def _maybe_committed(exc: Exception) -> bool:
+    return is_transient(exc) or isinstance(exc, (OSError, TimeoutError)) \
+        or getattr(exc, "status", 0) in (500, 502, 503, 504)
+
+
+class AmbiguousUpload(Exception):
+    """More than one app-created file claims the same video. Needs review."""
 
 DOC_MIME = "application/vnd.google-apps.document"
 
@@ -34,8 +55,18 @@ def file_name(title: str, file_format: str = "txt") -> str:
     return title if not ext or title.endswith(ext) else f"{title}{ext}"
 
 
+def find_uploaded(drive, folder_id: str, video_id: str) -> list[dict]:
+    """Files in the folder that this tool created for this video."""
+    q = (f"'{folder_id}' in parents and trashed = false and "
+         f"appProperties has {{ key='{APP_VIDEO_KEY}' and value='{video_id}' }}")
+    resp = with_retry(lambda: drive.files().list(
+        q=q, fields="files(id,name,mimeType)", pageSize=10).execute(), label="reconcile")
+    return resp.get("files", [])
+
+
 def upload_document(drive, folder_id: str, title: str, text: str,
-                    as_doc: bool = False, file_format: str = "") -> str:
+                    as_doc: bool = False, file_format: str = "",
+                    video_id: str = "") -> str:
     """Upload a transcript. Returns the new file ID.
 
     "txt" uploads plain text and leaves it as plain text, which is what a
@@ -45,28 +76,80 @@ def upload_document(drive, folder_id: str, title: str, text: str,
     "gdoc" converts to a Google Doc — readable in a browser and
     formattable, at the cost of exporting it back to text later.
 
+    With a video_id, a failed create is never blindly retried: the folder
+    is checked for a file already created for that video first. One match
+    is the file; several stop for review (AmbiguousUpload); none, after a
+    few rechecks, allows another attempt only for a transient error.
+
     as_doc=True is the older spelling of file_format="gdoc".
     """
     file_format = file_format or ("gdoc" if as_doc else "txt")
     name = file_name(title, file_format)
     mime = FORMATS[file_format][1]
 
-    def _do():
+    def _create():
         media = MediaIoBaseUpload(
             io.BytesIO(text.encode("utf-8")),
             mimetype=mime,
             resumable=False,
         )
         body = {"name": name, "parents": [folder_id]}
+        if video_id:
+            body["appProperties"] = {APP_VIDEO_KEY: video_id}
         if file_format == "gdoc":
             # Naming the Docs mime type on create is what triggers Drive's
             # conversion. Omitting it keeps the upload as uploaded.
             body["mimeType"] = DOC_MIME
         return drive.files().create(
             body=body, media_body=media, fields="id",
-        ).execute()
+        ).execute()["id"]
 
-    return with_retry(_do, label="upload")["id"]
+    if not video_id:
+        return with_retry(_create, label="upload")
+
+    for attempt in range(1, CREATE_ATTEMPTS + 1):
+        try:
+            return _create()
+        except Exception as exc:
+            # The create may have committed. Look before trying again. A
+            # transient or network error is the likely "committed but the
+            # reply was lost" case, so it gets delayed rechecks; anything
+            # else gets one look.
+            for check in range(RECHECKS if _maybe_committed(exc) else 1):
+                found = find_uploaded(drive, folder_id, video_id)
+                if len(found) == 1:
+                    print(f"        upload reported an error, but the file was "
+                          f"created; using it ({found[0]['id']})")
+                    return found[0]["id"]
+                if len(found) > 1:
+                    raise AmbiguousUpload(
+                        f"{len(found)} files already created for {video_id}; "
+                        "review the folder before retrying") from exc
+                if check < RECHECKS - 1:
+                    time.sleep(RECHECK_DELAY * (check + 1))
+            if not _maybe_committed(exc) or attempt == CREATE_ATTEMPTS:
+                raise
+            time.sleep(RECHECK_DELAY * attempt)
+    raise AssertionError("unreachable")
+
+
+def apply_typography(docs_api, file_id: str) -> None:
+    """Set the house typography (format.typography_requests) on a Doc.
+
+    The range runs from the first character to just before the body's
+    final newline, which the Docs API does not allow a style range to
+    include. Safe to repeat: it sets values rather than adding to them.
+    """
+    doc = with_retry(lambda: docs_api.documents().get(documentId=file_id).execute(),
+                     label="docs get")
+    content = doc.get("body", {}).get("content", [])
+    end = max((el.get("endIndex", 0) for el in content), default=0) - 1
+    if end <= 1:
+        return
+    from pipeline import format as fmt
+    with_retry(lambda: docs_api.documents().batchUpdate(
+        documentId=file_id, body={"requests": fmt.typography_requests(end)},
+    ).execute(), label="typography")
 
 
 def download_text(drive, file_id: str) -> str:
@@ -117,17 +200,30 @@ def rename(drive, file_id: str, new_title: str, as_doc: bool = False,
         fileId=file_id, body={"name": name}).execute(), label="rename")
 
 
-def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) -> None:
-    """Replace the header's Title: line to match a renamed document."""
+def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) -> bool:
+    """Replace the header's Title: line to match a renamed document.
+
+    Only the header line is changed. A find-and-replace over the whole
+    document would also rewrite the same words if they appear in the
+    transcript itself. Returns False, changing nothing, when the header
+    line is not there as expected (for example, edited by hand).
+    """
     if old_title == new_title:
-        return
-    docs_api.documents().batchUpdate(
-        documentId=file_id,
-        body={"requests": [{"replaceAllText": {
-            "containsText": {"text": f"Title: {old_title}", "matchCase": True},
-            "replaceText": f"Title: {new_title}",
-        }}]},
-    ).execute()
+        return True
+    doc = with_retry(lambda: docs_api.documents().get(documentId=file_id).execute(),
+                     label="docs get")
+    for el in doc.get("body", {}).get("content", [])[:8]:
+        runs = el.get("paragraph", {}).get("elements", [])
+        text = "".join(r.get("textRun", {}).get("content", "") for r in runs)
+        if text.rstrip("\n") == f"Title: {old_title}":
+            start = el["startIndex"] + len("Title: ")
+            end = el["endIndex"] - 1           # keep the paragraph's newline
+            requests = [{"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}},
+                        {"insertText": {"location": {"index": start}, "text": new_title}}]
+            with_retry(lambda: docs_api.documents().batchUpdate(
+                documentId=file_id, body={"requests": requests}).execute(), label="title")
+            return True
+    return False
 
 
 def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
@@ -136,7 +232,8 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
     Lived in two places before — bootstrap and dedupe each had a copy —
     which is one copy too many for a Drive operation.
     """
-    fields = "nextPageToken, files(id,name,mimeType" + (",createdTime" if with_created else "") + ")"
+    fields = ("nextPageToken, files(id,name,mimeType,modifiedTime,appProperties"
+              + (",createdTime" if with_created else "") + ")")
     docs, token = [], None
     while True:
         resp = with_retry(lambda: drive.files().list(
@@ -154,25 +251,32 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
             return docs
 
 
-def read_header(drive, docs_api, file_id: str, mime: str = "",
-                max_chars: int = 900) -> str:
-    """The leading text of a transcript, whichever format it is stored in.
+def read_text(drive, file_id: str, mime: str = "") -> str:
+    """The full text of a transcript, whichever format it is stored in.
 
-    A plain-text file is downloaded directly; a Google Doc has to be
-    exported. Callers should not have to know which they are holding.
+    A plain-text or Markdown file is a media download; a Google Doc has to
+    be exported. Using the wrong call fails (export of a .txt) or returns
+    the wrong thing, so every reader goes through here.
     """
     if not mime:
         mime = with_retry(
             lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(),
             label="meta")["mimeType"]
 
-    if mime == DOC_MIME:
-        raw = with_retry(
-            lambda: drive.files().export(fileId=file_id,
-                                         mimeType="text/plain").execute(),
-            label="export")
-    else:
-        return download_text(drive, file_id)[:max_chars]
+    if mime != DOC_MIME:
+        return download_text(drive, file_id)
 
+    raw = with_retry(
+        lambda: drive.files().export(fileId=file_id,
+                                     mimeType="text/plain").execute(),
+        label="export")
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-    return text.lstrip("\ufeff").replace("\r\n", "\n")[:max_chars]
+    return text.lstrip("\ufeff").replace("\r\n", "\n")
+
+
+def read_header(drive, docs_api, file_id: str, mime: str = "",
+                max_chars: int = 900) -> str:
+    """The leading text of a transcript, whichever format it is stored in.
+    max_chars=0 returns the whole text."""
+    text = read_text(drive, file_id, mime)
+    return text[:max_chars] if max_chars else text
