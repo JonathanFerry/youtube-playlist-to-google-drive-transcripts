@@ -80,6 +80,13 @@ class Sync(Base):
         self.assertIn("could not list the Drive folder", self.out.getvalue())
         self.assertEqual(self.drive.creates, 0)
 
+    def test_throttled_playlist_listing_stops_the_run(self):
+        for exc in (fetch.RateLimited("throttled"), fetch.FetchFailed("offline")):
+            with patch.object(run.fetch, "playlist", side_effect=exc):
+                result = run.sync(self.args, self.cfg("txt"), False)
+            self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(self.drive.creates, 0)
+
     def test_create_that_committed_before_failing_is_found(self):
         self.drive.fail_create_after_commit = 1
         self.assertEqual(run._run(self.args, self.cfg(), False), 0)

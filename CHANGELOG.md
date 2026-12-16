@@ -25,6 +25,10 @@ All notable changes to this project. Versions follow
 - A manifest written by a newer version (unknown keys) loads, and a
   truncated or corrupt manifest stops the run with its path instead of a
   traceback. Manifests now record `"schema": 1`.
+- A playlist listing that fails because YouTube is throttling or the
+  network is down is reported as such (exit 2) instead of "check the URL
+  … playlist is public". A wrong, private or deleted playlist is still
+  exit 1.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.

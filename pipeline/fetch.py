@@ -132,11 +132,29 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
             "the list may be incomplete, so nothing was changed.\n" + proc.stderr.strip()[-400:]
         )
     if not videos:
+        if _is_rate_limited(proc.stderr):
+            raise RateLimited("YouTube is throttling the playlist listing; try again later")
+        if proc.returncode != 0 and not _is_about_the_playlist(proc.stderr):
+            last = proc.stderr.strip().splitlines()
+            raise FetchFailed(
+                "could not list the playlist: "
+                + (last[-1][:200] if last else f"yt-dlp exited {proc.returncode}")
+            )
         raise Unavailable(
             "Playlist returned no videos. Check the URL is correct and the "
             "playlist is public or unlisted.\n" + proc.stderr.strip()[:400]
         )
     return videos
+
+
+# yt-dlp messages that mean the playlist itself cannot be read: a wrong
+# URL, or a private or deleted playlist.
+PLAYLIST_MARKERS = ("does not exist", "private", "unavailable", "not available", "unsupported url")
+
+
+def _is_about_the_playlist(stderr: str) -> bool:
+    low = stderr.lower()
+    return any(marker in low for marker in PLAYLIST_MARKERS)
 
 
 def unique(videos: list[Video]) -> tuple[list[Video], int]:

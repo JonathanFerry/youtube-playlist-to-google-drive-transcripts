@@ -188,8 +188,9 @@ Every command is a dry run until `--apply`.
 ### Exit status of `run.py`
 
 `0` done · `1` could not start (config, account, folder, or an
-incomplete playlist listing) · `2` stopped early (circuit breaker or
-quota) · `3` another run holds the folder · `4` finished, but some
+incomplete playlist listing) · `2` stopped early (circuit breaker,
+quota, or YouTube throttling or a network failure while listing the
+playlist) · `3` another run holds the folder · `4` finished, but some
 videos failed or still need formatting; the next run retries them ·
 `5` the manifest could not be saved, so the run stopped.
 

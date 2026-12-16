@@ -117,3 +117,25 @@ def test_missing_ytdlp_stops_with_install_instructions(monkeypatch):
             call()
         assert "yt-dlp was not found" in str(stop.value.code)
         assert "pipx install yt-dlp" in str(stop.value.code)
+
+
+def _listing(stderr, code=1):
+    import pytest
+
+    proc = NS(stdout="", returncode=code, stderr=stderr)
+    with patch.object(fetch.subprocess, "run", return_value=proc):
+        with pytest.raises(Exception) as raised:
+            real_playlist("https://www.youtube.com/playlist?list=PLx")
+    return raised.value
+
+
+def test_empty_listing_is_classified_by_its_cause():
+    throttled = _listing("ERROR: [youtube:tab] PLx: HTTP Error 429: Too Many Requests")
+    assert isinstance(throttled, fetch.RateLimited)
+    offline = _listing("ERROR: [youtube:tab] PLx: Unable to download webpage: timed out")
+    assert isinstance(offline, fetch.FetchFailed)
+    assert "timed out" in str(offline)
+    missing = _listing("ERROR: [youtube:tab] PLx: The playlist does not exist.")
+    assert isinstance(missing, fetch.Unavailable)
+    assert "Check the URL" in str(missing)
+    assert isinstance(_listing("", code=0), fetch.Unavailable)

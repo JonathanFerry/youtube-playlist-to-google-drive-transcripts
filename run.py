@@ -14,7 +14,8 @@ Exit status:
      deleted one, is a handled outcome, not a failure)
   1  could not start: configuration, account, folder, or an incomplete
      playlist listing
-  2  stopped early: the circuit breaker tripped or quota ran out
+  2  stopped early: the circuit breaker tripped, quota ran out, or the
+     playlist could not be listed because of throttling or the network
   3  another run holds this folder
   4  finished, but some videos failed, still need formatting, or could
      not be renamed; the next run retries them
@@ -311,6 +312,9 @@ def sync(args, cfg, dry) -> RunResult:
         # would report most videos as removed and rename nothing correctly.
         log.error(f"ERROR: {exc}")
         return RunResult(EXIT_START)
+    except (fetch.RateLimited, fetch.FetchFailed) as exc:
+        log.error(f"ERROR: {exc}")
+        return RunResult(EXIT_STOPPED)
 
     videos, repeats = fetch.unique(videos)
     log.info(
