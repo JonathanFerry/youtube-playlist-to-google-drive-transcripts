@@ -139,6 +139,7 @@ b2.record_failure("a"); b2.record_failure("b")
 b2.record_success(); b2.record_failure("c")
 check("a success resets the consecutive count", not b2.tripped)
 
+_saved_retry = (_res.MAX_ATTEMPTS, _res.BASE_DELAY)
 _res.MAX_ATTEMPTS, _res.BASE_DELAY = 2, 0.01
 calls = {"n": 0}
 def _always_429():
@@ -159,17 +160,23 @@ try:
 except HttpError:
     pass
 check("permanent errors are not retried", calls2["n"] == 1)
+_res.MAX_ATTEMPTS, _res.BASE_DELAY = _saved_retry
 
 
 # ---------------------------------------------------------------- lock
 # Two writers on one folder duplicate every document. This is the guard.
 
+import pipeline.lock as _lock_mod
 from pipeline.lock import FolderLock, AlreadyRunning, _lock_path
+
+# A private lock directory, so the test never touches (or deletes) a lock
+# held by a real run in this checkout.
+_lock_tmp = tempfile.TemporaryDirectory()
+_saved_lock_dir = _lock_mod.LOCK_DIR
+_lock_mod.LOCK_DIR = Path(_lock_tmp.name) / ".locks"
 
 _fid = "TESTFOLDER_UNITTEST"
 _lp = _lock_path(_fid)
-if _lp.exists():
-    _lp.unlink()
 
 with FolderLock(_fid, "job-a"):
     check("lock file created", _lp.exists())
@@ -195,6 +202,11 @@ try:
 except RuntimeError:
     pass
 check("lock released after an exception", not _lp.exists())
+_lock_mod.LOCK_DIR = _saved_lock_dir
+_lock_tmp.cleanup()
 
 print()
 print("FAILURES:", fails if fails else "none")
+# CI reads the exit status, not the printout. Without this a FAIL line
+# still left the build green.
+raise SystemExit(1 if fails else 0)
