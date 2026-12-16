@@ -8,6 +8,7 @@ import sys
 import unittest
 import unittest.mock
 from contextlib import redirect_stdout
+from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from tests.fakes import DOC_MIME
@@ -361,6 +362,30 @@ class Maintenance(Base):
             self.assertNotIn(self.cli(dedupe_all), (0, None))
             self.assertNotIn(self.cli(convert_to_markdown), (0, None))
         spawn.assert_not_called()
+
+    def test_jobs_are_read_the_same_way_everywhere(self):
+        # Values with stray spaces, which the queue accepts, must reach
+        # dedupe and conversion stripped.
+        jobs = self.root / "jobs.toml"
+        jobs.write_text(
+            f'[[job]]\nname = "One"\nfolder_id = " {FID} "\nplaylist_url = " {PLAYLIST}1 "\n'
+            'account = " "\nemail = " "\n',
+            encoding="utf-8",
+        )
+        self.manifest([], folder=FID, name="one.json")
+        with (
+            patch.object(dedupe_all, "JOBS_PATH", jobs),
+            patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn,
+        ):
+            self.assertEqual(self.cli(dedupe_all), 0)
+        cmd = spawn.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--folder-id") + 1], FID)
+        self.assertNotIn("--account", cmd)
+        self.assertEqual(cmd[cmd.index("--account-email") + 1], "")
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        with patch.object(config, "load", return_value=cfg):
+            self.assertEqual(self.cli(convert_to_markdown, "--job", "ONE"), 0)
+        self.assertIn("One: 0 .txt files", self.out.getvalue())
 
     def test_reports_read_configured_manifests_only(self):
         self.manifest([(A, "d1")], name="manifest.json")

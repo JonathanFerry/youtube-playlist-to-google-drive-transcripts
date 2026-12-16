@@ -156,9 +156,7 @@ def load_jobs() -> list[dict]:
     if not path.exists():
         cfg = config_mod.load()
         return [{"name": "manifest", "folder_id": cfg.folder_id, "playlist_url": cfg.playlist_url}]
-    jobs = config_mod.read_toml(path).get("job", [])
-    validate_jobs(jobs)
-    return jobs
+    return validate_jobs(config_mod.read_toml(path).get("job", []))
 
 
 def main() -> int:
@@ -174,7 +172,7 @@ def main() -> int:
 
     jobs = load_jobs()
     if args.job:
-        jobs = [j for j in jobs if j["name"] == args.job]
+        jobs = [j for j in jobs if j["name"].lower() == args.job.strip().lower()]
         if not jobs:
             print(f"no job named {args.job}")
             return 2
