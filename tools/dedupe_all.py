@@ -25,8 +25,8 @@ import argparse
 import subprocess
 
 from pipeline.config import read_toml
-
 from pipeline.paths import CONFIG_DIR
+from run_queue import validate_jobs
 
 BASE = Path(__file__).resolve().parent.parent   # code checkout
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
@@ -42,6 +42,7 @@ def main() -> int:
         return 1
 
     jobs = read_toml(JOBS_PATH).get("job", [])
+    validate_jobs(jobs)
     if not jobs:
         print("no jobs defined in jobs.toml")
         return 1

@@ -46,9 +46,8 @@ from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import list_docs, read_text
 from pipeline.lock import run_locked
-from pipeline.resilience import with_retry
-
 from pipeline.paths import STATE_DIR
+from pipeline.resilience import with_retry
 
 
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:

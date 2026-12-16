@@ -36,6 +36,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pipeline.paths import CONFIG_DIR, STATE_DIR
+
 DEFAULT_MANIFEST = "manifest.json"
 
 

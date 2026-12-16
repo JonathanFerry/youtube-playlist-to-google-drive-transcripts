@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pipeline.paths import STATE_DIR
+
 STALL_MINUTES = 20
 
 

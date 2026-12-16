@@ -40,9 +40,8 @@ from collections import Counter
 from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import MD_MIMES, read_text
-from pipeline.resilience import with_retry
-
 from pipeline.paths import STATE_DIR
+from pipeline.resilience import with_retry
 
 # Characters a filesystem will not accept, plus the control range.
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

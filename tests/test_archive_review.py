@@ -275,7 +275,9 @@ class ArchiveReview(unittest.TestCase):
 
     def test_batch_cleanup_targets_real_script(self):
         jobs = self.root / "jobs.toml"
-        jobs.write_text('[[job]]\nname = "A"\nfolder_id = "F"\n', encoding="utf-8")
+        jobs.write_text('[[job]]\nname = "A"\nfolder_id = "FOLDER0001"\n'
+                        'playlist_url = "https://www.youtube.com/playlist?list=PL"\n',
+                        encoding="utf-8")
         with patch.object(dedupe_all, "JOBS_PATH", jobs), \
                 patch.object(dedupe_all.subprocess, "run", return_value=NS(returncode=0)) as spawn:
             self.cli(dedupe_all)

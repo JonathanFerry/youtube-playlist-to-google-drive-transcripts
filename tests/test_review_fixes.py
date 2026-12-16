@@ -217,6 +217,7 @@ BASE_CFG = ('[auth]\naccount = "home"\nemail = "me@example.com"\n'
 
 
 PLAYLIST = "https://www.youtube.com/playlist?list=PL"
+FID = "FOLDER0001"
 
 
 class Queue(Base):
@@ -693,23 +694,47 @@ class Maintenance(Base):
         self.assertFalse(drive_mod.update_title_line(docs, "d1", "Not there", "X"))
 
     def test_convert_needs_a_tracked_file_and_its_own_folder(self):
-        tracked = self.drive.add("One.txt", txt("One", A))
-        self.drive.add("Stray.txt", txt("Stray", B))
-        self.drive.add("Extra.txt", txt("Extra", C).replace("Source:", "Notes: mine\nSource:"))
-        m = mf.Manifest(self.root / "first.json", "F")
+        tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
+        self.drive.add("Stray.txt", txt("Stray", B), folder=FID)
+        self.drive.add("Extra.txt", txt("Extra", C).replace("Source:", "Notes: mine\nSource:"),
+                       folder=FID)
+        m = mf.Manifest(self.root / "first.json", FID)
         m.record(mf.Entry(A, mf.COMPLETED, "One", tracked))
         m.save()
         (self.root / "jobs.toml").write_text(
-            '[[job]]\nname = "First"\nfolder_id = "F"\nplaylist_url = "p"\n', encoding="utf-8")
-        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60)
+            f'[[job]]\nname = "First"\nfolder_id = "{FID}"\nplaylist_url = "{PLAYLIST}"\n',
+            encoding="utf-8")
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
         with patch.object(config, "load", return_value=cfg), \
                 patch.object(convert_to_markdown.time, "sleep"):
             rc = self.cli(convert_to_markdown, "--apply")
         self.assertEqual(rc, 1)   # two files need a person
-        self.assertEqual(sorted(f["name"] for f in self.drive.live()),
+        self.assertEqual(sorted(f["name"] for f in self.drive.live(FID)),
                          ["Extra.txt", "One.md", "Stray.txt"])
         self.assertIn("not tracked", self.out.getvalue())
         self.assertIn("did not write", self.out.getvalue())
+
+    def test_convert_without_jobs_uses_the_config_folder(self):
+        tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
+        m = mf.Manifest(self.root / "manifest.json", FID)
+        m.record(mf.Entry(A, mf.COMPLETED, "One", tracked))
+        m.save()
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        with patch.object(config, "load", return_value=cfg), \
+                patch.object(convert_to_markdown.time, "sleep"):
+            rc = self.cli(convert_to_markdown, "--apply")
+        self.assertEqual(rc, 0)
+        self.assertEqual([f["name"] for f in self.drive.live(FID)], ["One.md"])
+
+    def test_batch_tools_check_jobs_first(self):
+        from tools import dedupe_all
+        jobs = self.root / "jobs.toml"
+        jobs.write_text('[[job]]\nfolder_id = "FOLDER0001"\n', encoding="utf-8")
+        with patch.object(dedupe_all, "JOBS_PATH", jobs), \
+                patch.object(dedupe_all.subprocess, "run") as spawn:
+            self.assertNotIn(self.cli(dedupe_all), (0, None))
+            self.assertNotIn(self.cli(convert_to_markdown), (0, None))
+        spawn.assert_not_called()
 
     def test_reports_read_configured_manifests_only(self):
         self.manifest([(A, "d1")], name="manifest.json")
