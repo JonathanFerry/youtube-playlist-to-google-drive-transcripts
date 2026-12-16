@@ -93,7 +93,7 @@ jobs:
           cd sdist-x/*/ && python -m pytest -q -p no:cacheprovider
 
       - name: Tests with coverage
-        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=77
+        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=84
 
       - name: Offline demo
         run: python examples/demo.py
