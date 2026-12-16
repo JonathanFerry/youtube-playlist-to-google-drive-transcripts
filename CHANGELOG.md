@@ -5,6 +5,13 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+### Changed
+- The README is shorter and leads with an image of the offline demo.
+  Setup, command reference and design notes moved to `docs/setup.md`,
+  `docs/usage.md` and `docs/architecture.md`.
+- `docs/demo.svg` is rendered from the demo's output by
+  `examples/render_demo_svg.py`, and a test fails when it goes stale.
+
 ### Fixed
 - A sync rename of a `.txt` file now updates the Title line in its header
   too, as it already did for `.md`, so `rename_to_titles` no longer

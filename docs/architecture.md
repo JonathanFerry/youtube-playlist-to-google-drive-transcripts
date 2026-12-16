@@ -1,0 +1,218 @@
+# Architecture
+
+How a sync run works and why it is built the way it is. The
+[README](../README.md#design-choices) has the short version.
+
+- [Package layout](#package-layout)
+- [One run, step by step](#one-run-step-by-step)
+- [The manifest](#the-manifest)
+- [Telling videos apart](#telling-videos-apart)
+- [Retries and idempotent writes](#retries-and-idempotent-writes)
+- [Locking](#locking)
+- [Authentication](#authentication)
+- [Caption cleaning](#caption-cleaning)
+- [Output format](#output-format)
+- [Testing](#testing)
+
+## Package layout
+
+```text
+yt2drive/               the package (the only thing pip installs)
+  cli.py                the yt2drive command
+  sync.py               process one playlist (yt2drive sync)
+  queue.py              process several in series (yt2drive queue)
+  pipeline/             library modules, never run directly
+    auth                OAuth sign-in, token cache, account check
+    config              config.toml and jobs.toml loading and validation
+    fetch               yt-dlp: playlist listing and caption download
+    clean               WebVTT to prose, rolling-caption de-duplication
+    format              transcript header and body, in one place
+    drive               Drive and Docs calls: upload, rename, read
+    manifest            per-folder state keyed by video ID
+    resilience          retry with backoff, circuit breaker
+    lock                one writer per destination folder
+    paths  log          config/state directories, logging
+  tools/                run occasionally, on their own
+    bootstrap             record transcripts already in a folder
+    check_auth            verify the account and the folder
+    audit                 what was captured, and why the rest was not
+    status / watchdog     progress, and alerts when a run breaks
+    dedupe / dedupe_all   move verified duplicate copies to Trash
+    export                copy transcripts to a local folder
+    rename_to_titles      names from each file's header title
+    normalize_typography  restyle Google Docs
+    convert_to_markdown   turn tracked .txt files into .md in place
+
+run.py  run_queue.py    forwarders, so commands run from a clone keep
+pipeline/  tools/       working (python run.py, python -m tools.status)
+examples/demo.py        the offline demonstration
+tests/                  offline tests and the in-memory Drive they use
+```
+
+## One run, step by step
+
+```mermaid
+flowchart LR
+    P[YouTube playlist] -->|yt-dlp: list IDs + titles| S[sync]
+    M[(manifest.json<br/>per folder)] <-->|skip completed,<br/>save after each video| S
+    S -->|yt-dlp: English captions| C[clean: WebVTT to prose]
+    C --> F[format: header + body]
+    F -->|create, tagged with video ID| D[Drive folder<br/>.txt / .md / Google Doc]
+    S -->|renamed on YouTube| D
+```
+
+1. Take the folder lock and load the manifest for that folder.
+2. List the playlist with yt-dlp. An incomplete listing stops the run
+   (exit 1) rather than reporting most videos as removed.
+3. For each video ID not recorded as `completed`: download its English
+   captions, clean them, build the header and body, and upload. The
+   manifest is saved after every video, atomically, so an interrupted
+   run resumes where it stopped.
+4. For videos renamed on YouTube, rename the Drive file and update its
+   header `Title:` line.
+5. Report what was added, skipped, renamed, and what left the playlist.
+   Nothing is ever deleted.
+
+## The manifest
+
+One JSON file per destination folder, keyed by YouTube video ID. Each
+entry records a status and, once uploaded, the Drive file ID.
+
+| Status | Meaning | Next run |
+|---|---|---|
+| `completed` | Transcript exists in Drive | skipped |
+| `format_pending` | Google Doc uploaded, styling not yet applied | styles that same file, no second upload |
+| `no_captions` | No English caption track | retried |
+| `unavailable` | Private, deleted or region-blocked | retried |
+| `failed` | Unexpected error | retried |
+
+Only `completed` suppresses reprocessing, so a video that gains captions
+or becomes public later is picked up automatically. A save writes a
+temporary file in the same directory, flushes it, and replaces the old
+file in one step; if that fails, the last good manifest is left as it
+was and the run stops with exit 5. Manifests carry a schema number, and
+a manifest with unknown keys from a newer version still loads.
+
+## Telling videos apart
+
+A title cannot identify a video: two interviews can share one, and a
+creator can rename a video at any time. So:
+
+- Everything is keyed by the 11-character YouTube video ID.
+- A video listed twice in a playlist is processed once.
+- A renamed video keeps its file; only the name (and the header line)
+  changes.
+- A video that leaves the playlist keeps its transcript. A video pulled
+  from YouTube makes its transcript the only surviving copy, so removal
+  is never mirrored; `delete_removed = true` is refused.
+- The only command that removes anything is `dedupe`, and it only moves
+  to Trash a file that is an exact copy of a transcript the manifest
+  tracks.
+
+Each file's header records the title, video ID and URL it was made from.
+Tools that work on a folder without a manifest (`bootstrap`,
+`rename-to-titles`) read that header, because file names may have lost
+characters (colons, slashes, question marks) on a trip through a local
+file system, while the header has not. A sync rename therefore updates
+the header and the name together, so the two never disagree.
+
+## Retries and idempotent writes
+
+- **Google API calls** are retried on 429, 5xx, Drive's per-user rate
+  limit reasons, and network errors (dropped connections, timeouts, DNS,
+  TLS), up to five attempts with exponential backoff (2 s doubling to a
+  64 s cap) plus jitter. Other errors, such as a 403 for missing
+  permission or a bad certificate, are raised at once. Exhausted retries
+  on a rate limit stop the run with exit 2.
+- **Uploads are not blindly retried.** Every file the tool creates
+  carries its video ID as a private Drive app property. If a create call
+  fails, the folder is searched for a file with that property before any
+  new attempt: one match is the file (the create landed but the reply
+  was lost), several stop for review, none allows another attempt only
+  for a transient error.
+- **Header edits on Google Docs** re-read the document on every attempt
+  and work out the edit from what is there now, and they name the
+  revision they were computed from, so the Docs API refuses the edit if
+  the document changed in between. A retry after a lost reply finds the
+  line already updated and sends nothing.
+- **Caption downloads** back off longer (from 15 s) because YouTube
+  throttles for longer than an API does.
+- **A circuit breaker** stops the run after 5 consecutive or 50 total
+  failures in a run. That pattern means something systemic (expired
+  credentials, lost network, quota), and stopping keeps the manifest
+  accurate instead of filling it with failed entries.
+
+## Locking
+
+Every command that changes a folder or its manifest takes an exclusive
+per-folder lock: an OS file lock (`flock` on macOS and Linux, `msvcrt` on
+Windows) that the OS releases when the process exits, so a crashed run
+never blocks the next one. A second run on the same folder exits 3. The
+lock is local: it cannot see a run on another computer, or one using a
+different `YT2DRIVE_HOME`.
+
+## Authentication
+
+OAuth 2.0 installed-app flow with a Desktop client. The first sign-in
+opens a browser and caches a refresh token per profile. After that:
+
+- An expired access token is refreshed silently. A network failure
+  during refresh is retried four times over about half a minute, then
+  stops the run with exit 2. It never falls back to a browser sign-in,
+  because a transient outage is not a reason to ask for new consent.
+- A browser sign-in starts only in an interactive terminal (stdin and
+  stdout are TTYs) and when `YT2DRIVE_NO_BROWSER` is unset. A scheduled
+  run with a revoked token stops with exit 1 and says to run `yt2drive
+  check-auth` from a terminal, instead of hanging on a browser nobody
+  will see.
+- With `[auth] email` set, every command that writes checks the token's
+  account first and refuses to write as anyone else.
+
+## Caption cleaning
+
+YouTube's automatic captions roll: each cue repeats the line shown in
+the previous cue and adds new words, so naive concatenation repeats most
+sentences two or three times. `pipeline/clean.py` parses the WebVTT into
+timed cues and compares text only with cues that overlap or immediately
+follow in time, on whole words: exact repeats and contained lines are
+dropped, extended lines replace their prefix, and overlapping tails are
+merged. Rolling auto-captions are recognised by their inline word
+timings; other tracks keep every cue.
+
+## Output format
+
+Every write path builds its text in `pipeline/format.py`:
+
+```text
+Title: How Rivers Carve Canyons
+Video ID: aBcDeFgHiJk
+URL: https://www.youtube.com/watch?v=aBcDeFgHiJk
+Words: 1842
+Source: YouTube captions via yt-dlp
+------------------------------------------------------------
+Most of the canyon you see today was cut in the last five million years...
+```
+
+The body is one paragraph with no hard wrapping, because fixed-width
+wrapping turns every line into its own paragraph when imported into
+Google Docs. Markdown output adds YAML front matter and a heading.
+
+**Google Docs typography.** Setting font and size alone is not enough.
+Converting plain text to a Google Doc applies the default NORMAL_TEXT
+style, which carries 1.15 line spacing and space after each paragraph,
+and those survive a font change. All four properties are set together,
+from the first character to just before the document's final newline,
+which the Docs API does not allow a style range to include. Styling is
+a separate step after upload, which is why `format_pending` exists.
+
+## Testing
+
+The tests run offline against in-memory stand-ins for YouTube, Drive and
+Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
+`test_clean.py`, `test_lock.py`, ...). The fakes enforce the API rules that
+matter (Docs are read by export, trashed files leave listings) and can be
+told to fail the next call, including "the create committed but the
+reply was lost", which is how the retry and recovery paths are
+exercised. `examples/demo.py` runs the real
+`sync` against the same fakes, and a test checks that its output still
+matches the README.
