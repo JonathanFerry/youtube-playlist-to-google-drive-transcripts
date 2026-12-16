@@ -47,7 +47,12 @@ TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")
 ANY_TAG = re.compile(r"<[^>]+>")
 TIMESTAMP = r"(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})"
 CUE_TIMING = re.compile(TIMESTAMP + r"\s+-->\s+" + TIMESTAMP)
-SPEAKER_MARK = re.compile(r"^\s*(-\s*)?\[[^\]]*\]\s*")
+# A leading speaker label: "[JOHN]", "- [Man]:", "[Speaker 2]". Only a
+# short capitalised name without digits counts, so spoken text that opens
+# with brackets ("[2019] was...", "[sic]") is kept.
+SPEAKER_MARK = re.compile(
+    r"^\s*(-\s*)?\[(?:[A-ZÀ-ÖØ-Þ][^\W\d_]*(?:[ .'-]+[^\W\d_]+){0,3}\.?|[Ss]peaker \d+)\]\s*:?\s*"
+)
 NONSPEECH = re.compile(r"\[(music|applause|laughter|inaudible|clears throat)[^\]]*\]", re.I)
 TURN_MARK = re.compile(r">>\s*")
 WS = re.compile(r"\s+")
