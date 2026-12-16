@@ -8,6 +8,7 @@ the closest available to "nothing persists locally".
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -198,12 +199,71 @@ def _why(stderr: str) -> str:
     return ""
 
 
+# Caption languages requested from yt-dlp, in download order. en-orig is
+# the untranslated speech-recognition track. The plain "en" auto track is
+# often refused with 429 while the others download fine, and a failed
+# track aborts the rest, so "en" goes last and everything else is already
+# on disk when it fails. "en-.*" (a regex) asks for any other regional
+# English track a person wrote, such as en-CA or en-AU.
+SUB_LANGS = "en-orig,en-US,en-GB,en-.*,en"
+# Human-written tracks in order of preference; other en-* follow, A to Z.
+HUMAN_ORDER = ("en", "en-US", "en-GB")
+TRACKS_FILE = "tracks.json"
+
+
+def _lang(path: Path, video_id: str) -> str:
+    """The language code in a caption file name: <id>.<lang>.vtt."""
+    return path.name[len(video_id) + 1 : -len(".vtt")]
+
+
+def _human_langs(tmpdir: Path) -> set[str] | None:
+    """Languages of the human-written tracks, or None when yt-dlp did not say.
+
+    yt-dlp writes the video's "subtitles" field (tracks written by a
+    person; automatic captions are a separate field) before it downloads
+    any track.
+    """
+    try:
+        text = (tmpdir / TRACKS_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        tracks = json.loads(text)
+    except ValueError:
+        return set()  # "NA": the video has no human-written tracks
+    return set(tracks) if isinstance(tracks, dict) else set()
+
+
+def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Path:
+    """The caption file to use, by a fixed order.
+
+    1. A human-written English track: en, en-US, en-GB, then any other
+       en-* from A to Z.
+    2. Otherwise an automatic one: en, then the rest by file name
+       (en-orig before en-US).
+
+    When yt-dlp did not say which tracks are human-written (`human` is
+    None), every file is ranked as in step 2.
+    """
+    by_lang = {_lang(f, video_id): f for f in files}
+    written = [x for x in by_lang if x in (human or ()) and (x == "en" or x.startswith("en-"))]
+    if written:
+        return by_lang[min(written, key=_human_rank)]
+    return by_lang.get("en") or sorted(files)[0]
+
+
+def _human_rank(lang: str) -> tuple[int, str]:
+    if lang in HUMAN_ORDER:
+        return HUMAN_ORDER.index(lang), ""
+    return len(HUMAN_ORDER), lang
+
+
 def captions(video_id: str, cookies_browser: str = "") -> str:
     """Return the raw English VTT for a video.
 
-    Requests the en-orig, en-US and en tracks (see below) and returns the
-    "en" track when it arrived, else the first that did. The suffix alone
-    does not prove a track was written by a person. Raises NoCaptions when
+    Requests the English tracks in SUB_LANGS and returns the one
+    choose_track picks: a track written by a person when there is one,
+    else the automatic captions. Raises NoCaptions when
     yt-dlp succeeds but no English track exists, Unavailable when YouTube
     says the video itself is gone or restricted, RateLimited when it is
     throttling, and FetchFailed for anything else.
@@ -212,20 +272,17 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
 
     with tempfile.TemporaryDirectory(prefix="tp-") as tmp:
         tmpdir = Path(tmp)
-        # en-orig is the untranslated speech-recognition track. The plain
-        # "en" auto track is often refused with 429 while en-orig downloads
-        # fine, and a failed track aborts the rest - so en-orig goes first
-        # and is already on disk when "en" fails. Some videos have no
-        # en-orig but list their original track as en-US, which also
-        # downloads fine, so it goes before "en" too.
         cmd = _base_cmd(cookies_browser) + [
             "--skip-download",
             "--write-sub",
             "--write-auto-sub",
             "--sub-lang",
-            "en-orig,en-US,en",
+            SUB_LANGS,
             "--sub-format",
             "vtt",
+            "--print-to-file",
+            "%(subtitles)j",
+            str(tmpdir / TRACKS_FILE),
             "-o",
             str(tmpdir / "%(id)s"),
             "--",
@@ -248,7 +305,5 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
                 raise FetchFailed(last[-1][:160] if last else f"yt-dlp exited {proc.returncode}")
             raise NoCaptions("no English caption track")
 
-        # "en" is the manual track when one exists, so it wins when it
-        # arrived. Filenames carry no manual/auto marker to go on.
-        chosen = next((f for f in files if f.name.endswith(".en.vtt")), files[0])
+        chosen = choose_track(files, video_id, _human_langs(tmpdir))
         return chosen.read_text(encoding="utf-8", errors="replace")

@@ -197,18 +197,18 @@ command, the offline demo, a check that the wheel ships only the
 
 ## Limitations
 
-- **Uses existing captions; does not transcribe audio.** It asks for the
-  `en-orig`, `en-US` and `en` tracks. A video without one is recorded as
-  "no captions" and retried later. For a video in another language the
-  `en` track may be YouTube's machine translation.
+- **Uses existing captions; does not transcribe audio.** It asks for
+  every English track and prefers one written by a person (`en`,
+  `en-US`, `en-GB`, then other `en-*`) over YouTube's automatic
+  captions; see [Caption track choice](docs/architecture.md#caption-track-choice).
+  A video without one is recorded as "no captions" and retried later.
+  For a video in another language the `en` track may be YouTube's
+  machine translation.
 - **Depends on yt-dlp**, which breaks when YouTube changes and must be
   kept up to date separately.
 - **Browser cookies** (for private playlists) hand yt-dlp the whole
   cookie jar, and bulk fetching while signed in can get an account
   flagged. Use a separate browser profile.
-- **Caption de-duplication** can drop a phrase that the speaker
-  genuinely repeats right after a line ending in the same words, since
-  that is indistinguishable from YouTube's own repetition.
 - **One computer at a time.** The folder lock is local.
 - **Google Docs output** recovery paths are covered offline and were
   checked by hand against real Google services; that check is not

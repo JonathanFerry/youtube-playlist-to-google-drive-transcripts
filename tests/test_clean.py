@@ -2,10 +2,25 @@
 
 from __future__ import annotations
 
+import importlib.util
 import unittest
 from pathlib import Path
 
+import pytest
+
 from yt2drive.pipeline import clean
+
+DATA = Path(__file__).parent / "data"
+
+
+def _make_rolling():
+    spec = importlib.util.spec_from_file_location("make_rolling", DATA / "make_rolling.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+make_rolling = _make_rolling()
 
 
 class Cleaner(unittest.TestCase):
@@ -17,16 +32,10 @@ class Cleaner(unittest.TestCase):
         return clean.vtt_to_text(vtt)[0]
 
     def test_rolling_fixture(self):
-        vtt = (Path(__file__).parent / "data" / "rolling_auto.vtt").read_text(encoding="utf-8")
-        self.assertEqual(
-            self.text(vtt),
-            (
-                "so today we're going to talk about how the archive keeps track of videos "
-                "and why a title is not enough two interviews can share a title no really two "
-                "of them the number we saw was 42 and then we took the train to Rome was late "
-                "I said it again I said it again thank you thank you all"
-            ),
-        )
+        vtt = (DATA / "rolling_auto.vtt").read_text(encoding="utf-8")
+        spoken = " ".join(line for line in make_rolling.SPEECH if line != "[Music]")
+        self.assertEqual(self.text(vtt), spoken)
+        self.assertIn("was 42 42 and then we took the train the train to Rome", spoken)
 
     def test_manual_captions(self):
         vtt = (
@@ -95,12 +104,46 @@ class CleanerSpeech(unittest.TestCase):
         )
         self.assertEqual(clean.vtt_to_text(cues)[0], "How many? 42")
 
-    def test_overlap_in_a_rolling_cue(self):
+    def test_rolling_cue_adds_only_its_new_line(self):
+        # The second line of a rolling cue is new speech even when it
+        # starts with the words the first line ended on.
         cues = (
-            "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWe<00:00:01.000><c> took</c> the train\n\n"
-            "00:00:02.000 --> 00:00:05.000\nthe train to Rome.\n"
+            "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \nWe<00:00:01.000><c> took</c> the train\n\n"
+            "00:00:02.000 --> 00:00:02.010\nWe took the train\n \n\n"
+            "00:00:02.010 --> 00:00:04.000\nWe took the train\nthe<00:00:03.000><c> train</c> to Rome.\n"
         )
-        self.assertEqual(clean.vtt_to_text(cues)[0], "We took the train to Rome.")
+        self.assertEqual(clean.vtt_to_text(cues)[0], "We took the train the train to Rome.")
+
+
+# Speech a person really repeats, in YouTube's rolling layout. Each line
+# is one rolling cue, built by tests/data/make_rolling.py.
+REPEATED_SPEECH = {
+    "one-word answer found mid-line": ["no one expected that did they", "no", "not at all"],
+    "short line found mid-line": ["the train to Rome was late again", "Rome", "yes Rome"],
+    "answer contained in the question": ["so do you think the answer is no", "no", "okay thanks"],
+    "reply echoing the previous line": ["did you say it was in Paris", "in Paris", "right"],
+    "answer repeating part of the question": [
+        "we can go now or we can wait",
+        "we can wait",
+        "fine",
+    ],
+    "word said twice": ["is it true", "no", "no", "it is not"],
+    "phrase said twice in one line": ["we met in Paris in Paris", "in the spring"],
+    "phrase said again on the next line": ["we met in Paris", "in Paris", "in the spring"],
+}
+
+
+@pytest.mark.parametrize("lines", REPEATED_SPEECH.values(), ids=REPEATED_SPEECH.keys())
+def test_repeated_speech_is_kept(lines):
+    vtt = make_rolling.rolling(lines)
+    body, stats = clean.vtt_to_text(vtt)
+    assert body == " ".join(lines)
+    assert stats["kept_lines"] == len(lines)
+
+
+def test_music_line_adds_nothing():
+    vtt = make_rolling.rolling(["thanks for watching", "[Music]", "see you next time"])
+    assert clean.vtt_to_text(vtt)[0] == "thanks for watching see you next time"
 
 
 def test_empty_input():

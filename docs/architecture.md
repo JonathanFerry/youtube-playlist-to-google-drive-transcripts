@@ -168,16 +168,34 @@ opens a browser and caches a refresh token per profile. After that:
 - With `[auth] email` set, every command that writes checks the token's
   account first and refuses to write as anyone else.
 
+## Caption track choice
+
+`pipeline/fetch.py` asks yt-dlp for the English tracks
+`en-orig,en-US,en-GB,en-.*,en` (`en-.*` is a regex for any other
+regional English, such as `en-CA`). The automatic `en` track is asked
+for last because YouTube often refuses it with 429, and a refused track
+stops yt-dlp from fetching the rest. In the same call yt-dlp writes the
+video's `subtitles` field, the tracks a person wrote, before it
+downloads anything. One file is then chosen in this order:
+
+1. A track written by a person: `en`, `en-US`, `en-GB`, then any other
+   `en-*` from A to Z.
+2. Otherwise the automatic captions: `en`, then the first file by name
+   (`en-orig`).
+
+If yt-dlp wrote no track list, every file is ranked as in step 2.
+
 ## Caption cleaning
 
-YouTube's automatic captions roll: each cue repeats the line shown in
-the previous cue and adds new words, so naive concatenation repeats most
-sentences two or three times. `pipeline/clean.py` parses the WebVTT into
-timed cues and compares text only with cues that overlap or immediately
-follow in time, on whole words: exact repeats and contained lines are
-dropped, extended lines replace their prefix, and overlapping tails are
-merged. Rolling auto-captions are recognised by their inline word
-timings; other tracks keep every cue.
+YouTube's automatic captions roll: each cue shows the line already
+shown and then the new line, and a ~10 ms cue between them shows the
+finished line again, so naive concatenation repeats most sentences two
+or three times. `pipeline/clean.py` parses the WebVTT into timed cues
+and reads that layout rather than comparing text: it keeps the last line
+of each rolling cue and skips the ~10 ms snapshots. Because no words are
+matched against other words, speech the speaker really repeats ("no,
+no") is kept. Rolling auto-captions are recognised by their inline word
+timings; other tracks keep every line of every cue.
 
 ## Output format
 
