@@ -13,6 +13,9 @@ All notable changes to this project. Versions follow
   are retried with backoff like 5xx errors. If the folder cannot be read
   or listed at the start of a run, the run stops with exit 1 and a
   one-line error instead of a traceback.
+- A missing `yt-dlp` stops the run with install instructions instead of a
+  `FileNotFoundError` traceback; `tools.check_auth` reports whether it is
+  installed.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.

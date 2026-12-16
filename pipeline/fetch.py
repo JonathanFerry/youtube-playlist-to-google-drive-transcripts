@@ -9,6 +9,7 @@ the closest available to "nothing persists locally".
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -19,6 +20,11 @@ from pipeline import log as plog
 log = plog.get("fetch")
 
 TIMEOUT = 300
+YTDLP = "yt-dlp"
+YTDLP_MISSING = (
+    "yt-dlp was not found on PATH. Install it with `brew install yt-dlp` (macOS) "
+    "or `pipx install yt-dlp`, then re-run."
+)
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
@@ -70,8 +76,21 @@ def _is_rate_limited(stderr: str) -> bool:
     return any(marker in low for marker in RATE_LIMIT_MARKERS)
 
 
+def ytdlp_path() -> str | None:
+    """Where yt-dlp is installed, or None."""
+    return shutil.which(YTDLP)
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    """Run yt-dlp; a missing program stops the run with install instructions."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+    except FileNotFoundError:
+        raise SystemExit(YTDLP_MISSING) from None
+
+
 def _base_cmd(cookies_browser: str) -> list[str]:
-    cmd = ["yt-dlp"]
+    cmd = [YTDLP]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     return cmd
@@ -92,7 +111,7 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
         url,
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        proc = _run(cmd)
     except subprocess.TimeoutExpired:
         raise PlaylistIncomplete(f"playlist listing timed out after {TIMEOUT}s") from None
 
@@ -195,7 +214,7 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             url,
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+            proc = _run(cmd)
         except subprocess.TimeoutExpired:
             raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 

@@ -103,3 +103,17 @@ def test_repeated_playlist_entries_are_dropped():
     assert [v.video_id for v in vids] == ["a", "b", "c"]
     assert repeats == 1
     assert vids[0].title == "A"
+
+
+def test_missing_ytdlp_stops_with_install_instructions(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("PATH", "/nonexistent")
+    for call in (
+        lambda: real_playlist("https://www.youtube.com/playlist?list=PLx"),
+        lambda: real_captions(A),
+    ):
+        with pytest.raises(SystemExit) as stop:
+            call()
+        assert "yt-dlp was not found" in str(stop.value.code)
+        assert "pipx install yt-dlp" in str(stop.value.code)

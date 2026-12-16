@@ -21,7 +21,7 @@ was written with AI assistance ([Claude Code](https://claude.com/claude-code)).
 ```bash
 pip install -e .                    # from a clone; provides the yt2drive command
 python examples/demo.py             # offline demo, no Google account needed
-yt2drive check-auth                 # after setup below: account and folder check
+yt2drive check-auth                 # after setup below: yt-dlp, account and folder check
 yt2drive sync                       # dry run: what would be uploaded
 yt2drive sync --apply               # upload
 ```
@@ -155,7 +155,7 @@ write if the saved token belongs to a different account.
 ## Usage
 
 ```bash
-python -m tools.check_auth          # who is signed in; can it write to the folder?
+python -m tools.check_auth          # yt-dlp installed? who is signed in? can it write?
 python -m tools.bootstrap           # dry run over transcripts already in the folder
 python -m tools.bootstrap --apply
 python run.py                       # dry run

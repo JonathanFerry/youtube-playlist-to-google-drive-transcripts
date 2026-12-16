@@ -2,7 +2,7 @@
 check_auth.py - first-run check of credentials and the destination folder.
 
 Reports, one line each, what was checked, what was skipped and why:
-which Google account the token belongs to, that the destination is a
+that yt-dlp is installed, which Google account the token belongs to, that the destination is a
 folder this account can add files to, and, when the folder holds a
 Google Doc, that the Docs API can read it. Read-only: it creates and
 changes nothing in Drive (a first run may write the local token file).
@@ -15,7 +15,7 @@ Reads the account profile and destination folder from config.toml.
 import argparse
 import sys
 
-from pipeline import auth, paths
+from pipeline import auth, fetch, paths
 from pipeline import config as config_mod
 from pipeline.auth import docs_service, drive_service
 
@@ -28,6 +28,13 @@ def main() -> int:
     cfg = config_mod.load()
     auth.set_profile(cfg.account)
     results = []  # (status, check, detail); status is ok | FAIL | skipped
+
+    ytdlp = fetch.ytdlp_path()
+    results.append(
+        ("ok", "yt-dlp installed", ytdlp)
+        if ytdlp
+        else ("FAIL", "yt-dlp installed", fetch.YTDLP_MISSING)
+    )
 
     print(f"Config and tokens: {paths.CONFIG_DIR}\nManifests: {paths.STATE_DIR}")
     print(
