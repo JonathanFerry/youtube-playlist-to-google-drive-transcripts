@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import fetch
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -48,8 +50,41 @@ def default_manifests() -> list[str]:
     return names
 
 
+# The reasons fetch._why records for an "unavailable" video, and whether
+# anything can be done about each. Age-restricted videos open with the
+# cookies of a signed-in adult account; the others do not.
+UNAVAILABLE_REASONS = {
+    "private video": False,
+    "deleted or removed": False,
+    "age-restricted": True,
+    "region-blocked": False,
+    "members only": False,
+}
+PLACEHOLDER_TITLE = re.compile(r"\[(private|deleted|unavailable) video\]", re.IGNORECASE)
+# str() of a googleapiclient HttpError, which is what sync records.
+HTTP_ERROR = re.compile(r"<HttpError (\d{3})\b")
+PO_TOKEN = re.compile(r"\bpo[ _]token\b", re.IGNORECASE)
+NOT_A_BOT = re.compile(r"\bnot a bot\b", re.IGNORECASE)
+STORAGE_QUOTA = re.compile(r"\bstorage ?quota\b", re.IGNORECASE)
+
+
+def _http_reason(status: int, note: str) -> str:
+    if status == 429:
+        return "rate limited by Google (HTTP 429)"
+    if status >= 500:
+        return f"Google server error (HTTP {status})"
+    if status == 403 and STORAGE_QUOTA.search(note):
+        return "Drive storage full"
+    return f"Google API error (HTTP {status})"
+
+
 def classify(entry: dict) -> tuple[str, bool]:
     """Return (human reason, recoverable).
+
+    Goes by the manifest status first, then by the recorded note's known
+    shapes: the reasons fetch records for an unavailable video, the
+    "rate limited:" and "caption fetch failed:" prefixes sync writes, and
+    the HTTP status of a Google API error.
 
     The title is checked before the note. YouTube replaces the title of a
     video you cannot see with a literal '[Private video]' or '[Deleted
@@ -58,39 +93,48 @@ def classify(entry: dict) -> tuple[str, bool]:
     cookies cannot open a video private to someone else's account.
     """
     status = entry.get("status", "?")
-    note = (entry.get("note") or "").lower()
-    title = (entry.get("title") or "").lower()
+    note = (entry.get("note") or "").strip()
+    title = (entry.get("title") or "").strip()
 
     if status == "completed":
         return "captured", True
 
-    # Title is authoritative when YouTube has substituted a placeholder.
-    if "[private video]" in title:
-        return "private video", False
-    if "[deleted video]" in title or "[unavailable video]" in title:
-        return "deleted or removed", False
+    placeholder = PLACEHOLDER_TITLE.fullmatch(title)
+    if placeholder:
+        kind = placeholder.group(1).lower()
+        return ("private video" if kind == "private" else "deleted or removed"), False
 
     if status == "format_pending":
         return "formatting pending", True
     if status == "no_captions":
         return "no captions on YouTube", False
-    if "po token" in note or "po_token" in note:
-        return "needs a PO token (YouTube anti-bot)", False
-    if "rate limit" in note or "429" in note or "throttl" in note:
+    if note.lower().startswith("rate limited"):
         return "rate limited by YouTube", True
-    if "private" in note:
-        return "private video", False
-    if "deleted" in note or "removed" in note or "unavailable" in note:
-        return "deleted or removed", False
-    if "sign in" in note or "bot" in note:
-        return "sign-in required", True
-    if "age" in note:
-        return "age-restricted", True
-    if "live stream" in note:
-        return "live stream not available", False
-    if status == "failed":
-        return f"error: {(entry.get('note') or '')[:60]}", True
-    return f"{status}: {(entry.get('note') or '')[:60]}", False
+    if status == "unavailable":
+        reason = note if note in UNAVAILABLE_REASONS else fetch._why(note)
+        if reason:
+            return reason, UNAVAILABLE_REASONS.get(reason, False)
+        return f"unavailable: {note[:60]}", False
+    if status != "failed":
+        return f"{status}: {note[:60]}", False
+
+    http = HTTP_ERROR.search(note)
+    if http:
+        return _http_reason(int(http.group(1)), note), True
+    if note.startswith("caption fetch failed"):
+        if PO_TOKEN.search(note):
+            return "needs a PO token (YouTube anti-bot)", False
+        if NOT_A_BOT.search(note):
+            return "sign-in required", True
+        why = fetch._why(note)
+        if why:
+            return why, UNAVAILABLE_REASONS[why]
+        return "caption download failed", True
+    if note.startswith("document missing from Drive"):
+        return "file missing from Drive; queued again", True
+    if "files already created for this video" in note:
+        return "several files for one video; needs review", True
+    return f"error: {note[:60]}", True
 
 
 def build(selected: list[str] | None = None):
@@ -186,20 +230,11 @@ def render(selected: list[str] | None = None):
         "| Reason | Count | Recoverable |",
         "|---|---:|---|",
     ]
+    recoverable = {m[2]: m[3] for _, _, _, misses in per_playlist for m in misses}
     for reason, n in grand.most_common():
         if reason == "captured":
             continue
-        rec = "no"
-        if reason in (
-            "rate limited by YouTube",
-            "sign-in required",
-            "age-restricted",
-            "formatting pending",
-        ):
-            rec = "yes"
-        elif reason.startswith("error:"):
-            rec = "retry"
-        out.append(f"| {reason} | {n} | {rec} |")
+        out.append(f"| {reason} | {n} | {'yes' if recoverable.get(reason) else 'no'} |")
     out.append("")
     return out, per_playlist
 
