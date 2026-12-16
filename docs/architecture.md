@@ -170,14 +170,15 @@ opens a browser and caches a refresh token per profile. After that:
 
 ## Caption cleaning
 
-YouTube's automatic captions roll: each cue repeats the line shown in
-the previous cue and adds new words, so naive concatenation repeats most
-sentences two or three times. `pipeline/clean.py` parses the WebVTT into
-timed cues and compares text only with cues that overlap or immediately
-follow in time, on whole words: exact repeats and contained lines are
-dropped, extended lines replace their prefix, and overlapping tails are
-merged. Rolling auto-captions are recognised by their inline word
-timings; other tracks keep every cue.
+YouTube's automatic captions roll: each cue shows the line already
+shown and then the new line, and a ~10 ms cue between them shows the
+finished line again, so naive concatenation repeats most sentences two
+or three times. `pipeline/clean.py` parses the WebVTT into timed cues
+and reads that layout rather than comparing text: it keeps the last line
+of each rolling cue and skips the ~10 ms snapshots. Because no words are
+matched against other words, speech the speaker really repeats ("no,
+no") is kept. Rolling auto-captions are recognised by their inline word
+timings; other tracks keep every line of every cue.
 
 ## Output format
 

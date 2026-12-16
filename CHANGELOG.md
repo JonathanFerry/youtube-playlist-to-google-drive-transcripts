@@ -13,6 +13,9 @@ All notable changes to this project. Versions follow
   `examples/render_demo_svg.py`, and a test fails when it goes stale.
 
 ### Fixed
+- Rolling auto-captions are cleaned by their cue layout (the new line of
+  each cue) instead of by matching words, so speech the speaker really
+  repeats ("no, no", "in Paris, in Paris") is no longer dropped.
 - A sync rename of a `.txt` file now updates the Title line in its header
   too, as it already did for `.md`, so `rename_to_titles` no longer
   renames the file back to the old title.
