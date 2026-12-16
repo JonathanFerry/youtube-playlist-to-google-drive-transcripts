@@ -9,6 +9,7 @@ rather than something to guess around.
 
 from __future__ import annotations
 
+import argparse
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -28,6 +29,17 @@ FOLDER_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
 PLAYLIST_URL = re.compile(
     r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*"
 )
+
+
+def non_negative_int(value: str) -> int:
+    """argparse type for a count where 0 means "no limit"."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {value!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
 
 
 def folder_id_problem(value: str) -> str:

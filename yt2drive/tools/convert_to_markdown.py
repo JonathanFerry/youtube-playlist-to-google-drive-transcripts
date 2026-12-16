@@ -126,7 +126,7 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     by_file = {e["drive_file_id"]: e for e in entries.values() if e.get("drive_file_id")}
 
     files = list_txt(drive, job["folder_id"])
-    if limit:
+    if limit > 0:
         files = files[:limit]
     print(f"\n{job['name']}: {len(files)} .txt files", flush=True)
 
@@ -167,7 +167,9 @@ def main() -> int:
     )
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
     ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
-    ap.add_argument("--limit", type=int, default=0, help="first N files per job")
+    ap.add_argument(
+        "--limit", type=config_mod.non_negative_int, default=0, help="first N files per job"
+    )
     args = ap.parse_args()
 
     jobs = load_jobs()

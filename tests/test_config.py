@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from tests.support import (
     BASE_CFG,
     MOCK_CFG,
@@ -109,3 +111,15 @@ class ConfigFile(MockedServices):
         self.cfgfile.write_text(MOCK_CFG + 'sync_renames = "false"\n', encoding="utf-8")
         with self.assertRaises((ValueError, SystemExit, TypeError)):
             config.load(self.cfgfile)
+
+
+def test_limit_must_not_be_negative(capsys):
+    from yt2drive import sync
+
+    assert sync.parse_args(["--limit", "0"]).limit == 0
+    assert sync.parse_args(["--limit", "3"]).limit == 3
+    for bad in ("-1", "x"):
+        with pytest.raises(SystemExit) as stop:
+            sync.parse_args(["--limit", bad])
+        assert stop.value.code == 2
+    assert "must be 0 or more" in capsys.readouterr().err

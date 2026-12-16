@@ -192,7 +192,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="dry run only: also download and clean each new video's captions (slow)",
     )
     ap.add_argument("--manifest", default="manifest.json")
-    ap.add_argument("--limit", type=int, default=0, help="stop after N new videos")
+    ap.add_argument(
+        "--limit",
+        type=config_mod.non_negative_int,
+        default=0,
+        help="stop after N new videos (0: no limit)",
+    )
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
     ap.add_argument("--account", help="account profile (token) to act as")
@@ -357,7 +362,7 @@ def sync(args, cfg, dry) -> RunResult:
         return RunResult(EXIT_START)
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
-    if args.limit:
+    if args.limit > 0:
         todo = todo[: args.limit]
 
     log.info(f"To process : {len(todo)}")
