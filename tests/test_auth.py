@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 from google.auth.exceptions import RefreshError, TransportError
 
+from tests.fakes import FakeHttpError
 from tests.support import (
     A,
     Base,
@@ -128,6 +129,34 @@ class AuthCheck(Base):
 
     def test_wrong_account_fails(self):
         self.assertEqual(self.run_check("other@example.com"), 1)
+
+    def test_a_folder_that_cannot_be_read_is_a_failed_check(self):
+        self.drive.faults["get"] = [FakeHttpError(404, "File not found: F")]
+        self.assertEqual(self.run_check(), 1)
+        out = self.out.getvalue()
+        self.assertIn("FAIL     destination is a folder    HTTP 404: File not found: F;", out)
+        self.assertIn("check destination.folder_id (F)", out)
+        self.assertIn("skipped  list folder contents       the folder could not be read", out)
+        self.assertIn("2 of 3 checks passed; 4 skipped.", out)
+
+    def test_a_transient_error_is_retried(self):
+        self.drive.faults["get"] = [FakeHttpError(503, "Service Unavailable")]
+        self.assertEqual(self.run_check(), 0)
+        self.assertIn("ok       destination is a folder", self.out.getvalue())
+
+    def test_listing_and_docs_failures_are_reported(self):
+        self.drive.faults["list"] = [FakeHttpError(403, "Insufficient permissions")]
+        self.assertEqual(self.run_check(), 1)
+        out = self.out.getvalue()
+        self.assertIn("FAIL     list folder contents       HTTP 403: Insufficient permissions", out)
+        self.assertIn("skipped  Docs API read              the folder could not be listed", out)
+
+        self.drive.add("Doc", txt("Doc", A), "application/vnd.google-apps.document")
+        self.docs.documents = lambda: (_ for _ in ()).throw(OSError("connection refused"))
+        self.assertEqual(self.run_check(), 1)
+        self.assertIn(
+            "FAIL     Docs API read              OSError: connection refused", self.out.getvalue()
+        )
 
     def test_missing_ytdlp_fails(self):
         self.assertEqual(self.run_check(ytdlp=None), 1)
