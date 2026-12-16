@@ -46,6 +46,45 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     return title if title.endswith(ext) else f"{title}{ext}"
 
 
+def with_video_id(want: str, video_id: str, mime: str) -> str:
+    """want with " [videoId]" before its extension (a Google Doc has none)."""
+    stem, dot, ext = want.rpartition(".")
+    if dot and mime != DOC_MIME:
+        return f"{stem} [{video_id}].{ext}"
+    return f"{want} [{video_id}]"
+
+
+def with_shared_titles_marked(readable: list[tuple[dict, str, str]]) -> list[tuple[dict, str]]:
+    """(file, name) for each (file, header, wanted name).
+
+    Two videos can share a title. One file in each such group keeps the
+    plain name and the others get their video ID appended, so no file
+    silently takes another's name. The one that keeps it is the file that
+    already has the plain name, else the oldest; the choice does not
+    depend on the order Drive lists files in, so a second run renames
+    nothing.
+    """
+    groups: dict[str, list[tuple[dict, str, str]]] = {}
+    for item in readable:
+        groups.setdefault(item[2].lower(), []).append(item)
+    out = []
+    for group in groups.values():
+        keeper = min(
+            group,
+            key=lambda item: (
+                item[0]["name"] != item[2],
+                item[0].get("createdTime", ""),
+                item[0]["id"],
+            ),
+        )
+        for f, head, want in group:
+            vid = fmt.parse_header(head).get("Video ID", "")
+            if f is not keeper[0] and vid:
+                want = with_video_id(want, vid, f.get("mimeType", ""))
+            out.append((f, want))
+    return out
+
+
 def rename(drive, file_id: str, name: str) -> None:
     with_retry(
         lambda: (
@@ -94,11 +133,10 @@ def _rename_all(args) -> int:
         print("  profile for an account that has it.")
         return 1
 
-    files = list_docs(drive, args.folder_id)
+    files = list_docs(drive, args.folder_id, with_created=True)
     print(f"  files       : {len(files)}\n")
 
-    changes, unchanged, unreadable, seen = [], 0, [], {}
-
+    readable, unreadable = [], []
     for i, f in enumerate(files, 1):
         if i % 200 == 0:
             print(f"  ...read {i}/{len(files)}", flush=True)
@@ -107,26 +145,14 @@ def _rename_all(args) -> int:
         except Exception as exc:
             unreadable.append((f["name"], str(exc)[:60]))
             continue
-
         want = wanted_name(head, f["name"], f.get("mimeType", ""))
         if not want:
             unreadable.append((f["name"], "no Title line in header"))
             continue
+        readable.append((f, head, want))
 
-        # Two videos can share a title. Appending the id keeps the second
-        # from silently taking the first one's name.
-        key = want.lower()
-        if key in seen:
-            vid = fmt.parse_header(head).get("Video ID", "")
-            if vid:
-                stem, dot, ext = want.rpartition(".")
-                want = (
-                    f"{stem} [{vid}].{ext}"
-                    if dot and f.get("mimeType") != DOC_MIME
-                    else f"{want} [{vid}]"
-                )
-        seen[key] = True
-
+    changes, unchanged = [], 0
+    for f, want in with_shared_titles_marked(readable):
         if want == f["name"]:
             unchanged += 1
         else:

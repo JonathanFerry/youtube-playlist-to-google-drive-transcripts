@@ -78,6 +78,7 @@ class FakeDrive:
             "appProperties": dict(props or {}),
             "modifiedTime": self._stamp(),
         }
+        self.store[fid]["createdTime"] = self.store[fid]["modifiedTime"]
         return fid
 
     def live(self, folder="F"):
@@ -156,9 +157,10 @@ class _Files:
             for f in self.d.live(folder):
                 if prop and f["appProperties"].get(prop.group(1)) != prop.group(2):
                     continue
-                out.append(
-                    {k: f[k] for k in ("id", "name", "mimeType", "modifiedTime", "appProperties")}
-                )
+                keys = ["id", "name", "mimeType", "modifiedTime", "appProperties"]
+                if fields and "createdTime" in fields:
+                    keys.append("createdTime")
+                out.append({k: f[k] for k in keys})
             return {"files": out}
 
         return _Req(run)

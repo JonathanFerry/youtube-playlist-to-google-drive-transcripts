@@ -114,6 +114,40 @@ class Maintenance(Base):
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
 
+    def rename_with_listing(self, reverse):
+        real = drive_mod.list_docs
+
+        def listing(drive, folder_id, **kw):
+            out = real(drive, folder_id, **kw)
+            return list(reversed(out)) if reverse else out
+
+        with (
+            patch.object(rename_to_titles, "list_docs", listing),
+            patch.object(rename_to_titles.time, "sleep"),
+        ):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        return sorted(f["name"] for f in self.drive.live())
+
+    def test_shared_titles_are_named_the_same_in_any_listing_order(self):
+        self.drive.add("old a.txt", txt("Interview", A))
+        self.drive.add("old b.txt", txt("Interview", B))
+        expected = sorted(["Interview.txt", f"Interview [{B}].txt"])  # the older file keeps it
+        for reverse in (True, False, True):
+            with self.subTest(reverse=reverse):
+                self.assertEqual(self.rename_with_listing(reverse), expected)
+        self.assertIn("to rename       : 0", self.out.getvalue().split("[APPLY]")[-1])
+
+    def test_the_file_that_has_the_plain_name_keeps_it(self):
+        self.drive.add("old a.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", B))
+        for reverse in (False, True):
+            self.assertEqual(
+                self.rename_with_listing(reverse), sorted(["Interview.txt", f"Interview [{A}].txt"])
+            )
+        self.assertEqual(
+            self.drive.store["f2"]["name"], "Interview.txt"
+        )  # B's file was not renamed
+
     def test_title_line_is_changed_in_the_header_only(self):
         body_line = "He said Title: Interview twice."
         paras = ["Title: Interview\n", f"Video ID: {A}\n", "-" * 60 + "\n", body_line + "\n"]

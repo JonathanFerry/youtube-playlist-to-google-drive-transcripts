@@ -18,6 +18,10 @@ All notable changes to this project. Versions follow
   installed.
 - `tools.export` limits file names by bytes as well as characters, so
   long emoji or CJK titles no longer fail with "File name too long".
+- `tools.rename_to_titles` decides which of several same-title files gets
+  the ` [videoId]` suffix by the files themselves (the one already holding
+  the plain name, else the oldest), not by listing order, so a second run
+  renames nothing.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.
