@@ -1,0 +1,116 @@
+# Setup
+
+Everything needed to point the tool at your own playlist and Drive
+folder. For a first look, the [offline demo](../README.md#quick-start)
+needs none of this.
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Where files are kept](#where-files-are-kept)
+- [Google credentials](#google-credentials)
+- [Configuration](#configuration)
+- [More than one Google account](#more-than-one-google-account)
+- [Files kept out of git](#files-kept-out-of-git)
+
+## Requirements
+
+- Python 3.11 or newer (the config loader uses `tomllib`).
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) on `PATH`.
+- macOS or Linux. The Windows lock code exists but is not tested.
+
+`yt-dlp` is invoked as a command, not imported, and needs updating far
+more often than anything else here; YouTube changes break it regularly.
+Install it separately (`brew install yt-dlp` or `pipx install yt-dlp`) so
+it can be upgraded on its own schedule.
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .          # or: .venv/bin/pip install -r requirements.txt
+mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"   # macOS
+cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcripts/config.toml"
+mkdir -p ~/.config/yt-playlist-transcripts                              # Linux
+cp config.example.toml ~/.config/yt-playlist-transcripts/config.toml
+```
+
+## Where files are kept
+
+Configuration and credentials (`config.toml`, `jobs.toml`,
+`credentials.json`, `token-<profile>.json`) go in a config directory, and
+the manifests and lock files in a state directory, outside the code
+checkout:
+
+| System | Config directory | State directory |
+|---|---|---|
+| macOS | `~/Library/Application Support/yt-playlist-transcripts` | same |
+| Linux | `~/.config/yt-playlist-transcripts` | `~/.local/state/yt-playlist-transcripts` |
+| Windows | `%APPDATA%\yt-playlist-transcripts` | same |
+
+Set `YT2DRIVE_HOME` to use one directory of your choice for both. A
+checkout that already has `config.toml`, `jobs.toml`, `credentials.json`,
+a token or `manifest.json` in the repository folder keeps using that
+folder, so existing setups need no changes. `yt2drive check-auth` prints
+the directories in use.
+
+## Google credentials
+
+1. Create a project at [console.cloud.google.com](https://console.cloud.google.com).
+2. Enable the **Google Drive API** and **Google Docs API**.
+3. Under **Google Auth Platform → Data Access**, add these scopes:
+   `auth/drive`, `auth/documents`.
+4. Under **Audience**, publish the app. Apps left in Testing mode issue
+   refresh tokens that expire after seven days.
+5. Under **Clients**, create an OAuth client of type **Desktop app** and
+   download the JSON as `credentials.json` into the config directory.
+
+The first command that needs Google opens a browser once to sign in, then
+caches a refresh token. Tokens are saved in the config directory as
+`token.json` for the `default` profile and `token-<profile>.json` for any
+other, readable by your user only.
+
+The broad `auth/drive` scope is used rather than the narrower
+`drive.file` because the bootstrap reads transcripts the app did not
+create. A token therefore gives full access to that account's Drive: keep
+the config directory out of synced folders and backups, and revoke the
+app in your Google account settings if a token leaks.
+
+## Configuration
+
+[`config.example.toml`](../config.example.toml) documents every key. The
+ones you must set:
+
+| Key | Meaning |
+|---|---|
+| `[source] playlist_url` | A public or unlisted playlist. A private one returns HTTP 403 without cookies. |
+| `[destination] folder_id` | The string after `/folders/` in the Drive folder's URL. |
+| `[destination] file_format` | `txt` (default), `md`, or `gdoc` (converted to a Google Doc). |
+
+Optional: `[auth] account` and `email` (see below),
+`[source] cookies_from_browser` for private playlists, `[behaviour]
+sync_renames` and `rate_limit_per_minute`. `delete_removed = true` is
+refused: removal from the playlist is never mirrored.
+
+Command-line flags (`--playlist-url`, `--folder-id`, `--file-format`,
+`--account`, `--manifest`) override the file for one run. To process
+several playlists in series, copy
+[`jobs.example.toml`](../jobs.example.toml) to `jobs.toml` in the config
+directory and run `yt2drive queue`; see [usage](usage.md#several-playlists).
+
+## More than one Google account
+
+Give each account a profile name (`[auth] account`) and its email
+(`[auth] email`). A run, and every tool that changes Drive (`dedupe`,
+`rename-to-titles`, `normalize-typography`, `convert-to-markdown`), then
+refuses to start if the saved token belongs to a different account (exit
+2 for the tools). Each profile keeps its own token, so switching is a
+config change and switching back does not prompt again.
+
+## Files kept out of git
+
+These normally live outside the checkout (see
+[Where files are kept](#where-files-are-kept)). For setups that keep them
+in the repository folder, `credentials.json`, every `token*.json`,
+`config.toml`, `jobs.toml`, the manifests, logs, `./export` and
+`report.md` are gitignored: secrets, your playlist and folder IDs, and
+machine-local state.
