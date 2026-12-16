@@ -71,8 +71,10 @@ All notable changes to this project. Versions follow
 - The code is one package, `yt2drive` (`yt2drive.sync`, `yt2drive.queue`,
   `yt2drive.pipeline`, `yt2drive.tools`), and the wheel installs only that
   name instead of the generic top-level `pipeline`, `tools`, `run`,
-  `run_queue` and `yt2drive` modules. The queue starts each job as
-  `python -m yt2drive.sync`;
+  `run_queue` and `yt2drive` modules. In a clone, `python run.py`,
+  `python run_queue.py`, `python -m tools.<tool>` and imports such as
+  `from pipeline.lock import FolderLock` still work through thin
+  forwarders. The queue starts each job as `python -m yt2drive.sync`;
   `tools.status` and `tools.watchdog` recognise both forms.
 - A dry run (`run.py` without `--apply`) lists the new videos and the
   renames it would make without downloading any captions or pausing

@@ -28,8 +28,9 @@ yt2drive sync --apply               # upload
 
 The code is one package, `yt2drive`. `yt2drive sync` is `python -m
 yt2drive.sync`, `yt2drive queue` is `python -m yt2drive.queue`, and
-`yt2drive <tool>` is `python -m yt2drive.tools.<tool>`; every form takes
-the same flags. See [Setup](#setup) for credentials and
+`yt2drive <tool>` is `python -m yt2drive.tools.<tool>`. In a clone,
+`python run.py`, `python run_queue.py` and `python -m tools.<tool>` run
+the same code; every form takes the same flags. See [Setup](#setup) for credentials and
 config, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## See it work, offline
@@ -267,6 +268,8 @@ yt2drive/               the package (the only thing pip installs)
     normalize_typography  restyle Google Docs
     convert_to_markdown   turn tracked .txt files into .md in place
 
+run.py  run_queue.py    forwarders, so commands run from a clone keep
+pipeline/  tools/       working (python run.py, python -m tools.status)
 examples/demo.py        the offline demonstration above
 tests/                  offline tests and the in-memory Drive they use
 ```
