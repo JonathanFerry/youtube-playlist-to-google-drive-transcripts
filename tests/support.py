@@ -56,6 +56,8 @@ class Base(unittest.TestCase):
         self.drive = FakeDrive()
         self.docs = FakeDocs(self.drive)
         self.enterContext(patch.object(mf, "BASE_DIR", self.root))
+        self.enterContext(patch.object(auth, "BASE_DIR", self.root))
+        self.enterContext(patch.object(auth, "_profile", None))
         self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
         # time is one module object, so this also covers drive and run.
         self.enterContext(patch.object(resilience.time, "sleep"))

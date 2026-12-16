@@ -46,15 +46,15 @@ _TOKEN_PATH = BASE_DIR / "token.json"  # legacy, still honoured
 _profile: str | None = None
 
 
-def _profile_from_config() -> str:
-    """Read auth.account straight from config.toml.
+def _auth_config() -> dict:
+    """The [auth] table of config.toml, or {} when there is no config.toml.
 
     Read directly rather than through pipeline.config, because tools that
     never call config.load() must still act as the configured account.
     """
     path = BASE_DIR / "config.toml"
     if not path.exists():
-        return "default"
+        return {}
     # A config file that exists but cannot be read is an error, not an
     # absent setting: falling back to "default" would pick a different
     # account's token without saying so.
@@ -63,14 +63,26 @@ def _profile_from_config() -> str:
             raw = tomllib.load(fh)
     except tomllib.TOMLDecodeError as exc:
         raise SystemExit(f"config.toml is not valid TOML: {exc}") from None
-    account = (
-        raw.get("auth", {}).get("account", "default")
-        if isinstance(raw.get("auth", {}), dict)
-        else None
-    )
+    table = raw.get("auth", {})
+    if not isinstance(table, dict):
+        raise SystemExit(f"config.toml: auth must be a table, got {table!r}")
+    return table
+
+
+def _profile_from_config() -> str:
+    """auth.account from config.toml, or "default"."""
+    account = _auth_config().get("account", "default")
     if not isinstance(account, str):
         raise SystemExit(f"config.toml: auth.account must be a string, got {account!r}")
     return account.strip() or "default"
+
+
+def configured_email() -> str:
+    """auth.email from config.toml, lowercased, or "" when it is not set."""
+    email = _auth_config().get("email", "")
+    if not isinstance(email, str):
+        raise SystemExit(f"config.toml: auth.email must be a string, got {email!r}")
+    return email.strip().lower()
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -91,6 +103,33 @@ def signed_in_email(drive) -> str:
         lambda: drive.about().get(fields="user(emailAddress)").execute(), label="about"
     )
     return about.get("user", {}).get("emailAddress", "").lower()
+
+
+def expected_email(account: str | None, account_email: str | None) -> str:
+    """The email a command acting as account must be signed in as, or "".
+
+    An explicit account_email wins (an empty one turns the check off).
+    Otherwise the configured auth.email applies when the command acts as
+    the configured profile, as it does for sync runs and queue jobs.
+    """
+    if account_email is not None:
+        return account_email.strip().lower()
+    if not account or account.strip() == _profile_from_config():
+        return configured_email()
+    return ""
+
+
+def wrong_account(drive, account: str, expected: str) -> str:
+    """Why the signed-in account must not be used, or "" when it may."""
+    if not expected:
+        return ""
+    who = signed_in_email(drive)
+    if who == expected:
+        return ""
+    return (
+        f"REFUSING: profile '{account}' is signed in as {who or 'unknown'}, "
+        f"but this run expects {expected}."
+    )
 
 
 def active_profile() -> str:

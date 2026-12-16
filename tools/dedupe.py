@@ -24,8 +24,12 @@ Trash, never deleted: Drive keeps trash for 30 days.
     python -m tools.dedupe --manifest playlist.json --folder-id XXX
     python -m tools.dedupe --manifest playlist.json --folder-id XXX --apply
 
+Like a sync run, it refuses to start when the token is signed in as an
+account other than the expected one (--account-email, or auth.email in
+config.toml for the configured profile).
+
 Exit status: 0 done (or nothing to do), 1 a read or trash failed,
-2 refused to start (missing or mismatched manifest).
+2 refused to start (missing or mismatched manifest, wrong account).
 """
 
 from __future__ import annotations
@@ -152,6 +156,11 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
     ap.add_argument("--account", help="account profile to act as (default: config.toml)")
+    ap.add_argument(
+        "--account-email",
+        help="refuse to run unless signed in as this email "
+        "(default: auth.email in config.toml, for the configured profile)",
+    )
     args = ap.parse_args()
     if args.account:
         auth.set_profile(args.account)
@@ -168,6 +177,14 @@ def main() -> int:
 
 def _dedupe(args, tracked) -> int:
     drive = drive_service()
+    refusal = auth.wrong_account(
+        drive,
+        auth.active_profile(),
+        auth.expected_email(args.account, getattr(args, "account_email", None)),
+    )
+    if refusal:
+        print(refusal)
+        return 2
     docs = list_docs(drive, args.folder_id)
     to_trash, review = plan(drive, docs, tracked)
 

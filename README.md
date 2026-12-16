@@ -149,8 +149,9 @@ create. Tokens are saved in the config directory as
 `token-<profile>.json`, written readable by your user only.
 
 If you use more than one Google account, give each a profile name
-(`[auth] account`) and its email (`[auth] email`). A run then refuses to
-write if the saved token belongs to a different account.
+(`[auth] account`) and its email (`[auth] email`). A run, and
+`tools.dedupe`, then refuse to start if the saved token belongs to a
+different account.
 
 ## Usage
 

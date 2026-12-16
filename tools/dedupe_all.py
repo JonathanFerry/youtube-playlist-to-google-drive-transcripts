@@ -61,6 +61,8 @@ def main() -> int:
             # The job's own account, as run_queue.py uses it. Without one,
             # dedupe falls back to config.toml, which the queue never edits.
             cmd += ["--account", job["account"]]
+        if "email" in job:
+            cmd += ["--account-email", job["email"]]
         if apply:
             cmd.append("--apply")
 

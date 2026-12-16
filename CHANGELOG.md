@@ -42,6 +42,9 @@ All notable changes to this project. Versions follow
   still running.
 
 ### Security
+- `tools.dedupe`, which moves files to Trash, checks the signed-in account
+  like a sync run does: `--account-email`, or `[auth] email` for the
+  configured profile. `tools.dedupe_all` passes each job's `email`.
 - Config, credentials, tokens and state live in the per-user config and
   state directories (or `YT2DRIVE_HOME`), outside the code checkout. A
   checkout that already keeps them in the repository folder keeps using it.
