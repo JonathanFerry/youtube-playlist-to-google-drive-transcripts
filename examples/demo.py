@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import io
 import json
-import platform
 import shutil
-import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -92,8 +90,6 @@ def main() -> int:
     def entries():
         return json.loads((tmp / "demo.json").read_text())["entries"]
 
-    print(f"Python {platform.python_version()}, commit {commit()}\n")
-
     # 1 ---------------------------------------------------------------
     playlist[:] = [
         fetch.Video(A, "Interview"),
@@ -150,19 +146,6 @@ def main() -> int:
         p.stop()
     shutil.rmtree(tmp, ignore_errors=True)
     return 0
-
-
-def commit() -> str:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
 
 
 if __name__ == "__main__":
