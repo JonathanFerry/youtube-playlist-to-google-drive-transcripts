@@ -27,7 +27,7 @@ from types import SimpleNamespace as NS
 
 import run
 import run_queue
-from pipeline import auth, config
+from pipeline import auth, config, drive as drive_mod, fetch, lock
 from tools import bootstrap, dedupe
 
 A, B, C = "a1234567890", "b1234567890", "c1234567890"
@@ -44,6 +44,7 @@ class Base(unittest.TestCase):
         self.drive = FakeDrive()
         self.docs = FakeDocs(self.drive)
         self.enterContext(patch.object(mf, "BASE_DIR", self.root))
+        self.enterContext(patch.object(lock, "LOCK_DIR", self.root / ".locks"))
 
     def manifest(self, rows, folder="F", name="m.json"):
         m = mf.Manifest(self.root / name, folder)
@@ -105,6 +106,13 @@ class Cleanup(Base):
         d1 = self.drive.add("Interview.txt", txt("Interview", A))
         self.drive.add("Renamed.txt", txt("Renamed", A))
         self.run_dedupe(self.manifest([(A, d1)]), "--apply")
+        self.assertEqual(self.drive.trashed, [])
+
+    def test_refuses_while_a_run_holds_the_folder(self):
+        d1 = self.drive.add("Interview.txt", txt("Interview", A))
+        self.drive.add("Interview.txt", txt("Interview", A))
+        with lock.FolderLock("F", "a running sync"):
+            self.assertEqual(self.run_dedupe(self.manifest([(A, d1)]), "--apply"), 3)
         self.assertEqual(self.drive.trashed, [])
 
     def test_missing_manifest_refuses(self):
@@ -320,6 +328,209 @@ class Identity(Base):
                     with self.assertRaises(SystemExit):
                         auth.set_profile(name)
         auth._profile = None
+
+
+
+VTT = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nOne small step.\n"
+
+
+class Pipeline(Base):
+    """Review items 04, 05, 11: one file per video, honest results."""
+
+    def setUp(self):
+        super().setUp()
+        self.videos = [fetch.Video(A, "Interview")]
+        for target, value in ((run, "drive_service"), (run, "docs_service")):
+            self.enterContext(patch.object(target, value,
+                                           return_value=self.drive if "drive" in value else self.docs))
+        self.enterContext(patch.object(run.time, "sleep"))
+        self.enterContext(patch.object(drive_mod.time, "sleep"))
+        self.enterContext(patch.object(run.fetch, "playlist", side_effect=lambda *a: list(self.videos)))
+        self.enterContext(patch.object(run.fetch, "captions", return_value=VTT))
+        self.args = NS(manifest="m.json", limit=0, apply=True)
+
+    def cfg(self, file_format="gdoc"):
+        return config.Config("p", "", "F", file_format, "home", False, True, 60)
+
+    def row(self, vid=A):
+        return json.loads((self.root / "m.json").read_text())["entries"][vid]
+
+    def test_create_that_committed_before_failing_is_found(self):
+        self.drive.fail_create_after_commit = 1
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        self.assertEqual((self.drive.creates, len(self.drive.live())), (1, 1))
+        self.assertEqual(self.row()["status"], "completed")
+        self.assertEqual(self.row()["drive_file_id"], self.drive.live()[0]["id"])
+        self.assertEqual(len(self.docs.batches), 1)
+
+    def test_style_failure_then_rerun_styles_the_same_file(self):
+        self.docs.fail_style = 1
+        self.assertEqual(run._run(self.args, self.cfg(), False), 4)
+        first = self.row()
+        self.assertEqual(first["status"], "format_pending")
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        self.assertEqual(self.drive.creates, 1)
+        self.assertEqual(self.row()["drive_file_id"], first["drive_file_id"])
+        self.assertEqual(self.row()["status"], "completed")
+        self.assertEqual([d for d, _ in self.docs.batches], [first["drive_file_id"]])
+
+    def test_style_range_stops_before_the_final_newline(self):
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        fid, requests = self.docs.batches[0]
+        end = self.docs.documents().get(documentId=fid).execute()["body"]["content"][-1]["endIndex"]
+        span = requests[0]["updateTextStyle"]["range"]
+        self.assertEqual((span["startIndex"], span["endIndex"]), (1, end - 1))
+
+    def test_file_created_by_an_interrupted_run_is_adopted(self):
+        fid = self.drive.add("Interview.txt", txt("Interview", A, "One small step."),
+                             props={drive_mod.APP_VIDEO_KEY: A})
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.creates, 0)
+        self.assertEqual((self.row()["drive_file_id"], self.row()["word_count"]), (fid, 3))
+
+    def test_two_created_files_stop_for_review(self):
+        for _ in range(2):
+            self.drive.add("Interview.txt", txt("Interview", A), props={drive_mod.APP_VIDEO_KEY: A})
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+        self.assertEqual(self.drive.creates, 0)
+        self.assertIn("review the folder", self.row()["note"])
+
+    def test_text_and_markdown_still_upload_once(self):
+        for f in ("txt", "md"):
+            with self.subTest(f):
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.drive.store.clear()
+                before = self.drive.creates
+                run._run(self.args, self.cfg(f), False)
+                run._run(self.args, self.cfg(f), False)
+                self.assertEqual(self.drive.creates - before, 1)
+
+    def test_failed_save_keeps_the_last_good_manifest_and_stops(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        self.assertEqual(run._run(NS(manifest="m.json", limit=1, apply=True),
+                                  self.cfg("txt"), False), 0)
+        good = (self.root / "m.json").read_bytes()
+        real_replace = mf.os.replace
+
+        def full_disk(src, dst):
+            raise OSError(28, "No space left on device")
+        with patch.object(mf.os, "replace", full_disk):
+            rc = run._run(self.args, self.cfg("txt"), False)
+        self.assertEqual(rc, 5)
+        self.assertEqual((self.root / "m.json").read_bytes(), good)
+        self.assertNotIn("Manifest saved", self.out.getvalue().split("[APPLY]")[-1])
+        self.assertEqual(list(self.root.glob(".*.tmp")), [])
+        # The upload that could not be recorded is found, not repeated.
+        mf.os.replace = real_replace
+        creates = self.drive.creates
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.creates, creates)
+        self.assertIn(B, json.loads((self.root / "m.json").read_text())["entries"])
+
+    def test_upload_failure_exits_4(self):
+        self.drive.fail_create = 5
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+
+    def test_incomplete_playlist_changes_nothing(self):
+        with patch.object(run.fetch, "playlist",
+                          side_effect=fetch.PlaylistIncomplete("stopped part way")):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 1)
+        self.assertFalse((self.root / "m.json").exists())
+
+    def test_rename_uses_each_files_own_format(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        # The configured format changed to gdoc; the stored file is still .txt.
+        self.assertEqual(run._run(self.args, self.cfg("gdoc"), False), 0)
+        f = self.drive.store[self.row()["drive_file_id"]]
+        self.assertEqual(f["name"], "Interview, renamed.txt")
+        self.assertEqual(self.docs.batches, [])
+
+
+class Captions(unittest.TestCase):
+    """Review item 11: only a statement about the video is 'unavailable'."""
+
+    def run_ytdlp(self, stderr, code=1):
+        proc = NS(stdout="", returncode=code, stderr=stderr)
+        with patch.object(fetch.subprocess, "run", return_value=proc):
+            return fetch.captions(A)
+
+    def test_classification(self):
+        cases = {
+            "ERROR: [youtube] x: Video unavailable. This video has been removed": fetch.Unavailable,
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access": fetch.Unavailable,
+            "ERROR: [youtube] x: Sign in to confirm your age": fetch.Unavailable,
+            "ERROR: unable to download video data: HTTP Error 429: Too Many Requests": fetch.RateLimited,
+            "ERROR: <urlopen error [Errno 8] nodename nor servname provided>": fetch.FetchFailed,
+            "ERROR: connection timed out": fetch.FetchFailed,
+            "": fetch.FetchFailed,
+        }
+        for stderr, kind in cases.items():
+            with self.subTest(stderr), self.assertRaises(kind):
+                self.run_ytdlp(stderr)
+
+    def test_success_without_a_track_is_no_captions(self):
+        with self.assertRaises(fetch.NoCaptions):
+            self.run_ytdlp("", code=0)
+
+    def test_timeout_is_a_failure(self):
+        with patch.object(fetch.subprocess, "run",
+                          side_effect=fetch.subprocess.TimeoutExpired("yt-dlp", 1)):
+            with self.assertRaises(fetch.FetchFailed):
+                fetch.captions(A)
+            with self.assertRaises(fetch.PlaylistIncomplete):
+                fetch.playlist("p")
+
+
+LOCK_HOLDER = """
+import sys, time
+sys.path.insert(0, {root!r})
+from pipeline import lock
+from pathlib import Path
+lock.LOCK_DIR = Path({lockdir!r})
+try:
+    with lock.FolderLock("F", sys.argv[1]):
+        print("GOT", flush=True)
+        time.sleep(float(sys.argv[2]))
+except lock.AlreadyRunning:
+    print("REFUSED", flush=True)
+"""
+
+
+class Locking(unittest.TestCase):
+    """Review item 06, with real separate processes."""
+
+    def setUp(self):
+        import subprocess
+        self.sp = subprocess
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = str(Path(__file__).resolve().parent.parent)
+        self.script = self.tmp / "holder.py"
+        self.script.write_text(LOCK_HOLDER.format(root=root, lockdir=str(self.tmp / ".locks")))
+
+    def start(self, label, hold):
+        return self.sp.Popen([sys.executable, str(self.script), label, str(hold)],
+                             stdout=self.sp.PIPE, text=True)
+
+    def test_two_processes_one_winner(self):
+        procs = [self.start(f"p{i}", 1.5) for i in range(4)]
+        outs = sorted(p.communicate(timeout=30)[0].strip() for p in procs)
+        self.assertEqual(outs.count("GOT"), 1, outs)
+
+    def test_crashed_owner_does_not_block(self):
+        holder = self.start("crash", 60)
+        self.assertEqual(holder.stdout.readline().strip(), "GOT")
+        holder.kill()
+        holder.wait(timeout=10)
+        holder.stdout.close()
+        nxt = self.start("next", 0)
+        out = nxt.communicate(timeout=30)[0].strip().splitlines()
+        self.assertEqual(out[-1], "GOT", out)
+
+    def test_different_folders_do_not_block_each_other(self):
+        with patch.object(lock, "LOCK_DIR", self.tmp / ".locks"):
+            with lock.FolderLock("F1", "a"), lock.FolderLock("F2", "b"):
+                pass
 
 
 if __name__ == "__main__":

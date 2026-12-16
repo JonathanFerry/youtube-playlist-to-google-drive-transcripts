@@ -41,6 +41,7 @@ from pipeline import config as config_mod
 from pipeline.auth import drive_service, docs_service
 from pipeline import format as fmt
 from pipeline.drive import list_docs, read_header
+from pipeline.lock import run_locked
 from pipeline.manifest import Manifest, Entry, COMPLETED
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -112,7 +113,13 @@ def main() -> int:
 
     cfg = config_mod.load()
     folder_id = args.folder_id or cfg.folder_id
+    if args.apply:
+        return run_locked(folder_id, f"bootstrap {args.manifest}",
+                          lambda: _bootstrap(args, cfg, folder_id))
+    return _bootstrap(args, cfg, folder_id)
 
+
+def _bootstrap(args, cfg, folder_id) -> int:
     drive, docs_api = drive_service(), docs_service()
     meta = drive.files().get(fileId=folder_id, fields="name").execute()
 

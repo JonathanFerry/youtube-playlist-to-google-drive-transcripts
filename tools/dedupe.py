@@ -45,6 +45,7 @@ from pipeline import auth
 from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import list_docs, read_text
+from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
 
 BASE = Path(__file__).resolve().parent.parent
@@ -161,6 +162,13 @@ def main() -> int:
     except SystemExit as exc:
         return int(exc.code or 2)
 
+    if args.apply:
+        return run_locked(args.folder_id, f"dedupe {args.manifest}",
+                          lambda: _dedupe(args, tracked))
+    return _dedupe(args, tracked)
+
+
+def _dedupe(args, tracked) -> int:
     drive = drive_service()
     docs = list_docs(drive, args.folder_id)
     to_trash, review = plan(drive, docs, tracked)
