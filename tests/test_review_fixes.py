@@ -482,6 +482,45 @@ class Captions(unittest.TestCase):
                 fetch.playlist("p")
 
 
+class Cleaner(unittest.TestCase):
+    """Review item 10: remove rolling repetition, keep speech."""
+
+    def text(self, vtt):
+        from pipeline import clean
+        return clean.vtt_to_text(vtt)[0]
+
+    def test_rolling_fixture(self):
+        vtt = (Path(__file__).parent / "data" / "rolling_auto.vtt").read_text(encoding="utf-8")
+        self.assertEqual(self.text(vtt), (
+            "so today we're going to talk about how the archive keeps track of videos "
+            "and why a title is not enough two interviews can share a title no really two "
+            "of them the number we saw was 42 and then we took the train to Rome was late "
+            "I said it again I said it again thank you thank you all"))
+
+    def test_manual_captions(self):
+        vtt = ("WEBVTT\n\nSTYLE\n::cue { color: white }\n\nNOTE written by hand\n\n"
+               "1\n00:01.000 --> 00:03.000\n- [Anna] Who's there?\n<i>It's me.</i>\n\n"
+               "2\n00:04.000 --> 00:06.000 line:90%\n[applause] Caf\u00e9 &amp; \u201cquotes\u201d\n\n"
+               "3\n00:07.000 --> 00:08.000\n7\n\n"
+               "intro-cue\n00:20.000 --> 00:21.000\nWho's there?\n")
+        self.assertEqual(self.text(vtt),
+                         "Who's there? It's me. Caf\u00e9 & \u201cquotes\u201d 7 Who's there?")
+
+    def test_repetition_later_in_time_is_kept(self):
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nI agree.\n\n"
+               "00:00:09.000 --> 00:00:10.000\nI agree.\n")
+        self.assertEqual(self.text(vtt), "I agree. I agree.")
+
+    def test_one_word_overlap_is_not_merged(self):
+        vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nwhat I said was that\n\n"
+               "00:00:02.000 --> 00:00:04.000\nthat is wrong\n")
+        self.assertEqual(self.text(vtt), "what I said was that that is wrong")
+
+    def test_windows_line_endings_and_no_header(self):
+        vtt = "00:00:00.000 --> 00:00:01.000\r\nHello.\r\n\r\n00:00:05.000 --> 00:00:06.000\r\nBye.\r\n"
+        self.assertEqual(self.text(vtt), "Hello. Bye.")
+
+
 LOCK_HOLDER = """
 import sys, time
 sys.path.insert(0, {root!r})
