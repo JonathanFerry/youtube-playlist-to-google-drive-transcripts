@@ -6,6 +6,9 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Fixed
+- `yt2drive` prints the error message of a command that stops with one
+  (a missing or invalid config, missing credentials) instead of exiting
+  silently, and restores `sys.argv` afterwards.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.

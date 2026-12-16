@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -44,6 +46,7 @@ def test_arguments_and_exit_code_pass_through():
 
     with patch("run.main", fake_main), patch("sys.argv", ["yt2drive"]):
         assert yt2drive.main(["sync", "--apply", "--limit", "3"]) == 4
+        assert sys.argv == ["yt2drive"]  # restored afterwards
     assert seen["argv"] == ["yt2drive sync", "--apply", "--limit", "3"]
 
 
@@ -53,3 +56,31 @@ def test_system_exit_becomes_the_exit_code():
 
     with patch("run_queue.main", fake_main), patch("sys.argv", ["yt2drive"]):
         assert yt2drive.main(["queue"]) == 3
+
+
+def test_system_exit_message_is_printed(capsys):
+    def fake_main():
+        raise SystemExit("Missing /x/config.toml")
+
+    with patch("run.main", fake_main), patch("sys.argv", ["yt2drive"]):
+        assert yt2drive.main(["sync"]) == 1
+    assert "Missing /x/config.toml" in capsys.readouterr().err
+
+
+def test_missing_config_is_reported(tmp_path):
+    """End to end, in a fresh process with an empty home directory."""
+    import os
+    import subprocess
+
+    root = Path(__file__).resolve().parent.parent
+    env = {**os.environ, "YT2DRIVE_HOME": str(tmp_path)}
+    for command in ("sync", "check-auth"):
+        proc = subprocess.run(
+            [sys.executable, "-c", "import yt2drive, sys; sys.exit(yt2drive.main())", command],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 1
+        assert "config.toml" in proc.stderr

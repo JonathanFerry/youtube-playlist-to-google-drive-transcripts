@@ -60,12 +60,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"yt2drive: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
         return 2
     module = importlib.import_module(COMMANDS[name][0])
+    saved_argv = sys.argv
     sys.argv = [f"yt2drive {name}", *rest]
     try:
         result = module.main()
     except SystemExit as exc:
-        return exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        return exit_status(exc.code)
+    finally:
+        sys.argv = saved_argv
     return int(result or 0)
+
+
+def exit_status(code) -> int:
+    """The exit status for SystemExit(code), printing a message code as Python does."""
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code
+    print(code, file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
