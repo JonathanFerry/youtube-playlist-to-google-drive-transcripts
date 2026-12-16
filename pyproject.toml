@@ -19,7 +19,12 @@ dependencies = [
     "google-auth-oauthlib>=1.2",
 ]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Environment :: Console",
@@ -34,6 +39,7 @@ yt2drive = "yt2drive.cli:main"
 
 [project.urls]
 Repository = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
+Changelog = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/blob/main/CHANGELOG.md"
 
 # Only the yt2drive package is installed. run.py, run_queue.py, pipeline/
 # and tools/ at the top of a checkout are thin forwarders to it.
