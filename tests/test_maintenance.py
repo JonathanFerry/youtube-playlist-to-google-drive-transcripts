@@ -1,0 +1,239 @@
+"""Maintenance tools: export, typography, renames, conversion and reports."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from pipeline import config
+from pipeline import drive as drive_mod
+from pipeline import format as fmt
+from pipeline import manifest as mf
+from tests.fakes import DOC_MIME
+from tests.support import (
+    FID,
+    PLAYLIST,
+    A,
+    B,
+    Base,
+    C,
+    MockedServices,
+    txt,
+)
+from tools import (
+    audit,
+    convert_to_markdown,
+    dedupe_all,
+    export,
+    normalize_typography,
+    rename_to_titles,
+    status,
+)
+
+
+class Maintenance(Base):
+    """Tools agree on file types; reports read manifests only."""
+
+    def setUp(self):
+        super().setUp()
+        for mod in (export, normalize_typography, rename_to_titles, convert_to_markdown):
+            self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
+            if hasattr(mod, "docs_service"):
+                self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
+        for mod in (export, audit, convert_to_markdown):
+            self.enterContext(patch.object(mod, "STATE_DIR", self.root))
+        for mod in (audit, convert_to_markdown):
+            self.enterContext(patch.object(mod, "CONFIG_DIR", self.root))
+        self.enterContext(patch.object(export.time, "sleep"))
+
+    def test_export_reads_each_type_and_names_shared_titles_stably(self):
+        a = self.drive.add("Interview.txt", txt("Interview", A))
+        b = self.drive.add(
+            "Interview.md", txt("Interview", B, builder=fmt.build_markdown), "text/markdown"
+        )
+        c = self.drive.add("Other", txt("Other", C), DOC_MIME)
+        m = self.manifest([(A, a), (B, b), (C, c)])
+        rows = json.loads(m.read_text())
+        rows["entries"][C]["title"] = "Other"
+        m.write_text(json.dumps(rows))
+        out = self.root / "out"
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+        self.assertEqual(
+            sorted(p.name for p in out.iterdir()),
+            [f"Interview [{A}].txt", f"Interview [{B}].md", "Other.txt"],
+        )
+        self.assertEqual((out / "Other.txt").read_text(encoding="utf-8"), txt("Other", C))
+        # A rerun resumes: nothing is fetched again.
+        self.drive.store.clear()
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+
+    def test_export_never_overwrites_another_file(self):
+        a = self.drive.add("Interview.txt", txt("Interview", A))
+        m = self.manifest([(A, a)])
+        out = self.root / "out"
+        out.mkdir()
+        (out / "Interview.txt").write_text("my own notes", encoding="utf-8")
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+        self.assertEqual((out / "Interview.txt").read_text(encoding="utf-8"), "my own notes")
+        self.assertEqual([p.name for p in out.iterdir()], ["Interview.txt"])
+
+    def test_export_failure_leaves_no_partial_file(self):
+        a = self.drive.add("Interview.txt", txt("Interview", A))
+        m = self.manifest([(A, a)])
+        out = self.root / "out"
+        with patch.object(export.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_typography_touches_docs_only(self):
+        self.drive.add("One.txt", txt("One", A))
+        self.drive.add("Two.md", txt("Two", B), "text/markdown")
+        d = self.drive.add("Three", txt("Three", C), DOC_MIME)
+        cfg = config.Config("p", "", "F", "txt", "home", False, True, 60)
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(normalize_typography, "audit", return_value=["font"]) as check,
+        ):
+            self.assertEqual(self.cli(normalize_typography, "--apply"), 0)
+        self.assertEqual([c.args[1] for c in check.call_args_list], [d])
+        self.assertEqual([fid for fid, _ in self.docs.batches], [d])
+
+    def test_rename_keeps_each_files_type(self):
+        self.drive.add("old one.txt", txt("New One", A))
+        self.drive.add("old two", txt("New Two", B), DOC_MIME)
+        self.drive.add(
+            "old three.md", txt("New Three", C, builder=fmt.build_markdown), "text/markdown"
+        )
+        with patch.object(rename_to_titles.time, "sleep"):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        self.assertEqual(
+            sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
+        )
+
+    def test_title_line_is_changed_in_the_header_only(self):
+        body_line = "He said Title: Interview twice."
+        paras = ["Title: Interview\n", f"Video ID: {A}\n", "-" * 60 + "\n", body_line + "\n"]
+        content, index = [], 1
+        for text in paras:
+            content.append(
+                {
+                    "startIndex": index,
+                    "endIndex": index + len(text),
+                    "paragraph": {"elements": [{"textRun": {"content": text}}]},
+                }
+            )
+            index += len(text)
+        docs = unittest.mock.MagicMock()
+        docs.documents().get().execute.return_value = {"body": {"content": content}}
+        self.assertTrue(drive_mod.update_title_line(docs, "d1", "Interview", "Renamed"))
+        reqs = docs.documents().batchUpdate.call_args.kwargs["body"]["requests"]
+        self.assertEqual(reqs[0]["deleteContentRange"]["range"], {"startIndex": 8, "endIndex": 17})
+        self.assertEqual(reqs[1]["insertText"], {"location": {"index": 8}, "text": "Renamed"})
+        self.assertFalse(drive_mod.update_title_line(docs, "d1", "Not there", "X"))
+
+    def test_convert_needs_a_tracked_file_and_its_own_folder(self):
+        tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
+        self.drive.add("Stray.txt", txt("Stray", B), folder=FID)
+        self.drive.add(
+            "Extra.txt", txt("Extra", C).replace("Source:", "Notes: mine\nSource:"), folder=FID
+        )
+        m = mf.Manifest(self.root / "first.json", FID)
+        m.record(mf.Entry(A, mf.COMPLETED, "One", tracked))
+        m.save()
+        (self.root / "jobs.toml").write_text(
+            f'[[job]]\nname = "First"\nfolder_id = "{FID}"\nplaylist_url = "{PLAYLIST}"\n',
+            encoding="utf-8",
+        )
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(convert_to_markdown.time, "sleep"),
+        ):
+            rc = self.cli(convert_to_markdown, "--apply")
+        self.assertEqual(rc, 1)  # two files need a person
+        self.assertEqual(
+            sorted(f["name"] for f in self.drive.live(FID)), ["Extra.txt", "One.md", "Stray.txt"]
+        )
+        self.assertIn("not tracked", self.out.getvalue())
+        self.assertIn("did not write", self.out.getvalue())
+
+    def test_convert_without_jobs_uses_the_config_folder(self):
+        tracked = self.drive.add("One.txt", txt("One", A), folder=FID)
+        m = mf.Manifest(self.root / "manifest.json", FID)
+        m.record(mf.Entry(A, mf.COMPLETED, "One", tracked))
+        m.save()
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(convert_to_markdown.time, "sleep"),
+        ):
+            rc = self.cli(convert_to_markdown, "--apply")
+        self.assertEqual(rc, 0)
+        self.assertEqual([f["name"] for f in self.drive.live(FID)], ["One.md"])
+
+    def test_batch_tools_check_jobs_first(self):
+
+        jobs = self.root / "jobs.toml"
+        jobs.write_text('[[job]]\nfolder_id = "FOLDER0001"\n', encoding="utf-8")
+        with (
+            patch.object(dedupe_all, "JOBS_PATH", jobs),
+            patch.object(dedupe_all.subprocess, "run") as spawn,
+        ):
+            self.assertNotIn(self.cli(dedupe_all), (0, None))
+            self.assertNotIn(self.cli(convert_to_markdown), (0, None))
+        spawn.assert_not_called()
+
+    def test_reports_read_configured_manifests_only(self):
+        self.manifest([(A, "d1")], name="manifest.json")
+        self.manifest([(B, "d2")], name="first.json")
+        (self.root / "jobs.toml").write_text(
+            '[[job]]\nname = "First"\nfolder_id = "F"\nplaylist_url = "p"\n', encoding="utf-8"
+        )
+        (self.root / "token-work.json").write_text('{"entries": {"x": {}}}')
+        (self.root / "credentials.json").write_text("{}")
+        _, rows, _ = audit.build()
+        self.assertEqual([r[0] for r in rows], ["manifest", "first"])
+        with patch.object(status, "STATE_DIR", self.root):
+            self.assertEqual(
+                [p.name for p in status.manifest_paths()], ["manifest.json", "first.json"]
+            )
+
+    def test_report_warns_about_a_broken_manifest(self):
+        (self.root / "bad.json").write_text("{not json")
+        with redirect_stdout(io.StringIO()), patch.object(sys, "stderr", io.StringIO()) as err:
+            out, rows, _ = audit.build(["bad.json", "missing.json"])
+        self.assertEqual(rows, [])
+        self.assertIn("bad.json: unreadable", err.getvalue())
+        self.assertIn("missing.json: missing", "\n".join(out))
+
+
+class MaintenanceWithMockedDrive(MockedServices):
+    """Maintenance tools against a mocked Drive."""
+
+    def test_plain_text_export_uses_media(self):
+        self.prepare()
+        body = fmt.build_document("Interview", A, "Body", "test")
+        self.api.get_media.return_value.execute.return_value = body.encode()
+        self.api.export.return_value.execute.side_effect = RuntimeError("wrong route for txt")
+        out = self.root / "out"
+        self.cli(export, "--manifest", self.mc, "--out", out, "--apply")
+        self.assertEqual([p.read_text(encoding="utf-8") for p in out.glob("*.txt")], [body])
+        self.api.export.assert_not_called()
+
+    def test_only_docs_are_sent_to_docs(self):
+        self.add_file()
+        with (
+            patch.object(config, "load", return_value=self.cfg),
+            patch.object(normalize_typography, "list_docs", return_value=self.files),
+        ):
+            self.cli(normalize_typography)
+        self.docs.documents.return_value.get.return_value.execute.assert_not_called()
+
+    def test_report_includes_default_manifest(self):
+        self.prepare()
+        _, tables, _ = audit.build()
+        self.assertEqual([(n, good) for _, n, good, _ in tables], [(1, 1)])

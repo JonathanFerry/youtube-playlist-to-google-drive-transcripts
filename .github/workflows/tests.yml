@@ -34,7 +34,7 @@ jobs:
           pip install -r requirements.txt
           # Test-only: pyflakes for lint, PyYAML so the front-matter check
           # actually runs instead of being skipped.
-          pip install pyflakes PyYAML
+          pip install pyflakes PyYAML pytest
 
       - name: Lint
         run: pyflakes *.py pipeline/*.py tools/*.py tests/*.py tests/data/*.py examples/*.py
@@ -66,11 +66,8 @@ jobs:
             python -m "tools.$n" --help > /dev/null
           done
 
-      - name: Legacy checks
-        run: python tests/test_pipeline.py
-
-      - name: Behaviour tests
-        run: python -m unittest discover -s tests -p "test_*review*.py" -v
+      - name: Tests
+        run: python -m pytest -q
 
       - name: Offline demo
         run: python examples/demo.py

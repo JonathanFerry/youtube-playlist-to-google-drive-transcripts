@@ -1,0 +1,210 @@
+"""The sync run (run.py): one file per video, accurate results and exit codes."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+import run
+from pipeline import config, drive, fetch
+from pipeline import drive as drive_mod
+from pipeline import manifest as mf
+from tests.support import (
+    VTT,
+    A,
+    B,
+    Base,
+    MockedServices,
+    txt,
+)
+
+
+class Sync(Base):
+    """One file per video, accurate results."""
+
+    def setUp(self):
+        super().setUp()
+        self.videos = [fetch.Video(A, "Interview")]
+        for target, value in ((run, "drive_service"), (run, "docs_service")):
+            self.enterContext(
+                patch.object(
+                    target, value, return_value=self.drive if "drive" in value else self.docs
+                )
+            )
+        self.enterContext(patch.object(run.time, "sleep"))
+        self.enterContext(patch.object(drive_mod.time, "sleep"))
+        self.enterContext(
+            patch.object(run.fetch, "playlist", side_effect=lambda *a: list(self.videos))
+        )
+        self.enterContext(patch.object(run.fetch, "captions", return_value=VTT))
+        self.args = NS(manifest="m.json", limit=0, apply=True)
+
+    def cfg(self, file_format="gdoc"):
+        return config.Config("p", "", "F", file_format, "home", False, True, 60)
+
+    def row(self, vid=A):
+        return json.loads((self.root / "m.json").read_text())["entries"][vid]
+
+    def test_create_that_committed_before_failing_is_found(self):
+        self.drive.fail_create_after_commit = 1
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        self.assertEqual((self.drive.creates, len(self.drive.live())), (1, 1))
+        self.assertEqual(self.row()["status"], "completed")
+        self.assertEqual(self.row()["drive_file_id"], self.drive.live()[0]["id"])
+        self.assertEqual(len(self.docs.batches), 1)
+
+    def test_style_failure_then_rerun_styles_the_same_file(self):
+        self.docs.fail_style = 1
+        self.assertEqual(run._run(self.args, self.cfg(), False), 4)
+        first = self.row()
+        self.assertEqual(first["status"], "format_pending")
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        self.assertEqual(self.drive.creates, 1)
+        self.assertEqual(self.row()["drive_file_id"], first["drive_file_id"])
+        self.assertEqual(self.row()["status"], "completed")
+        self.assertEqual([d for d, _ in self.docs.batches], [first["drive_file_id"]])
+
+    def test_style_range_stops_before_the_final_newline(self):
+        self.assertEqual(run._run(self.args, self.cfg(), False), 0)
+        fid, requests = self.docs.batches[0]
+        end = self.docs.documents().get(documentId=fid).execute()["body"]["content"][-1]["endIndex"]
+        span = requests[0]["updateTextStyle"]["range"]
+        self.assertEqual((span["startIndex"], span["endIndex"]), (1, end - 1))
+
+    def test_file_created_by_an_interrupted_run_is_adopted(self):
+        fid = self.drive.add(
+            "Interview.txt",
+            txt("Interview", A, "One small step."),
+            props={drive_mod.APP_VIDEO_KEY: A},
+        )
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.creates, 0)
+        self.assertEqual((self.row()["drive_file_id"], self.row()["word_count"]), (fid, 3))
+
+    def test_two_created_files_stop_for_review(self):
+        for _ in range(2):
+            self.drive.add("Interview.txt", txt("Interview", A), props={drive_mod.APP_VIDEO_KEY: A})
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+        self.assertEqual(self.drive.creates, 0)
+        self.assertIn("review the folder", self.row()["note"])
+
+    def test_text_and_markdown_still_upload_once(self):
+        for f in ("txt", "md"):
+            with self.subTest(f):
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.drive.store.clear()
+                before = self.drive.creates
+                run._run(self.args, self.cfg(f), False)
+                run._run(self.args, self.cfg(f), False)
+                self.assertEqual(self.drive.creates - before, 1)
+
+    def test_failed_save_keeps_the_last_good_manifest_and_stops(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        self.assertEqual(
+            run._run(NS(manifest="m.json", limit=1, apply=True), self.cfg("txt"), False), 0
+        )
+        good = (self.root / "m.json").read_bytes()
+        real_replace = mf.os.replace
+
+        def full_disk(src, dst):
+            raise OSError(28, "No space left on device")
+
+        with patch.object(mf.os, "replace", full_disk):
+            rc = run._run(self.args, self.cfg("txt"), False)
+        self.assertEqual(rc, 5)
+        self.assertEqual((self.root / "m.json").read_bytes(), good)
+        self.assertNotIn("Manifest saved", self.out.getvalue().split("[APPLY]")[-1])
+        self.assertEqual(list(self.root.glob(".*.tmp")), [])
+        # The upload that could not be recorded is found, not repeated.
+        mf.os.replace = real_replace
+        creates = self.drive.creates
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.creates, creates)
+        self.assertIn(B, json.loads((self.root / "m.json").read_text())["entries"])
+
+    def test_upload_failure_exits_4(self):
+        self.drive.fail_create = 5
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+
+    def test_incomplete_playlist_changes_nothing(self):
+        with patch.object(
+            run.fetch, "playlist", side_effect=fetch.PlaylistIncomplete("stopped part way")
+        ):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 1)
+        self.assertFalse((self.root / "m.json").exists())
+
+    def test_rename_uses_each_files_own_format(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        # The configured format changed to gdoc; the stored file is still .txt.
+        self.assertEqual(run._run(self.args, self.cfg("gdoc"), False), 0)
+        f = self.drive.store[self.row()["drive_file_id"]]
+        self.assertEqual(f["name"], "Interview, renamed.txt")
+        self.assertEqual(self.docs.batches, [])
+
+
+class SyncWithMockedDrive(MockedServices):
+    """Sync against a mocked Drive."""
+
+    def test_txt_repeat_and_restart(self):
+        self.videos.append(fetch.Video(A, "Second listing"))
+        self.assertEqual(run._run(self.args, self.cfg, False), 0)
+        self.add_file()
+        self.assertEqual(run._run(self.args, self.cfg, False), 0)
+        self.assertEqual(self.api.create.call_count, 1)
+        self.assertEqual(json.loads(self.mc.read_text())["entries"][A]["drive_file_id"], "d1")
+
+    def test_markdown_replay(self):
+        self.cfg.file_format = "md"
+        self.assertEqual(run._run(self.args, self.cfg, False), 0)
+        self.add_file(mime="text/markdown")
+        self.assertEqual(run._run(self.args, self.cfg, False), 0)
+        self.assertEqual(self.api.create.call_count, 1)
+        self.assertEqual(json.loads(self.mc.read_text())["entries"][A]["status"], "completed")
+
+    def test_removed_kept(self):
+        self.prepare((A, B))
+        self.add_file()
+        self.add_file("d2")
+        self.assertEqual(run._run(self.args, self.cfg, False), 0)
+        self.api.update.assert_not_called()
+        self.api.delete.assert_not_called()
+        self.assertEqual(json.loads(self.mc.read_text())["entries"][B]["drive_file_id"], "d2")
+
+    def test_docs_replay(self):
+        self.cfg.file_format = "gdoc"
+        run._run(self.args, self.cfg, False)
+        self.add_file(mime=drive.DOC_MIME)
+        run._run(self.args, self.cfg, False)
+        row = json.loads(self.mc.read_text())["entries"][A]
+        self.assertEqual(
+            (self.api.create.call_count, row["status"], row["drive_file_id"]),
+            (1, "completed", "d1"),
+            self.log.getvalue(),
+        )
+        self.docs.documents().batchUpdate.assert_called()
+
+    def test_style_failure_preserves_file_id(self):
+        self.cfg.file_format = "gdoc"
+        with patch.object(
+            drive, "apply_typography", create=True, side_effect=RuntimeError("style interrupted")
+        ):
+            run._run(self.args, self.cfg, False)
+        row = json.loads(self.mc.read_text())["entries"][A]
+        self.assertEqual(row.get("drive_file_id"), "d1")
+
+    def test_failed_upload_signals_problem(self):
+        self.api.create.return_value.execute.side_effect = RuntimeError("upload failed")
+        rc = run._run(self.args, self.cfg, False)
+        self.assertNotEqual(rc, 0, self.log.getvalue())
+
+    def test_save_error_is_not_success(self):
+        with patch.object(Path, "write_text", side_effect=OSError("mock disk full")):
+            try:
+                rc = run._run(self.args, self.cfg, False)
+            except OSError:
+                return
+        self.assertNotEqual(rc, 0, self.log.getvalue())
+        self.assertNotIn("Manifest saved", self.log.getvalue())
