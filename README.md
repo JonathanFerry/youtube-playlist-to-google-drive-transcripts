@@ -4,21 +4,47 @@
 [![release](https://img.shields.io/github/v/release/JonathanFerry/youtube-playlist-to-google-drive-transcripts)](https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/releases/latest)
 [![license](https://img.shields.io/github/license/JonathanFerry/youtube-playlist-to-google-drive-transcripts)](LICENSE)
 
-Mirrors a YouTube playlist into Google Drive as searchable transcript
-documents.
+Save the English captions available for a YouTube playlist as searchable
+files in Google Drive. The sync tracks videos by ID, so two interviews
+can share a title. When a video leaves the playlist, sync keeps the
+existing transcript.
 
-Add a video to the playlist, run the script, and only that video is
-processed — everything already captured is skipped. Transcripts are never
-deleted: videos removed from the playlist keep their documents, which
-matters when a creator later makes a video private or takes it down.
+This tool uses existing captions. It does not transcribe audio. Use it
+only for material you have permission to archive. Start with the
+offline example below.
 
 Specified and QA'd by Jonathan Ferry; built with
 [Claude Code](https://claude.com/claude-code).
 
+## See it work, offline
+
+```bash
+python examples/demo.py
+```
+
+The demo runs the real pipeline three times against an in-memory Drive
+with generated captions. No Google account or network is needed. CI runs
+it on every change. Output on Python 3.12:
+
+```text
+1. First run: playlist lists A, A, B; A and B are both titled 'Interview'
+   exit 0; files in Drive: 2; uploads: 2
+   Interview.txt   Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
+   Interview.txt   Video ID bbbbbbbbbbb  "a second interview that happens to share the"
+
+2. Second run: A renamed on YouTube, B removed from the playlist
+   exit 0; new uploads: 0; A's file ID unchanged: True; A's file now named: 'Interview (2019).txt'
+   B still in Drive: True; cleanup preview (exit 0): verified copies        : 0
+
+3. Recovery: C uploads as a Google Doc; styling fails once
+   run 1 exit 4: status 'format_pending', file f3
+   run 2 exit 0: status 'completed', file f3; uploads for C: 1; styled: ['f3']
+```
+
 ## What you get
 
-One document per video in your Drive folder, named after the video
-(invented sample):
+One file per video in your Drive folder, named after the video (invented
+sample):
 
 ```text
 Title: How Rivers Carve Canyons
@@ -30,30 +56,30 @@ Source: YouTube captions via yt-dlp
 Most of the canyon you see today was cut in the last five million years. The river didn't do it alone, though: every flood carried sand and boulders that worked like sandpaper on the riverbed...
 ```
 
-The header lets the tool, or anyone reading, match a document back to its
-video. The body is one flowing paragraph with the caption duplication
-removed, so it reads like a transcript rather than subtitles.
+The header lets the tool, or anyone reading, match a file back to its
+video. The body is one flowing paragraph with YouTube's rolling-caption
+repetition removed, so it reads like a transcript rather than subtitles.
+Plain text is the default; Markdown (`file_format = "md"`) and Google
+Docs (`"gdoc"`) are also available.
 
-## What it does
+## How it tells videos apart
 
-- Reads a public or unlisted YouTube playlist
-- Pulls existing captions — no audio download, no transcription cost
-- Collapses YouTube's rolling-caption duplication, where each cue repeats
-  the tail of the previous one and naive extraction triples the text
-- Uploads to a Drive folder with a provenance header, as plain text by
-  default, as Markdown (`file_format = "md"`), or as a Google Doc if you
-  prefer browser-readable output
-- Applies consistent typography at write time
-- Syncs document titles when a video is renamed on YouTube
-- Detects documents deleted from Drive and reprocesses them
-- Reports what it could not process — no captions, private, or deleted —
-  and retries those on later runs
+A title cannot identify a video. Two interviews can share one, and a
+creator can rename a video at any time. So:
 
-## What it does not do
-
-No speech-to-text. Videos without captions are reported, not transcribed.
-That keeps the dependency footprint to Python and yt-dlp, at the cost of
-roughly 5% of a typical playlist.
+- A local manifest records every video by its YouTube ID, with the Drive
+  file that holds its transcript. Only a video whose ID is recorded as
+  complete is skipped; everything else is retried on the next run.
+- A video listed twice in a playlist is processed once.
+- Every file this tool creates carries its video ID as a private Drive
+  property. If an upload succeeds on Google's side but the reply is lost,
+  the next attempt finds that file instead of uploading a second copy.
+- A renamed video keeps its file; only the name (and the header line, for
+  Docs and Markdown) changes.
+- A video that leaves the playlist keeps its transcript. Sync never
+  deletes or trashes anything. A separate cleanup command, `tools.dedupe`,
+  can move files to Drive's Trash, and only a file that is an exact copy
+  of a transcript the manifest tracks.
 
 ## Setup
 
@@ -66,7 +92,7 @@ cp config.example.toml config.toml   # then edit it
 ```
 
 `yt-dlp` is invoked as a command, not imported, and needs updating far
-more often than anything else here — YouTube changes break it regularly.
+more often than anything else here; YouTube changes break it regularly.
 Install it separately (`brew install yt-dlp` or `pipx install yt-dlp`) so
 it can be upgraded on its own schedule.
 
@@ -76,93 +102,143 @@ it can be upgraded on its own schedule.
 2. Enable the **Google Drive API** and **Google Docs API**
 3. Under **Google Auth Platform → Data Access**, add these scopes:
    `auth/drive`, `auth/documents`, `auth/drive.metadata.readonly`
-4. Under **Audience**, publish the app — apps left in Testing mode issue
+4. Under **Audience**, publish the app. Apps left in Testing mode issue
    refresh tokens that expire after seven days
 5. Under **Clients**, create an OAuth client of type **Desktop app** and
    download the JSON as `credentials.json`
 
-The broad `auth/drive` scope is required rather than the narrower
-`drive.file`, because the bootstrap has to read documents the app did not
-create.
+The broad `auth/drive` scope is used rather than the narrower
+`drive.file` because the bootstrap reads transcripts the app did not
+create. Tokens are saved next to the code as `token-<profile>.json`,
+written readable by your user only, and are gitignored.
+
+If you use more than one Google account, give each a profile name
+(`[auth] account`) and its email (`[auth] email`). A run then refuses to
+write if the saved token belongs to a different account.
 
 ## Usage
 
 ```bash
-.venv/bin/python tools/check_auth.py      # verify credentials and scopes
-.venv/bin/python tools/bootstrap.py       # dry run over existing documents
-.venv/bin/python tools/bootstrap.py --apply
-.venv/bin/python run.py                   # dry run
-.venv/bin/python run.py --apply           # process and upload
+python -m tools.check_auth          # who is signed in; can it write to the folder?
+python -m tools.bootstrap           # dry run over transcripts already in the folder
+python -m tools.bootstrap --apply
+python run.py                       # dry run
+python run.py --apply               # process and upload
 ```
 
 **Run the bootstrap first if the destination folder already contains
-transcripts.** It matches each document to its video ID so existing work
-is never reprocessed. Without it, every document looks missing and the
-whole playlist is fetched again.
+transcripts.** It records each complete transcript by its video ID so
+existing work is not processed again. A file is recorded only if its
+header, URL, video ID and body agree; anything else is listed for you.
 
-Every command is a dry run by default. Nothing is written until `--apply`.
+Every command is a dry run until `--apply`.
+
+### What each command reads and changes
+
+| Command | Local files written | Reads from Google | Changes in Drive |
+|---|---|---|---|
+| `run.py` (dry run) | none | playlist, captions, folder listing | none |
+| `run.py --apply` | manifest, lock | same | creates files; renames files whose video was renamed; styles new Docs |
+| `run_queue.py --apply` | one manifest per job | same, per job | same, per job (`config.toml` is never edited) |
+| `tools.bootstrap --apply` | manifest | folder files | none |
+| `tools.check_auth` | token on first use | account, folder, one Doc | none |
+| `tools.dedupe --apply` | none | folder files | moves verified copies to Trash |
+| `tools.export --apply` | files in `--out` | tracked files | none |
+| `tools.audit -o FILE` | that report | none | none |
+| `tools.rename_to_titles --apply` | none | folder files | renames files |
+| `tools.normalize_typography --apply` | none | Docs | restyles Docs |
+| `tools.convert_to_markdown --apply` | none | tracked .txt files | rewrites them as .md (same file ID; Drive keeps the old revision) |
+
+### Exit status of `run.py`
+
+`0` done · `1` could not start (config, account, folder, or an
+incomplete playlist listing) · `2` stopped early (circuit breaker or
+quota) · `3` another run holds the folder · `4` finished, but some
+videos failed or still need formatting; the next run retries them ·
+`5` the manifest could not be saved, so the run stopped.
 
 ### Maintenance
 
 ```bash
-.venv/bin/python run_queue.py --apply               # several playlists in series
-.venv/bin/python tools/status.py                    # progress across all runs
-.venv/bin/python tools/watchdog.py                  # alert when a run breaks
-.venv/bin/python tools/audit.py -o report.md --full # what was captured, and why not
-.venv/bin/python tools/dedupe.py --manifest X --folder-id Y
-.venv/bin/python tools/normalize_typography.py      # audit formatting
-.venv/bin/python tools/export.py --manifest X.json --out ./export
-.venv/bin/python tests/test_pipeline.py             # tests
+python run_queue.py --apply                     # several playlists in series (jobs.toml)
+python -m tools.status                          # progress across runs
+python -m tools.watchdog                        # alert when a run breaks
+python -m tools.audit -o report.md --full       # what was captured, and why not
+python -m tools.dedupe --manifest X.json --folder-id Y
+python -m tools.export --manifest X.json --out ./export
+python -m tools.normalize_typography            # Docs only
 ```
 
-New uploads are formatted at write time, so this is only needed for
-documents created before that existed, or to repair manual edits.
+### Tests
 
+```bash
+pip install pyflakes PyYAML
+python tests/test_pipeline.py
+python -m unittest tests.test_archive_review tests.test_review_fixes -v
+```
+
+`test_archive_review.py` is an outside reviewer's set of cases, kept
+as supplied; `test_review_fixes.py` covers the fixes made in response.
+All of them run offline against stand-ins for YouTube, Drive and Docs.
+
+## Limits
+
+- **English captions only.** The tool asks for the `en-orig`, `en-US` and
+  `en` tracks. A video with none of them is reported as "no captions" and
+  retried later; how many there are depends on the playlist. The track
+  name does not say whether a person or YouTube's recogniser wrote it.
+- **Rolling captions.** A word or phrase repeated right after a line that
+  ends with the same words is indistinguishable from YouTube's own
+  repetition and is dropped once.
+- **One computer at a time.** The folder lock stops two runs on the same
+  computer. It cannot see a run on another computer.
+- **Google Docs output** has been exercised against the in-memory Drive
+  only; check it in a test folder before relying on it.
 
 ## Layout
 
 ```
 run.py                  process one playlist
-run_queue.py            process several in series
+run_queue.py            process several in series (jobs.toml)
+examples/demo.py        the offline demonstration above
 
 pipeline/               imported, never run directly
   auth  config  format  clean  fetch
   drive  manifest  resilience  lock
 
 tools/                  run occasionally, on their own
-  export                pull transcripts out of Drive as plain text
-  bootstrap             build a manifest from documents already in Drive
-  check_auth            verify credentials and scopes
+  bootstrap             record transcripts already in a folder
+  check_auth            verify the account and the folder
   audit                 what was captured, and why the rest was not
-  status                progress across all runs
-  watchdog              alert when a run breaks
-  dedupe / dedupe_all   remove duplicate documents
-  normalize_typography  audit and repair formatting
+  status / watchdog     progress, and alerts when a run breaks
+  dedupe / dedupe_all   move verified duplicate copies to Trash
+  export                copy transcripts to a local folder
+  rename_to_titles      names from each file's header title
+  normalize_typography  restyle Google Docs
+  convert_to_markdown   turn tracked .txt files into .md in place
 
-tests/
+tests/                  offline tests and the in-memory Drive they use
 ```
 
 ## Files kept out of git
 
-`credentials.json`, `token.json`, `config.toml`, and the manifest are all
-gitignored — two secrets, your playlist and folder IDs, and machine-local
-state holding Drive file IDs.
+`credentials.json`, every `token*.json`, `config.toml`, `jobs.toml`, the
+manifests, logs, `./export` and `report.md` are gitignored: secrets,
+your playlist and folder IDs, and machine-local state.
 
 ## Notes
 
 **Multiple playlists.** Use a separate manifest per destination folder via
-`--manifest`. The code refuses to run when the manifest's folder and the
-config's folder disagree, rather than guessing.
+`--manifest`, or list the playlists in `jobs.toml` for `run_queue.py`.
+The code refuses to run when the manifest's folder and the configured
+folder disagree, rather than guessing.
 
 **Typography.** Setting font and size alone is not enough. Converting
 plain text to a Google Doc applies the default NORMAL_TEXT style, which
 carries 1.15 line spacing and space after each paragraph, and those
-survive a font change. All four properties are set together.
-
-**The trailing paragraph.** Every Google Doc ends with an empty paragraph.
-Left at the editor defaults it is invisible when rendered, but Ctrl/Cmd+A
-selects it, and the toolbar then shows blank font and size fields because
-the selection spans mixed values. Styling ranges include it.
+survive a font change. All four properties are set together, from the
+first character to just before the document's final newline, which the
+Docs API does not allow a style range to include.
 
 ## Forking and contributions
 
