@@ -147,8 +147,9 @@ it can be upgraded on its own schedule.
 
 The broad `auth/drive` scope is used rather than the narrower
 `drive.file` because the bootstrap reads transcripts the app did not
-create. Tokens are saved in the config directory as
-`token-<profile>.json`, written readable by your user only.
+create. Tokens are saved in the config directory as `token.json` for
+the `default` profile and `token-<profile>.json` for any other, written
+readable by your user only.
 
 If you use more than one Google account, give each a profile name
 (`[auth] account`) and its email (`[auth] email`). A run, and
