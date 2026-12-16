@@ -382,6 +382,38 @@ class Paths(unittest.TestCase):
         self.assertEqual(target.stat().st_mode & 0o777, 0o700)
 
 
+class TokenScopes(unittest.TestCase):
+    """A token granted the older, larger scope set refreshes without consent."""
+
+    def test_existing_token_refreshes_without_a_new_consent(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        old_scopes = auth.SCOPES + ["https://www.googleapis.com/auth/drive.metadata.readonly"]
+        token = root / "token.json"
+        token.write_text(json.dumps({
+            "token": "old", "refresh_token": "r", "client_id": "c", "client_secret": "s",
+            "token_uri": "https://oauth2.googleapis.com/token", "scopes": old_scopes,
+            "expiry": "2020-01-01T00:00:00Z"}))
+        sent = []
+
+        def transport(url, method="GET", body=None, headers=None, **_):
+            sent.append(body)
+            return NS(status=200, headers={}, data=json.dumps({
+                "access_token": "new", "expires_in": 3600,
+                "scope": " ".join(old_scopes)}).encode())
+        self.enterContext(patch.object(auth, "_TOKEN_PATH", token))
+        self.enterContext(patch.object(auth, "_profile", "default"))
+        self.enterContext(patch.object(auth, "Request", return_value=transport))
+        self.enterContext(patch.object(auth, "InstalledAppFlow",
+                                       side_effect=AssertionError("consent prompt")))
+        creds = auth.get_credentials()
+        self.assertEqual(creds.token, "new")
+        self.assertEqual(len(sent), 1)
+        from urllib.parse import parse_qs
+        scope = parse_qs(sent[0].decode())["scope"][0]
+        self.assertEqual(sorted(scope.split()), sorted(old_scopes))
+        self.assertEqual(json.loads(token.read_text())["token"], "new")
+
+
 class Identity(Base):
     """A run that expects one email refuses a token for another."""
 

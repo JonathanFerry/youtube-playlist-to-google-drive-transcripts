@@ -23,10 +23,11 @@ from googleapiclient.discovery import build
 
 from pipeline import paths
 
+# drive covers metadata reads too, so drive.metadata.readonly is not asked
+# for. Saved tokens refresh with the scopes recorded in them (see below).
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/documents",
-    "https://www.googleapis.com/auth/drive.metadata.readonly",
 ]
 
 # Credentials, tokens and config.toml live in the config directory
@@ -105,7 +106,9 @@ def get_credentials() -> Credentials:
 
     tp = token_path()
     if tp.exists():
-        creds = Credentials.from_authorized_user_file(str(tp), SCOPES)
+        # Scopes come from the token file itself, so a token granted an
+        # earlier scope set refreshes exactly as it was granted.
+        creds = Credentials.from_authorized_user_file(str(tp))
 
     if creds and creds.valid:
         return creds

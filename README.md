@@ -121,7 +121,7 @@ it can be upgraded on its own schedule.
 1. Create a project at [console.cloud.google.com](https://console.cloud.google.com)
 2. Enable the **Google Drive API** and **Google Docs API**
 3. Under **Google Auth Platform → Data Access**, add these scopes:
-   `auth/drive`, `auth/documents`, `auth/drive.metadata.readonly`
+   `auth/drive`, `auth/documents`
 4. Under **Audience**, publish the app. Apps left in Testing mode issue
    refresh tokens that expire after seven days
 5. Under **Clients**, create an OAuth client of type **Desktop app** and
