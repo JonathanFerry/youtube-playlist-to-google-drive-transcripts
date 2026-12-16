@@ -129,6 +129,38 @@ def parse_header(text: str) -> dict:
     return fields
 
 
+def retitle(text: str, title: str) -> str | None:
+    """text with its header title set to title, or None if it has no Title line.
+
+    Only the Title line (and, in Markdown, the heading under the front
+    matter) changes. Every other byte, including fields added by hand, is
+    kept.
+    """
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    if not split_document(text)[0]:
+        return None
+    clean = normalize_title(title)
+    lines = text.split("\n")
+    in_front = lines[0].strip() == FRONT_MATTER
+    for i in range(1 if in_front else 0, len(lines)):
+        if lines[i].startswith(DELIMITER[:20]) or (in_front and lines[i].strip() == FRONT_MATTER):
+            return None
+        if lines[i].startswith("Title: "):
+            lines[i] = f"Title: {_q(clean) if in_front else clean}"
+            break
+    else:
+        return None
+    if in_front:
+        try:
+            close = lines.index(FRONT_MATTER, 1)
+        except ValueError:
+            return None
+        heading = next((i for i in range(close + 1, len(lines)) if lines[i].strip()), None)
+        if heading is not None and lines[heading].startswith("# "):
+            lines[heading] = f"# {clean}"
+    return "\n".join(lines)
+
+
 def split_document(text: str) -> tuple[dict, str]:
     """A document's header fields and its body, whichever format it is.
 

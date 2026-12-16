@@ -89,7 +89,7 @@ def with_retry(fn, *args, label: str = "", **kwargs):
     Jitter is added so that concurrent retries do not resynchronise into
     a thundering herd against the same quota window.
     """
-    last = None
+    last: Exception | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             return fn(*args, **kwargs)
@@ -110,6 +110,7 @@ def with_retry(fn, *args, label: str = "", **kwargs):
             )
             time.sleep(delay)
 
+    assert last is not None
     if is_rate_limit(last):
         raise QuotaExhausted(
             f"rate limited after {MAX_ATTEMPTS} attempts; stopping so the "

@@ -46,6 +46,9 @@ jobs:
           ruff check .
           ruff format --check .
 
+      - name: Type check
+        run: mypy
+
       - name: Import every module
         # A local module that shadows a standard-library name fails on
         # import, not on use, so check every module imports cleanly.
@@ -90,7 +93,7 @@ jobs:
           cd sdist-x/*/ && python -m pytest -q -p no:cacheprovider
 
       - name: Tests with coverage
-        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=77
+        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=84
 
       - name: Offline demo
         run: python examples/demo.py

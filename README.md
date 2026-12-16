@@ -41,12 +41,9 @@ python examples/demo.py
 
 The demo runs the real pipeline three times against an in-memory Drive
 with generated captions. No Google account or network is needed. CI runs
-it on every change. Output on Python 3.12 (the first line names the
-Python version and the commit you run):
+it on every change. Its output:
 
 ```text
-Python 3.12.13, commit f211368
-
 1. First run: playlist lists A, A, B; A and B are both titled 'Interview'
    exit 0; files in Drive: 2; uploads: 2
    Interview.txt   Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"

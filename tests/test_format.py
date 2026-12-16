@@ -57,3 +57,26 @@ def test_text_document_converts_to_markdown_without_loss():
 
 def test_unrecognised_text_is_not_a_transcript():
     assert fmt.split_document("just some words") == ({}, "")
+
+
+@pytest.mark.parametrize("build", [fmt.build_document, fmt.build_markdown])
+def test_retitle_matches_a_document_built_with_the_new_title(build):
+    old = build("Interview", "abc12345678", "Title: Interview, he said.", fmt.SOURCE_CAPTIONS)
+    new = fmt.retitle(old, TRICKY)
+    assert new == build(TRICKY, "abc12345678", "Title: Interview, he said.", fmt.SOURCE_CAPTIONS)
+    assert fmt.parse_header(new)["Title"] == TRICKY
+    assert fmt.split_document(new)[1] == "Title: Interview, he said."
+
+
+def test_retitle_keeps_fields_added_by_hand():
+    old = fmt.build_document("Old", "abc12345678", "body", "src").replace(
+        "Source:", "Notes: mine\nSource:"
+    )
+    new = fmt.retitle(old, "New")
+    assert new == old.replace("Title: Old", "Title: New")
+
+
+def test_retitle_needs_a_header():
+    assert fmt.retitle("just some words", "New") is None
+    no_title = fmt.build_document("Old", "abc12345678", "body", "src").replace("Title: Old\n", "")
+    assert fmt.retitle(no_title, "New") is None

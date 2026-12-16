@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +28,7 @@ log = plog.get("lock")
 
 LOCK_DIR = paths.STATE_DIR / ".locks"
 
-if os.name == "nt":  # pragma: no cover - not exercised in CI
+if sys.platform == "win32":  # pragma: no cover - not exercised in CI
     import msvcrt
 
     def _try_lock(fd: int) -> bool:

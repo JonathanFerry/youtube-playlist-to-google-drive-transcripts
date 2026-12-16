@@ -14,6 +14,7 @@ import re
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from yt2drive.pipeline import paths
 
@@ -167,7 +168,7 @@ def load(path: Path = CONFIG_PATH, **overrides) -> Config:
     if not path.exists():
         raise SystemExit(f"Missing {path}\nCopy config.example.toml to that path and edit it.")
     cfg = parse(read_toml(path))
-    given = {
+    given: dict[str, Any] = {
         k: v.strip() if isinstance(v, str) else v
         for k, v in overrides.items()
         if v is not None and (v != "" or k == "account_email")

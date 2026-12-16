@@ -6,6 +6,17 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Fixed
+- A sync rename of a `.txt` file now updates the Title line in its header
+  too, as it already did for `.md`, so `rename_to_titles` no longer
+  renames the file back to the old title.
+- Updating a Google Doc's Title line is safe to retry: a retry after a
+  lost reply no longer garbles the line.
+- `audit` sorts misses by manifest status and the HTTP status of Google
+  errors, not by words inside the message: a Drive 503 is no longer
+  reported as a deleted video, nor a full Drive as age-restricted.
+- `check-auth` reports a folder it cannot open (a wrong ID, no access)
+  as a FAIL line and exits 1, instead of a traceback. Its calls are
+  retried like the rest of the tool's.
 - A network failure while refreshing the Google token is retried, then
   stops the run with exit 2. It no longer opens a browser sign-in.
 - A browser sign-in starts only in an interactive terminal and when
