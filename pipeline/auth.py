@@ -21,7 +21,10 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
+from pipeline import log as plog
 from pipeline import paths
+
+log = plog.get("auth")
 
 # drive covers metadata reads too, so drive.metadata.readonly is not asked
 # for. Saved tokens refresh with the scopes recorded in them (see below).
@@ -123,7 +126,7 @@ def get_credentials() -> Credentials:
             # A revoked or expired refresh token, a network failure, or an
             # unwritable token file. Anything else is a bug in this code and
             # should surface rather than be papered over with a login prompt.
-            print(f"Token refresh failed ({exc}); re-authorizing.")
+            log.warning(f"Token refresh failed ({exc}); re-authorizing.")
             creds = None
 
     if not CREDENTIALS_PATH.exists():
@@ -134,7 +137,7 @@ def get_credentials() -> Credentials:
         )
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
-    print(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
+    log.info(f"Authorising profile '{active_profile()}' — sign in as the intended account.")
     creds = flow.run_local_server(port=0)
     _write_token(tp, creds)
     return creds

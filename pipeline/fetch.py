@@ -14,6 +14,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from pipeline import log as plog
+
+log = plog.get("fetch")
+
 TIMEOUT = 300
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
@@ -101,7 +105,7 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
                 continue
             videos.append(Video(vid.strip(), title.strip()))
     if bad_ids:
-        print(f"  skipped {bad_ids} playlist entries without a valid video ID")
+        log.warning(f"  skipped {bad_ids} playlist entries without a valid video ID")
 
     if proc.returncode != 0 and videos:
         raise PlaylistIncomplete(

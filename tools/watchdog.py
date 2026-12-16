@@ -25,13 +25,19 @@ skipped quietly elsewhere.
 from __future__ import annotations
 
 import argparse
+import shlex
 import subprocess
 import time
 from datetime import datetime
 
 from pipeline.paths import STATE_DIR
+from tools.status import WORKER
+
+# Any supervisor command line, not only one started with --apply.
+ANY_SUPERVISOR = "run_queue.py|yt2drive queue"
 
 STALL_MINUTES = 20
+LOG_DIR = STATE_DIR / "logs"
 
 
 def alive(pattern: str) -> bool:
@@ -62,7 +68,14 @@ def alert(title: str, message: str, speak: str) -> None:
             [
                 "osascript",
                 "-e",
-                f'display notification "{message}" with title "{title}" sound name "Basso"',
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title (item 2 of argv) "
+                'sound name "Basso"',
+                "-e",
+                "end run",
+                message,
+                title,
             ],
             capture_output=True,
             timeout=10,
@@ -107,8 +120,8 @@ def main() -> int:
     warned = set()
     try:
         while True:
-            worker = alive("run.py --apply")
-            supervisor = alive("run_queue.py")
+            worker = alive(WORKER)
+            supervisor = alive(ANY_SUPERVISOR)
             age = newest_manifest_age()
             stamp = datetime.now().strftime("%H:%M:%S")
 
@@ -133,9 +146,10 @@ def main() -> int:
                     )
                     warned.add("chain")
                     print(
-                        "  re-arm: nohup python -u run_queue.py "
+                        f"  re-arm: mkdir -p {shlex.quote(str(LOG_DIR))} && "
+                        "nohup python -u run_queue.py "
                         "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
-                        "| head -1) > /tmp/queue_next.log 2>&1 &",
+                        f"| head -1) > {shlex.quote(str(LOG_DIR / 'queue_next.log'))} 2>&1 &",
                         flush=True,
                     )
             else:

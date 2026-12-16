@@ -74,7 +74,7 @@ jobs:
           yt2drive sync --help > /dev/null
 
       - name: Tests with coverage
-        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=73
+        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=77
 
       - name: Offline demo
         run: python examples/demo.py

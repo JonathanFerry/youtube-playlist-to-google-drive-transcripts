@@ -14,7 +14,10 @@ import time
 
 from googleapiclient.http import MediaIoBaseUpload
 
+from pipeline import log as plog
 from pipeline.resilience import is_transient, with_retry
+
+log = plog.get("drive")
 
 # Every file this tool creates carries its video ID as a private app
 # property (visible only to this OAuth client). A create can commit on
@@ -135,7 +138,7 @@ def upload_document(
             for check in range(RECHECKS if _maybe_committed(exc) else 1):
                 found = find_uploaded(drive, folder_id, video_id)
                 if len(found) == 1:
-                    print(
+                    log.warning(
                         f"        upload reported an error, but the file was "
                         f"created; using it ({found[0]['id']})"
                     )

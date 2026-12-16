@@ -15,6 +15,10 @@ import time
 
 from googleapiclient.errors import HttpError
 
+from pipeline import log as plog
+
+log = plog.get("resilience")
+
 # Worth retrying: rate limits and transient server faults.
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 # Drive reports its per-user limits as 403 with one of these reasons.
@@ -79,7 +83,7 @@ def with_retry(fn, *args, label: str = "", **kwargs):
             delay = min(BASE_DELAY * (2 ** (attempt - 1)), MAX_DELAY)
             delay += random.uniform(0, delay * 0.25)
             status = _status_of(exc)
-            print(
+            log.warning(
                 f"        retry {attempt}/{MAX_ATTEMPTS - 1} after {delay:.0f}s "
                 f"(HTTP {status}{' ' + label if label else ''})"
             )

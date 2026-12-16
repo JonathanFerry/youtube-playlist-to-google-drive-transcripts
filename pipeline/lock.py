@@ -20,7 +20,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pipeline import log as plog
 from pipeline import paths
+
+log = plog.get("lock")
 
 LOCK_DIR = paths.STATE_DIR / ".locks"
 
@@ -127,7 +130,7 @@ class FolderLock:
 
         previous = _read_owner(fd)
         if previous.get("pid"):
-            print(f"  reclaiming stale lock from pid {previous['pid']} (no longer running)")
+            log.info(f"  reclaiming stale lock from pid {previous['pid']} (no longer running)")
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
         os.write(
@@ -165,11 +168,31 @@ class FolderLock:
         return None
 
 
+def held_locks(lock_dir: Path | None = None) -> list[dict]:
+    """The lock files whose writing process is still running. Read only.
+
+    Each dict holds pid, label, folder_id and started, as written by
+    FolderLock. Nothing is locked or removed here, so a run starting at
+    the same moment is never disturbed.
+    """
+    lock_dir = LOCK_DIR if lock_dir is None else lock_dir
+    held = []
+    for path in sorted(lock_dir.glob("*.lock")) if lock_dir.is_dir() else []:
+        try:
+            info = json.loads(path.read_text(encoding="utf-8") or "{}")
+            pid = int(info.get("pid", 0) or 0)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if pid > 0 and _pid_alive(pid):
+            held.append({**info, "pid": pid, "path": path})
+    return held
+
+
 def run_locked(folder_id: str, label: str, fn) -> int:
     """Run fn() holding the folder's lock. Returns 3 if another writer has it."""
     try:
         with FolderLock(folder_id, label):
             return fn()
     except AlreadyRunning as exc:
-        print(f"\nREFUSING TO START\n\n{exc}\n")
+        log.error(f"\nREFUSING TO START\n\n{exc}\n")
         return 3

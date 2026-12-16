@@ -5,7 +5,9 @@ status.py - one-glance progress across all runs.
     python -m tools.status          # snapshot
     python -m tools.status --watch  # refresh every 60s
 
-Needs pgrep (macOS, Linux) to show running processes.
+Needs pgrep (macOS, Linux) to show running processes. Folder locks held
+by running commands are listed from the lock files. Run logs are read
+from logs/ in the state directory, or /tmp/queue*.log owned by you.
 
 Checks the supervisor separately from the worker. The log alone will not
 tell you the chain is broken: a dead supervisor still leaves its current
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import time
@@ -24,7 +27,11 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from pipeline import lock
 from pipeline.paths import STATE_DIR
+
+WORKER = "run.py --apply|yt2drive sync --apply"
+SUPERVISOR = "run_queue.py --apply|yt2drive queue --apply"
 
 
 def manifest_paths() -> list[Path]:
@@ -48,7 +55,7 @@ def running(pattern: str) -> str | None:
 
 def current_manifest() -> str:
     """Which manifest the running worker is writing to."""
-    pid = running("run.py --apply")
+    pid = running(WORKER)
     if not pid:
         return ""
     try:
@@ -77,6 +84,22 @@ def log_position(log_path: Path) -> str:
         return ""
 
 
+def run_logs() -> list[Path]:
+    """Queue logs in the state directory, plus /tmp/queue*.log owned by this user.
+
+    /tmp is shared, so a file there written by another user is ignored.
+    """
+    found = list((STATE_DIR / "logs").glob("*.log"))
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    for p in Path("/tmp").glob("queue*.log"):
+        try:
+            if uid is None or p.stat().st_uid == uid:
+                found.append(p)
+        except OSError:
+            pass
+    return found
+
+
 def summarise(path: Path) -> dict:
     try:
         d = json.loads(path.read_text())
@@ -97,9 +120,13 @@ def snapshot() -> None:
     )
     print("=" * 74)
 
-    worker = running("run.py --apply")
-    supervisor = running("run_queue.py --apply")
+    worker = running(WORKER)
+    supervisor = running(SUPERVISOR)
     active = current_manifest()
+    locks = lock.held_locks()
+    if worker and not active:
+        labels = [h.get("label", "") for h in locks if str(h.get("label", "")).endswith(".json")]
+        active = labels[0] if len(labels) == 1 else ""
 
     print("\nPROCESSES")
     print(f"  worker      {'running  ' + (active or '') if worker else 'NOT RUNNING'}")
@@ -108,6 +135,10 @@ def snapshot() -> None:
         print("    ^ the current job will finish, but nothing will start after it")
     if not worker and not supervisor:
         print("    ^ everything has stopped")
+    if locks:
+        print("\nFOLDER LOCKS")
+        for h in locks:
+            print(f"  pid {h['pid']:<7} {h.get('label') or '?':24s} since {h.get('started', '?')}")
 
     manifests = manifest_paths()
     if manifests:
@@ -134,7 +165,7 @@ def snapshot() -> None:
 
     # Use the most recently written log rather than a fixed name: a
     # restarted queue usually writes to a new file.
-    logs = sorted(Path("/tmp").glob("queue*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    logs = sorted(run_logs(), key=lambda p: p.stat().st_mtime, reverse=True)
     for log in logs:
         pos = log_position(log)
         if pos:
