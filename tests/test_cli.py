@@ -84,3 +84,12 @@ def test_missing_config_is_reported(tmp_path):
         )
         assert proc.returncode == 1
         assert "config.toml" in proc.stderr
+
+
+def test_package_main_is_the_command(capsys):
+    # Installs made before the code moved into the package point their
+    # yt2drive script at yt2drive:main.
+    import yt2drive as package
+
+    assert package.main(["--version"]) == 0
+    assert capsys.readouterr().out.startswith("yt2drive ")
