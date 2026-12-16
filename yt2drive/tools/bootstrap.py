@@ -32,6 +32,7 @@ import subprocess
 import sys
 
 from yt2drive.pipeline import config as config_mod
+from yt2drive.pipeline import fetch
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
@@ -73,10 +74,15 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     cmd += ["--", playlist_url]
 
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300).stdout
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"  (playlist lookup unavailable: {exc})")
         return {}
+    if proc.returncode != 0:
+        # A partial listing could hide a second video with the same title.
+        print(f"  (playlist lookup incomplete: {proc.stderr.strip()[-160:]})")
+        return {}
+    out = proc.stdout
 
     seen: dict[str, str] = {}
     duplicated: set[str] = set()
@@ -84,6 +90,8 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
         if "\t" not in line:
             continue
         vid, title = line.split("\t", 1)
+        if not fetch.VIDEO_ID.fullmatch(vid):
+            continue
         key = norm_title(title)
         if key in seen:
             duplicated.add(key)
