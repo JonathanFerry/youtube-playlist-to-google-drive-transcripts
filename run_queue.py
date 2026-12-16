@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pipeline import config as config_mod
-from pipeline import paths
+from pipeline import lock, paths
 
 BASE = Path(__file__).resolve().parent      # where run.py is
 CONFIG_DIR, STATE_DIR = paths.CONFIG_DIR, paths.STATE_DIR
@@ -195,11 +195,8 @@ def main() -> int:
             print("--wait-for-pid is not supported on Windows")
             return 1
         print(f"\nWaiting for pid {args.wait_for_pid} to finish...", flush=True)
-        while True:
-            try:
-                os.kill(args.wait_for_pid, 0)
-            except OSError:
-                break
+        # A process owned by another user is alive too (PermissionError).
+        while lock._pid_alive(args.wait_for_pid):
             time.sleep(30)
         print("It finished. Starting the queue.\n", flush=True)
 

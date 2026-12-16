@@ -82,7 +82,7 @@ def _lock_path(folder_id: str) -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
-    """Whether a process with this pid still exists. Diagnostic only.
+    """Whether a process with this pid still exists.
 
     Signal 0 checks existence without sending anything on POSIX. On
     Windows os.kill(pid, 0) TERMINATES the process, so it is never called

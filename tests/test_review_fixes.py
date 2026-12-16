@@ -233,7 +233,7 @@ class Queue(Base):
         self.jobs = self.root / "jobs.toml"
         self.enterContext(patch.object(run_queue, "JOBS_PATH", self.jobs))
 
-    def run_children(self, jobs_text, returncodes=None):
+    def run_children(self, jobs_text, returncodes=None, extra=()):
         self.jobs.write_text(jobs_text.replace("{P}", PLAYLIST), encoding="utf-8")
         seen, codes = [], list(returncodes or [])
 
@@ -247,7 +247,7 @@ class Queue(Base):
             seen.append(ns)
             return NS(returncode=codes.pop(0) if codes else 0)
         with patch.object(run_queue.subprocess, "run", side_effect=child):
-            rc = self.cli(run_queue, "--apply")
+            rc = self.cli(run_queue, "--apply", *extra)
         return rc, seen
 
     def test_work_home_work(self):
@@ -297,6 +297,18 @@ class Queue(Base):
                 rc, seen = self.run_children(text)
                 self.assertNotIn(rc, (0, None))
                 self.assertEqual(seen, [])
+
+    @unittest.skipIf(sys.platform == "win32", "--wait-for-pid is POSIX only")
+    def test_wait_for_pid_waits_for_another_users_process(self):
+        probes = [PermissionError(), PermissionError(), ProcessLookupError()]
+        with patch.object(lock.os, "kill", side_effect=probes) as kill, \
+                patch.object(run_queue.time, "sleep") as sleep:
+            rc, seen = self.run_children(
+                '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+                extra=("--wait-for-pid", "4242"))
+        self.assertEqual((rc, len(seen)), (0, 1))
+        self.assertEqual(kill.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
 
     def test_malformed_config_stops_the_queue(self):
         self.cfgfile.write_text("[auth\n", encoding="utf-8")
