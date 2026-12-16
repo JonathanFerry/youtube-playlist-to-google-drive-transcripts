@@ -23,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 import subprocess
-import tomllib
+
+from pipeline.config import read_toml
 
 BASE = Path(__file__).resolve().parent.parent
 JOBS_PATH = BASE / "jobs.toml"
@@ -38,8 +39,7 @@ def main() -> int:
         print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to jobs.toml and edit it.")
         return 1
 
-    with JOBS_PATH.open("rb") as fh:
-        jobs = tomllib.load(fh).get("job", [])
+    jobs = read_toml(JOBS_PATH).get("job", [])
     if not jobs:
         print("no jobs defined in jobs.toml")
         return 1
@@ -50,6 +50,10 @@ def main() -> int:
                "--manifest", manifest,
                "--folder-id", job["folder_id"],
                "--show", "0"]
+        if job.get("account"):
+            # The job's own account, as run_queue.py uses it. Without one,
+            # dedupe falls back to config.toml, which the queue never edits.
+            cmd += ["--account", job["account"]]
         if apply:
             cmd.append("--apply")
 

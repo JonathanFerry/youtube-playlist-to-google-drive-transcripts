@@ -41,6 +41,7 @@ import argparse
 import json
 from collections import defaultdict
 
+from pipeline import auth
 from pipeline import format as fmt
 from pipeline.auth import drive_service
 from pipeline.drive import list_docs, read_text
@@ -150,7 +151,10 @@ def main() -> int:
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
+    ap.add_argument("--account", help="account profile to act as (default: config.toml)")
     args = ap.parse_args()
+    if args.account:
+        auth.set_profile(args.account)
 
     try:
         tracked = load_tracked(BASE / args.manifest, args.folder_id)

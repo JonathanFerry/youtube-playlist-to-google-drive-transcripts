@@ -194,8 +194,11 @@ class ArchiveReview(unittest.TestCase):
     def test_queue_profile_does_not_carry_over(self):
         seen = []
 
-        def child(*args, **kwargs):
-            seen.append(config.load(self.cfgfile).account)
+        def child(cmd, *args, **kwargs):
+            # Settings now travel on the child's command line; config.toml
+            # is never rewritten (adapted from the review's original mock,
+            # which read the shared file).
+            seen.append(cmd[cmd.index("--account") + 1])
             return NS(returncode=0)
         with patch.object(run_queue.subprocess, "run", side_effect=child):
             run_queue.run_job(dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2)

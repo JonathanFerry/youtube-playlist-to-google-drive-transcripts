@@ -22,6 +22,7 @@ from pipeline import config as config_mod
 from pipeline import drive as drive_mod
 from pipeline import fetch
 from pipeline import format as fmt
+from pipeline import auth
 from pipeline.auth import drive_service, docs_service
 from pipeline.clean import vtt_to_text
 from pipeline.manifest import (
@@ -111,9 +112,20 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument("--manifest", default="manifest.json")
     ap.add_argument("--limit", type=int, default=0, help="stop after N new videos")
+    # Explicit settings for one run, used by run_queue.py. They override
+    # config.toml for this process only; the file is never changed.
+    ap.add_argument("--account", help="account profile (token) to act as")
+    ap.add_argument("--account-email", help="refuse to write unless signed in as this email")
+    ap.add_argument("--playlist-url")
+    ap.add_argument("--folder-id")
+    ap.add_argument("--file-format", choices=config_mod.FORMATS)
     args = ap.parse_args()
 
-    cfg = config_mod.load()
+    cfg = config_mod.load(
+        account=args.account, account_email=(args.account_email or "").lower(),
+        playlist_url=args.playlist_url, folder_id=args.folder_id,
+        file_format=args.file_format)
+    auth.set_profile(cfg.account)
     dry = not args.apply
 
     # One writer per destination folder. Two concurrent runs each write a
@@ -135,10 +147,25 @@ def _run(args, cfg, dry) -> int:
     docs_api = docs_service()
     manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
 
-    folder_name = drive.files().get(
-        fileId=cfg.folder_id, fields="name").execute()["name"]
+    folder = drive.files().get(
+        fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)").execute()
+    folder_name = folder["name"]
+
+    # Check who is signed in and whether they can write here before any
+    # write. A profile name is only a label for a token file.
+    who = ""
+    if cfg.account_email:
+        who = auth.signed_in_email(drive)
+        if who != cfg.account_email:
+            print(f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
+                  f"but this run expects {cfg.account_email}.")
+            return 1
+    if not dry and folder.get("capabilities", {}).get("canAddChildren") is False:
+        print(f"REFUSING: the signed-in account cannot add files to folder {folder_name!r}.")
+        return 1
 
     print(f"{'[DRY RUN]' if dry else '[APPLY]'}")
+    print(f"  account  : {cfg.account}" + (f" ({who})" if who else ""))
     print(f"  playlist : {cfg.playlist_url}")
     print(f"  folder   : {folder_name}")
     print(f"  format   : {cfg.file_format}")
