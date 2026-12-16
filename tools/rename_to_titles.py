@@ -22,7 +22,7 @@ import sys
 import time
 
 from pipeline import format as fmt
-from pipeline.auth import docs_service, drive_service
+from pipeline.auth import drive_service
 from pipeline.drive import DOC_MIME, MD_MIMES, list_docs, read_header
 from pipeline.lock import run_locked
 from pipeline.resilience import with_retry
@@ -70,7 +70,7 @@ def main() -> int:
 
 
 def _rename_all(args) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
 
     meta = with_retry(
         lambda: (
@@ -103,7 +103,7 @@ def _rename_all(args) -> int:
         if i % 200 == 0:
             print(f"  ...read {i}/{len(files)}", flush=True)
         try:
-            head = read_header(drive, docs_api, f["id"], f.get("mimeType", ""))
+            head = read_header(drive, f["id"], f.get("mimeType", ""))
         except Exception as exc:
             unreadable.append((f["name"], str(exc)[:60]))
             continue

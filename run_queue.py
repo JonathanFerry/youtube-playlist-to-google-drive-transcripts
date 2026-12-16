@@ -41,8 +41,9 @@ JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-# A manifest is <name>.json in the checkout. These names would collide
-# with the default manifest or with credential and config files.
+# A manifest is <name>.json in the state directory. These names would
+# collide with the default manifest, an existing manifest, or credential
+# and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
 EXIT_PARTIAL = 4  # run.py: finished, some items failed (retryable)

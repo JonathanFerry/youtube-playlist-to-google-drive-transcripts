@@ -77,8 +77,7 @@ def upload_document(
     folder_id: str,
     title: str,
     text: str,
-    as_doc: bool = False,
-    file_format: str = "",
+    file_format: str = "txt",
     video_id: str = "",
 ) -> str:
     """Upload a transcript. Returns the new file ID.
@@ -94,10 +93,8 @@ def upload_document(
     is checked for a file already created for that video first. One match
     is the file; several stop for review (AmbiguousUpload); none, after a
     few rechecks, allows another attempt only for a transient error.
-
-    as_doc=True is the older spelling of file_format="gdoc".
     """
-    file_format = file_format or ("gdoc" if as_doc else "txt")
+    file_format = file_format or "txt"
     name = file_name(title, file_format)
     mime = FORMATS[file_format][1]
 
@@ -212,20 +209,14 @@ def replace_content(drive, file_id: str, text: str, name: str, mime: str) -> Non
     with_retry(_do, label="replace")
 
 
-def get_name(drive, file_id: str) -> str:
-    return drive.files().get(fileId=file_id, fields="name").execute()["name"]
-
-
-def rename(
-    drive, file_id: str, new_title: str, as_doc: bool = False, file_format: str = ""
-) -> None:
+def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> None:
     """Rename the Drive file.
 
     A Markdown file also carries the title in its front matter and heading,
     so it is rewritten in place to match; a plain-text file keeps its old
     in-body Title line (rewriting it is not worth a re-upload).
     """
-    file_format = file_format or ("gdoc" if as_doc else "txt")
+    file_format = file_format or "txt"
     name = file_name(new_title, file_format)
     if file_format == "md":
         from pipeline import format as fmt
@@ -333,7 +324,7 @@ def read_text(drive, file_id: str, mime: str = "") -> str:
     return text.lstrip("\ufeff").replace("\r\n", "\n")
 
 
-def read_header(drive, docs_api, file_id: str, mime: str = "", max_chars: int = 900) -> str:
+def read_header(drive, file_id: str, mime: str = "", max_chars: int = 900) -> str:
     """The leading text of a transcript, whichever format it is stored in.
     max_chars=0 returns the whole text."""
     text = read_text(drive, file_id, mime)

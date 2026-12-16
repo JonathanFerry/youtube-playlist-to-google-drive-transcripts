@@ -33,7 +33,7 @@ import sys
 
 from pipeline import config as config_mod
 from pipeline import format as fmt
-from pipeline.auth import docs_service, drive_service
+from pipeline.auth import drive_service
 from pipeline.drive import list_docs, read_header
 from pipeline.lock import run_locked
 from pipeline.manifest import COMPLETED, Entry, Manifest
@@ -118,14 +118,14 @@ def main() -> int:
 
 
 def _bootstrap(args, cfg, folder_id) -> int:
-    drive, docs_api = drive_service(), docs_service()
+    drive = drive_service()
     meta = drive.files().get(fileId=folder_id, fields="name").execute()
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} folder: {meta['name']}")
     print(f"          id: {folder_id}\n")
 
     files = list_docs(drive, folder_id)
-    print(f"Found {len(files)} Google Docs.\n")
+    print(f"Found {len(files)} transcript files.\n")
     if not files:
         print("Nothing to bootstrap. An empty manifest is correct for a new folder.")
 
@@ -139,7 +139,7 @@ def _bootstrap(args, cfg, folder_id) -> int:
         if i % 25 == 0:
             print(f"  ...{i}/{len(files)}")
         try:
-            text = read_header(drive, docs_api, f["id"], f.get("mimeType", ""), max_chars=0)
+            text = read_header(drive, f["id"], f.get("mimeType", ""), max_chars=0)
         except Exception as exc:
             unparsed.append((f["name"], f"read error: {exc}"))
             continue

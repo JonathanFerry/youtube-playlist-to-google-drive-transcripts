@@ -25,7 +25,6 @@ import unicodedata
 
 DELIMITER = "-" * 60
 SOURCE_CAPTIONS = "YouTube captions via yt-dlp"
-SOURCE_ASR = "Whisper large-v3-turbo (no YouTube captions available)"
 
 
 # Download tools substitute fullwidth Unicode homoglyphs for characters

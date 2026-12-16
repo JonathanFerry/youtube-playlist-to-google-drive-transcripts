@@ -30,7 +30,6 @@ class Bootstrap(Base):
         super().setUp()
         for name in ("drive_service",):
             self.enterContext(patch.object(bootstrap, name, return_value=self.drive))
-        self.enterContext(patch.object(bootstrap, "docs_service", return_value=self.docs))
         cfg = type("Cfg", (), dict(folder_id="F", playlist_url="p", cookies_from_browser=""))
         self.enterContext(patch.object(bootstrap.config_mod, "load", return_value=cfg))
         self.titles = {}
