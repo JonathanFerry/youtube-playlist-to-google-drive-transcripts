@@ -185,6 +185,23 @@ class Bootstrap(Base):
         self.cli(bootstrap, "--apply", "--accept-title-matches")
         self.assertIn(A, self.entries())
 
+    def test_first_run_after_bootstrap_renames_nothing(self):
+        self.drive.add("One.txt", txt("One", A))
+        self.drive.add("Two.md", txt("Two", B, builder=fmt.build_markdown), "text/markdown")
+        self.cli(bootstrap, "--apply")
+        self.assertEqual({e["title"] for e in self.entries().values()}, {"One", "Two"})
+        before = {fid: dict(f) for fid, f in self.drive.store.items()}
+        videos = [fetch.Video(A, "One"), fetch.Video(B, "Two")]
+        cfg = config.Config("p", "", "F", "md", "home", False, True, 60)
+        with patch.object(run, "drive_service", return_value=self.drive), \
+                patch.object(run, "docs_service", return_value=self.docs), \
+                patch.object(run.fetch, "playlist", return_value=videos), \
+                patch.object(run.time, "sleep"):
+            rc = run._run(NS(manifest="manifest.json", limit=0, apply=True), cfg, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.drive.store, before)
+        self.assertNotIn("Renamed", self.out.getvalue())
+
     def test_existing_record_is_kept(self):
         self.manifest([(A, "orig")], name="manifest.json")
         self.drive.add("One.txt", txt("One", A))

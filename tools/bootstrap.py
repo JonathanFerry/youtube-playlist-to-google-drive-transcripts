@@ -189,10 +189,13 @@ def _bootstrap(args, cfg, folder_id) -> int:
         source_text = fields.get("Source", "")
         kind = "asr" if "whisper" in source_text.lower() else "captions"
 
+        # The header title, not the filename: the filename carries the
+        # extension, and the next run would see that as a rename.
+        title = fields.get("Title", "").strip() or re.sub(r"\.(txt|md)$", "", f["name"])
         manifest.record(Entry(
             video_id=vid,
             status=COMPLETED,
-            title=f["name"],
+            title=fmt.normalize_title(title),
             drive_file_id=f["id"],
             source=kind,
             word_count=len(body.split()),
