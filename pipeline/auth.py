@@ -23,6 +23,7 @@ from googleapiclient.discovery import build
 
 from pipeline import log as plog
 from pipeline import paths
+from pipeline.resilience import with_retry
 
 log = plog.get("auth")
 
@@ -86,7 +87,9 @@ def set_profile(name: str) -> None:
 
 def signed_in_email(drive) -> str:
     """The email of the account the current token belongs to."""
-    about = drive.about().get(fields="user(emailAddress)").execute()
+    about = with_retry(
+        lambda: drive.about().get(fields="user(emailAddress)").execute(), label="about"
+    )
     return about.get("user", {}).get("emailAddress", "").lower()
 
 

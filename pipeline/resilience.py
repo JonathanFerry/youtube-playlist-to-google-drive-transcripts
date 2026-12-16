@@ -1,8 +1,8 @@
 """
 resilience.py - retry, backoff, and a circuit breaker.
 
-Transient API errors (rate limits, 5xx) are retried with backoff;
-permanent ones are raised at once. The circuit breaker stops a run when
+Transient errors (rate limits, 5xx, dropped connections, timeouts) are
+retried with backoff; permanent ones are raised at once. The circuit breaker stops a run when
 failures look systemic, such as exhausted quota, so the manifest stays
 accurate for resuming instead of filling with failed entries.
 """
@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import json
 import random
+import socket
+import ssl
 import time
 
+import httplib2
+from google.auth.exceptions import TransportError
 from googleapiclient.errors import HttpError
 
 from pipeline import log as plog
@@ -24,6 +28,18 @@ TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 # Drive reports its per-user limits as 403 with one of these reasons.
 # Any other 403 (no permission, for example) is permanent.
 RATE_LIMIT_REASONS = {"ratelimitexceeded", "userratelimitexceeded"}
+
+# Network failures that say nothing about the request itself. A
+# certificate error is an ssl.SSLError too, but it will not go away.
+NETWORK_ERRORS = (
+    ConnectionError,
+    TimeoutError,
+    socket.gaierror,
+    ssl.SSLError,
+    httplib2.ServerNotFoundError,
+    TransportError,
+)
+PERMANENT_NETWORK_ERRORS = (ssl.SSLCertVerificationError,)
 
 MAX_ATTEMPTS = 5
 BASE_DELAY = 2.0
@@ -59,8 +75,12 @@ def is_rate_limit(exc: Exception) -> bool:
     return status == 403 and bool(_reasons(exc) & RATE_LIMIT_REASONS)
 
 
+def is_network_error(exc: Exception) -> bool:
+    return isinstance(exc, NETWORK_ERRORS) and not isinstance(exc, PERMANENT_NETWORK_ERRORS)
+
+
 def is_transient(exc: Exception) -> bool:
-    return _status_of(exc) in TRANSIENT_STATUS or is_rate_limit(exc)
+    return _status_of(exc) in TRANSIENT_STATUS or is_rate_limit(exc) or is_network_error(exc)
 
 
 def with_retry(fn, *args, label: str = "", **kwargs):
@@ -83,9 +103,10 @@ def with_retry(fn, *args, label: str = "", **kwargs):
             delay = min(BASE_DELAY * (2 ** (attempt - 1)), MAX_DELAY)
             delay += random.uniform(0, delay * 0.25)
             status = _status_of(exc)
+            cause = f"HTTP {status}" if status else type(exc).__name__
             log.warning(
                 f"        retry {attempt}/{MAX_ATTEMPTS - 1} after {delay:.0f}s "
-                f"(HTTP {status}{' ' + label if label else ''})"
+                f"({cause}{' ' + label if label else ''})"
             )
             time.sleep(delay)
 

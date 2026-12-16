@@ -147,3 +147,78 @@ def test_fake_errors_take_the_real_retry_path(monkeypatch, capsys):
     assert resilience.with_retry(flaky, label="test") == "ok"
     assert "retry 1/" in capsys.readouterr().out
     assert not resilience.is_transient(FakeHttpError(404, "File not found"))
+
+
+def _network_errors():
+    import socket
+    import ssl
+
+    import httplib2
+    from google.auth.exceptions import TransportError
+
+    return [
+        ConnectionResetError(54, "Connection reset by peer"),
+        ConnectionAbortedError("aborted"),
+        TimeoutError("timed out"),
+        socket.timeout("timed out"),
+        socket.gaierror(8, "nodename nor servname provided"),
+        ssl.SSLError("record layer failure"),
+        httplib2.ServerNotFoundError("Unable to find the server"),
+        TransportError("connection failed"),
+    ]
+
+
+def test_network_errors_are_retried(monkeypatch):
+    from pipeline import resilience
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    for exc in _network_errors():
+        outcomes = [exc, "ok"]
+
+        def flaky():
+            result = outcomes.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        assert resilience.with_retry(flaky, label="x") == "ok", type(exc).__name__
+
+
+def test_lasting_network_error_is_raised_after_the_retries(monkeypatch):
+    import pytest
+
+    from pipeline import resilience
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    calls = []
+
+    def down():
+        calls.append(1)
+        raise ConnectionResetError(54, "reset")
+
+    with pytest.raises(ConnectionResetError):
+        resilience.with_retry(down)
+    assert len(calls) == resilience.MAX_ATTEMPTS
+
+
+def test_local_and_certificate_errors_are_not_retried():
+    import ssl
+
+    from pipeline.resilience import is_transient
+
+    assert not is_transient(FileNotFoundError("x"))
+    assert not is_transient(PermissionError("x"))
+    assert not is_transient(ssl.SSLCertVerificationError("bad certificate"))
+    assert not is_transient(ValueError("x"))
+
+
+def test_list_docs_survives_a_reset(monkeypatch):
+    from pipeline import resilience
+    from pipeline.drive import list_docs
+    from tests.fakes import FakeDrive
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    d = FakeDrive()
+    d.add("a.txt", "x")
+    d.faults = {"list": [ConnectionResetError(54, "reset")]}
+    assert len(list_docs(d, "F")) == 1

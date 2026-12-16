@@ -60,6 +60,26 @@ class Sync(Base):
         self.assertFalse((self.root / "m.json").exists())
         self.assertEqual(self.drive.creates, 0)
 
+    def test_dropped_connections_are_retried(self):
+        self.drive.faults = {
+            "get": [ConnectionResetError(54, "reset")],
+            "list": [TimeoutError("timed out")],
+        }
+        result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual((result.exit_code, len(result.processed)), (0, 1))
+
+    def test_folder_that_cannot_be_read_stops_cleanly(self):
+        self.drive.faults = {"get": [ConnectionResetError(54, "reset")] * 5}
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        self.assertIn("could not read the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_folder_listing_that_fails_stops_cleanly(self):
+        self.drive.faults = {"list": [ConnectionResetError(54, "reset")] * 5}
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        self.assertIn("could not list the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
     def test_create_that_committed_before_failing_is_found(self):
         self.drive.fail_create_after_commit = 1
         self.assertEqual(run._run(self.args, self.cfg(), False), 0)

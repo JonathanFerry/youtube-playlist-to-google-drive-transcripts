@@ -50,7 +50,7 @@ from pipeline.manifest import (
     Manifest,
     ManifestSaveError,
 )
-from pipeline.resilience import CircuitBreaker, QuotaExhausted
+from pipeline.resilience import CircuitBreaker, QuotaExhausted, with_retry
 
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
@@ -264,18 +264,29 @@ def sync(args, cfg, dry) -> RunResult:
     docs_api = docs_service()
     manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
 
-    folder = (
-        drive.files()
-        .get(fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)")
-        .execute()
-    )
+    try:
+        folder = with_retry(
+            lambda: (
+                drive.files()
+                .get(fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)")
+                .execute()
+            ),
+            label="folder",
+        )
+    except Exception as exc:
+        log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
+        return RunResult(EXIT_START)
     folder_name = folder["name"]
 
     # Check who is signed in and whether they can write here before any
     # write. A profile name is only a label for a token file.
     who = ""
     if cfg.account_email:
-        who = auth.signed_in_email(drive)
+        try:
+            who = auth.signed_in_email(drive)
+        except Exception as exc:
+            log.error(f"ERROR: could not check the signed-in account: {exc}")
+            return RunResult(EXIT_START)
         if who != cfg.account_email:
             log.error(
                 f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
@@ -309,7 +320,14 @@ def sync(args, cfg, dry) -> RunResult:
     )
     playlist_ids = {v.video_id for v in videos}
 
-    state = reconcile(manifest, drive, cfg.folder_id)
+    try:
+        state = reconcile(manifest, drive, cfg.folder_id)
+    except QuotaExhausted as exc:
+        log.error(f"ERROR: could not list the Drive folder: {exc}")
+        return RunResult(EXIT_STOPPED)
+    except Exception as exc:
+        log.error(f"ERROR: could not list the Drive folder: {exc}")
+        return RunResult(EXIT_START)
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
     if args.limit:

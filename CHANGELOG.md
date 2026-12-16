@@ -9,6 +9,10 @@ All notable changes to this project. Versions follow
 - `yt2drive` prints the error message of a command that stops with one
   (a missing or invalid config, missing credentials) instead of exiting
   silently, and restores `sys.argv` afterwards.
+- Dropped connections, timeouts, DNS and TLS failures on Google API calls
+  are retried with backoff like 5xx errors. If the folder cannot be read
+  or listed at the start of a run, the run stops with exit 1 and a
+  one-line error instead of a traceback.
 - Bootstrap records each file's header title, not its filename, so the
   first run after a bootstrap no longer renames every `.txt`/`.md` file
   or re-uploads the `.md` ones.
