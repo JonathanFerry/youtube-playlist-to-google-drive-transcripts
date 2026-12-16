@@ -40,3 +40,17 @@ def test_unreadable_manifest_stops_with_its_path(tmp_path, monkeypatch, text):
     with pytest.raises(SystemExit) as stop:
         mf.Manifest.load_or_new("F", "x.json")
     assert "x.json is unreadable" in str(stop.value.code)
+
+
+def test_new_state_directory_is_private(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    state = tmp_path / "state"
+    monkeypatch.setattr(mf, "BASE_DIR", state)
+    old = os.umask(0o022)
+    try:
+        mf.Manifest(state / "x.json", "F").save()
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(state.stat().st_mode) == 0o700

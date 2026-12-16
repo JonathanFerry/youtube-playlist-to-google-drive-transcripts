@@ -142,3 +142,13 @@ class InProcess(unittest.TestCase):
             with lock.FolderLock("TESTFOLDER_UNITTEST", "job-d"):
                 raise RuntimeError("boom")
         self.assertFalse(self.path.exists())
+
+
+def test_lock_directory_and_files_are_private(tmp_path, monkeypatch):
+    import stat
+
+    lockdir = tmp_path / "locks"
+    monkeypatch.setattr(lock, "LOCK_DIR", lockdir)
+    with lock.FolderLock("FOLDER0001", "m.json"):
+        assert stat.S_IMODE(lockdir.stat().st_mode) == 0o700
+        assert stat.S_IMODE((lockdir / "FOLDER0001.lock").stat().st_mode) == 0o600

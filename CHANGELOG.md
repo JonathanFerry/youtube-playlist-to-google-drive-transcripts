@@ -42,6 +42,9 @@ All notable changes to this project. Versions follow
   still running.
 
 ### Security
+- New state and lock directories are created readable by the current user
+  only (on macOS they are the same directory as the credentials), and
+  lock files are written `0600`.
 - `tools.dedupe`, which moves files to Trash, checks the signed-in account
   like a sync run does: `--account-email`, or `[auth] email` for the
   configured profile. `tools.dedupe_all` passes each job's `email`.

@@ -62,7 +62,7 @@ class AlreadyRunning(Exception):
 def _lock_path(folder_id: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id):
         raise SystemExit(f"folder ID {folder_id!r} cannot be used as a lock file name")
-    paths.ensure_dir(LOCK_DIR)
+    paths.ensure_dir(LOCK_DIR, private=True)
     return LOCK_DIR / f"{folder_id}.lock"
 
 
@@ -104,7 +104,7 @@ class FolderLock:
 
     def __enter__(self) -> "FolderLock":
         while True:
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
             if not _try_lock(fd):
                 held = _read_owner(fd)
                 os.close(fd)

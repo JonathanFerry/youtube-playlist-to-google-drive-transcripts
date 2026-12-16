@@ -132,7 +132,7 @@ class Manifest:
         data = json.dumps(payload, indent=2)
         tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
-            paths.ensure_dir(self.path.parent)
+            paths.ensure_dir(self.path.parent, private=True)
             tmp.write_text(data, encoding="utf-8")
             fd = os.open(tmp, os.O_RDONLY)
             try:
