@@ -13,8 +13,8 @@ This tool uses existing captions. It does not transcribe audio. Use it
 only for material you have permission to archive. Runs on macOS and
 Linux with Python 3.11+.
 
-Specified and QA'd by Jonathan Ferry; built with
-[Claude Code](https://claude.com/claude-code).
+Jonathan Ferry designed, directed and verified this project; the code
+was written with AI assistance ([Claude Code](https://claude.com/claude-code)).
 
 ## Quick start
 
