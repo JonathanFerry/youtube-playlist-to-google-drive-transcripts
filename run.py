@@ -405,9 +405,10 @@ def _run(args, cfg, dry) -> int:
                 stored = file_format_of(live[e.drive_file_id].get("mimeType", ""))
                 try:
                     drive_mod.rename(drive, e.drive_file_id, wanted, file_format=stored)
-                    if stored == "gdoc":
-                        drive_mod.update_title_line(docs_api, e.drive_file_id,
-                                                    e.title, wanted)
+                    if stored == "gdoc" and not drive_mod.update_title_line(
+                            docs_api, e.drive_file_id, e.title, wanted):
+                        print(f"  renamed {video.video_id}; its header Title line was "
+                              "not the expected text, so it was left as it is")
                     renamed.append((e.title, wanted))
                     e.title = wanted
                 except Exception as exc:

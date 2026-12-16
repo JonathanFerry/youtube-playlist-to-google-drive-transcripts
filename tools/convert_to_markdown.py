@@ -9,13 +9,16 @@ change, so links, the manifest and Drive's revision history all carry
 over; Drive keeps the old text as a prior revision. Nothing is deleted
 and nothing is duplicated.
 
-A file is skipped, and listed, if its header cannot be read, if its video
-ID disagrees with the manifest, or if the word count would change: those
-need a person, not a guess.
+Only files the job's manifest tracks are converted, and only when the
+manifest belongs to that job's folder. A file is skipped, and listed, if
+its header cannot be read, carries fields this tool did not write, names
+a video ID that disagrees with the manifest, or if the converted body or
+word count would differ from the original: those need a person, not a
+guess.
 
-    python tools/convert_to_markdown.py                      # dry run, all jobs
-    python tools/convert_to_markdown.py --apply --limit 5    # first 5 files
-    python tools/convert_to_markdown.py --apply --job Covid19
+    python -m tools.convert_to_markdown                      # dry run, all jobs
+    python -m tools.convert_to_markdown --apply --limit 5    # first 5 files
+    python -m tools.convert_to_markdown --apply --job FirstPlaylist
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import argparse
 import json
 import time
-import tomllib
 
 from pipeline import config as config_mod
 from pipeline import format as fmt
@@ -39,6 +41,7 @@ from pipeline.resilience import with_retry
 
 BASE = Path(__file__).resolve().parent.parent
 MD_MIME = FORMATS["md"][1]
+KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
 
 
 def list_txt(drive, folder_id: str) -> list[dict]:
@@ -60,14 +63,17 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
     fields, body = fmt.split_document(text)
     if not fields or not body:
         return "skip", "header or body not recognised"
+    extra = set(fields) - KNOWN_FIELDS
+    if extra:
+        return "skip", f"header has fields this tool did not write: {sorted(extra)}"
 
     vid = fields.get("Video ID", "")
     entry = by_file.get(f["id"])
-    if entry and vid and entry["video_id"] != vid:
+    if not entry:
+        return "skip", "not tracked by this job's manifest"
+    if vid and entry["video_id"] != vid:
         return "skip", f"header video ID {vid} != manifest {entry['video_id']}"
-    vid = vid or (entry or {}).get("video_id", "")
-    if not vid:
-        return "skip", "no video ID"
+    vid = vid or entry["video_id"]
 
     # The manifest title is kept in step with YouTube renames; a .txt
     # header's Title line is not, so it may be stale.
@@ -79,6 +85,8 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
     new_words = fmt.parse_header(md).get("Words", "")
     if old_words and old_words != new_words:
         return "skip", f"word count would change {old_words} -> {new_words}"
+    if fmt.split_document(md)[1] != body:
+        return "skip", "the converted body would differ from the original"
 
     name = f["name"][:-4] + ".md" if f["name"].endswith(".txt") else f["name"] + ".md"
     if not apply:
@@ -89,7 +97,13 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     manifest_path = BASE / f"{job['name'].lower()}.json"
-    entries = json.loads(manifest_path.read_text())["entries"] if manifest_path.exists() else {}
+    data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    if data.get("folder_id") != job["folder_id"]:
+        print(f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
+              "to another folder", flush=True)
+        return {"counts": {"error": 1}, "problems": [("-", manifest_path.name, "skip",
+                                                       "manifest missing or for another folder")]}
+    entries = data.get("entries", {})
     by_file = {e["drive_file_id"]: e for e in entries.values() if e.get("drive_file_id")}
 
     files = list_txt(drive, job["folder_id"])
@@ -117,13 +131,13 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Convert tracked .txt transcripts to Markdown in place.")
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
     ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
     ap.add_argument("--limit", type=int, default=0, help="first N files per job")
     args = ap.parse_args()
 
-    jobs = tomllib.load(open(BASE / "jobs.toml", "rb"))["job"]
+    jobs = config_mod.read_toml(BASE / "jobs.toml").get("job", [])
     if args.job:
         jobs = [j for j in jobs if j["name"] == args.job]
         if not jobs:

@@ -90,7 +90,7 @@ class _Files:
         if fid in self.d.folders:
             return {"id": fid, "name": self.d.folders[fid],
                     "mimeType": "application/vnd.google-apps.folder",
-                    "capabilities": {"canAddChildren": True}}
+                    "capabilities": {"canAddChildren": True, "canEdit": True}}
         if fid not in self.d.store:
             raise FakeHttpError(404, f"File not found: {fid}")
         f = self.d.store[fid]
