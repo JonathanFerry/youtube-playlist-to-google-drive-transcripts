@@ -14,8 +14,12 @@ Three conditions, each needing a different response:
   STALLED      - worker alive but no manifest write for a long time.
                  Hung rather than dead, which no process check catches.
 
-    .venv/bin/python watchdog.py                 # 2-minute polling
-    .venv/bin/python watchdog.py --interval 300  # every 5 minutes
+    python -m tools.watchdog                 # 2-minute polling
+    python -m tools.watchdog --interval 300  # every 5 minutes
+
+Needs pgrep (macOS, Linux). Alerts always go to ALERT.txt in the
+checkout; the desktop notification and speech are macOS extras and are
+skipped quietly elsewhere.
 """
 
 
@@ -78,8 +82,8 @@ def alert(title: str, message: str, speak: str) -> None:
 
 def newest_manifest_age() -> float:
     """Minutes since any manifest was last written."""
-    skip = {"credentials.json", "token.json"}
-    files = [p for p in BASE.glob("*.json") if p.name not in skip]
+    from tools.status import manifest_paths
+    files = manifest_paths()
     if not files:
         return 0.0
     newest = max(p.stat().st_mtime for p in files)
@@ -112,7 +116,7 @@ def main() -> int:
                           "All processes stopped — finished or crashed",
                           "transcript pipeline has stopped")
                     warned.add("done")
-                    print("  check: .venv/bin/python status.py", flush=True)
+                    print("  check: python -m tools.status", flush=True)
                 time.sleep(args.interval)
                 continue
 
@@ -122,7 +126,7 @@ def main() -> int:
                           "Supervisor died — nothing will run after this job",
                           "supervisor died. the queue is broken")
                     warned.add("chain")
-                    print("  re-arm: nohup .venv/bin/python -u run_queue.py "
+                    print("  re-arm: nohup python -u run_queue.py "
                           "--apply --wait-for-pid $(pgrep -f 'run.py --apply' "
                           "| head -1) > /tmp/queue_next.log 2>&1 &", flush=True)
             else:

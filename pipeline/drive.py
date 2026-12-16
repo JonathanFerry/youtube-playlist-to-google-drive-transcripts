@@ -200,17 +200,30 @@ def rename(drive, file_id: str, new_title: str, as_doc: bool = False,
         fileId=file_id, body={"name": name}).execute(), label="rename")
 
 
-def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) -> None:
-    """Replace the header's Title: line to match a renamed document."""
+def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) -> bool:
+    """Replace the header's Title: line to match a renamed document.
+
+    Only the header line is changed. A find-and-replace over the whole
+    document would also rewrite the same words if they appear in the
+    transcript itself. Returns False, changing nothing, when the header
+    line is not there as expected (for example, edited by hand).
+    """
     if old_title == new_title:
-        return
-    docs_api.documents().batchUpdate(
-        documentId=file_id,
-        body={"requests": [{"replaceAllText": {
-            "containsText": {"text": f"Title: {old_title}", "matchCase": True},
-            "replaceText": f"Title: {new_title}",
-        }}]},
-    ).execute()
+        return True
+    doc = with_retry(lambda: docs_api.documents().get(documentId=file_id).execute(),
+                     label="docs get")
+    for el in doc.get("body", {}).get("content", [])[:8]:
+        runs = el.get("paragraph", {}).get("elements", [])
+        text = "".join(r.get("textRun", {}).get("content", "") for r in runs)
+        if text.rstrip("\n") == f"Title: {old_title}":
+            start = el["startIndex"] + len("Title: ")
+            end = el["endIndex"] - 1           # keep the paragraph's newline
+            requests = [{"deleteContentRange": {"range": {"startIndex": start, "endIndex": end}}},
+                        {"insertText": {"location": {"index": start}, "text": new_title}}]
+            with_retry(lambda: docs_api.documents().batchUpdate(
+                documentId=file_id, body={"requests": requests}).execute(), label="title")
+            return True
+    return False
 
 
 def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:

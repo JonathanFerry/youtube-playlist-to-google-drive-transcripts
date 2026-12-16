@@ -6,12 +6,19 @@ Reads the manifests and writes a report. Intended to be handed to
 whoever asked for the transcripts, so it names every video that did not
 make it and says plainly whether anything can be done about it.
 
+Which manifests: the ones named with --manifest, or by default the
+default run's manifest.json plus one per job in jobs.toml. Nothing else
+in the folder is read, so token and credential files never enter a
+report. A named manifest that is missing or unreadable is reported as
+such rather than skipped silently.
+
 The distinction that matters is recoverable versus not. A deleted video
 is gone; a rate-limited one is a healthy video that YouTube happened to
 be throttling. Reporting both as "failed" would be useless.
 
-    .venv/bin/python audit.py              # print
-    .venv/bin/python audit.py -o FILE.md   # write markdown
+    python -m tools.audit                          # print
+    python -m tools.audit -o report.md             # write markdown
+    python -m tools.audit --manifest one.json      # just one manifest
 """
 
 
@@ -29,12 +36,19 @@ from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
-SKIP = {"credentials.json", "token.json", "config.json"}
+DEFAULT_MANIFEST = "manifest.json"
 
-# Manifests from unrelated work that should not appear in a report about
-# this batch: 'manifest' is the three-video test folder, 'production' is a
-# separate personal archive. Override with --include.
-EXCLUDE_STEMS = {"manifest", "production"}
+
+def default_manifests() -> list[str]:
+    """manifest.json and each jobs.toml job's manifest, in that order."""
+    names = [DEFAULT_MANIFEST]
+    jobs_path = BASE / "jobs.toml"
+    if jobs_path.exists():
+        from pipeline.config import read_toml
+        for job in read_toml(jobs_path).get("job", []):
+            if isinstance(job, dict) and isinstance(job.get("name"), str):
+                names.append(f"{job['name'].lower()}.json")
+    return names
 
 
 def classify(entry: dict) -> tuple[str, bool]:
@@ -61,6 +75,8 @@ def classify(entry: dict) -> tuple[str, bool]:
     if "[deleted video]" in title or "[unavailable video]" in title:
         return "deleted or removed", False
 
+    if status == "format_pending":
+        return "formatting pending", True
     if status == "no_captions":
         return "no captions on YouTube", False
     if "po token" in note or "po_token" in note:
@@ -82,21 +98,36 @@ def classify(entry: dict) -> tuple[str, bool]:
     return f"{status}: {(entry.get('note') or '')[:60]}", False
 
 
-def build() -> list[str]:
+def build(selected: list[str] | None = None):
+    """Returns (header lines, per-manifest rows, reason totals).
+
+    Each row is (name, videos, captured, misses). Entries no longer in
+    the latest playlist listing are counted in the totals; the playlist
+    columns are split out in render().
+    """
     out = ["# Transcript capture report",
            "", f"Generated {datetime.now():%Y-%m-%d %H:%M}", ""]
-
-    manifests = sorted(p for p in BASE.glob("*.json")
-                       if p.name not in SKIP and p.stem not in EXCLUDE_STEMS)
+    explicit = bool(selected)
+    names = selected or default_manifests()
     grand = Counter()
     per_playlist = []
+    problems = []
 
-    for path in manifests:
+    for name in dict.fromkeys(names):
+        path = BASE / name
+        if not path.exists():
+            if explicit:
+                problems.append(f"{name}: missing")
+            continue
         try:
             data = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            problems.append(f"{name}: unreadable ({exc})")
             continue
-        entries = data.get("entries", {})
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if not isinstance(entries, dict):
+            problems.append(f"{name}: not a manifest")
+            continue
         if not entries:
             continue
 
@@ -109,15 +140,28 @@ def build() -> list[str]:
             if reason != "captured":
                 misses.append((vid, e.get("title", ""), reason, recoverable))
 
-        total = len(entries)
-        ok = reasons["captured"]
-        per_playlist.append((path.stem, total, ok, misses))
+        per_playlist.append((path.stem, len(entries), reasons["captured"], misses))
 
+    for problem in problems:
+        print(f"WARNING: {problem}", file=sys.stderr)
+    if problems:
+        out += ["> Not included: " + "; ".join(problems), ""]
     return out, per_playlist, grand
 
 
-def render() -> str:
-    out, per_playlist, grand = build()
+def retained(name: str) -> int:
+    """Entries not seen in the manifest's latest playlist listing."""
+    try:
+        entries = json.loads((BASE / f"{name}.json").read_text()).get("entries", {})
+    except (OSError, json.JSONDecodeError):
+        return 0
+    stamps = [e.get("last_seen_in_playlist", "") for e in entries.values()]
+    latest = max(stamps, default="")
+    return sum(1 for s in stamps if latest and s != latest)
+
+
+def render(selected: list[str] | None = None):
+    out, per_playlist, grand = build(selected)
 
     tot_seen = sum(t for _, t, _, _ in per_playlist)
     tot_ok = sum(o for _, _, o, _ in per_playlist)
@@ -126,12 +170,14 @@ def render() -> str:
     out += ["## Summary", "",
             f"**{tot_ok:,} transcripts captured from {tot_seen:,} videos "
             f"({pct:.1f}%).**", "",
-            "| Playlist | Videos | Captured | Rate |",
-            "|---|---:|---:|---:|"]
+            "| Manifest | Videos | Captured | Rate | No longer in playlist |",
+            "|---|---:|---:|---:|---:|"]
     for name, total, ok, _ in per_playlist:
         r = 100 * ok / total if total else 0
-        out.append(f"| {name} | {total:,} | {ok:,} | {r:.1f}% |")
-    out += [f"| **Total** | **{tot_seen:,}** | **{tot_ok:,}** | **{pct:.1f}%** |", ""]
+        out.append(f"| {name} | {total:,} | {ok:,} | {r:.1f}% | {retained(name):,} |")
+    out += [f"| **Total** | **{tot_seen:,}** | **{tot_ok:,}** | **{pct:.1f}%** | |", "",
+            "Videos counts every video a manifest has recorded, including ones "
+            "kept after leaving the playlist.", ""]
 
     out += ["## Why videos were not captured", "",
             "| Reason | Count | Recoverable |", "|---|---:|---|"]
@@ -139,7 +185,8 @@ def render() -> str:
         if reason == "captured":
             continue
         rec = "no"
-        if reason in ("rate limited by YouTube", "sign-in required", "age-restricted"):
+        if reason in ("rate limited by YouTube", "sign-in required", "age-restricted",
+                      "formatting pending"):
             rec = "yes"
         elif reason.startswith("error:"):
             rec = "retry"
@@ -149,13 +196,16 @@ def render() -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Report what was captured and why not.")
     ap.add_argument("-o", "--output", default="")
+    ap.add_argument("--manifest", action="append", default=[],
+                    help="manifest file to include (repeatable; default: "
+                         "manifest.json and one per jobs.toml job)")
     ap.add_argument("--full", action="store_true",
                     help="list every uncaptured video, not just a sample")
     args = ap.parse_args()
 
-    out, per_playlist = render()
+    out, per_playlist = render(args.manifest)
 
     out += ["## Videos not captured", ""]
     for name, total, ok, misses in per_playlist:
