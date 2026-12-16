@@ -1,0 +1,111 @@
+# Changelog
+
+All notable changes to this project. Versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Fixed
+- Bootstrap records each file's header title, not its filename, so the
+  first run after a bootstrap no longer renames every `.txt`/`.md` file
+  or re-uploads the `.md` ones.
+- Caption de-duplication applies only to YouTube's rolling auto-captions;
+  manual tracks keep every cue.
+- Drive's 403 `rateLimitExceeded` / `userRateLimitExceeded` errors are
+  retried with backoff. Other 403s are still permanent.
+- `tools.convert_to_markdown` works without `jobs.toml`, converting the
+  `config.toml` folder with `manifest.json`.
+- `run_queue.py --wait-for-pid` treats a process owned by another user as
+  still running.
+
+### Security
+- Config, credentials, tokens and state live in the per-user config and
+  state directories (or `YT2DRIVE_HOME`), outside the code checkout. A
+  checkout that already keeps them in the repository folder keeps using it.
+- Folder IDs, playlist URLs and video IDs are validated; yt-dlp receives
+  `--` before the URL.
+- The redundant `drive.metadata.readonly` scope is no longer requested.
+  Existing tokens refresh without a new consent.
+- `tools.status` reads `/tmp/queue*.log` only when the file is owned by
+  the current user; the watchdog passes notification text to `osascript`
+  as arguments.
+
+### Added
+- `pyproject.toml`, so `pip install -e .` works, with a `dev` extra for
+  the test and lint tools.
+- A `yt2drive` command whose subcommands (`sync`, `queue`, `status`,
+  `bootstrap`, ...) run the existing entry points with the same flags.
+- `--verbose` / `--quiet` for `run.py` and `run_queue.py`; the queue
+  passes the flag on to each job.
+- `tools.status` lists the folder locks held by running commands and
+  reads run logs from `logs/` in the state directory.
+- `run.sync()` returns a `RunResult` with the counts and exit code.
+
+### Changed
+- `run.py`, `run_queue.py` and the pipeline modules log through Python's
+  `logging` module. Default output is unchanged.
+- Tests run under pytest and are organised by behaviour; the fakes raise
+  real `HttpError`s, so the retry code runs in the tests.
+- CI adds ruff (lint and format), a coverage floor, Python 3.14, a macOS
+  job, a timeout and Dependabot.
+- `.gitignore` is regrouped and covers standard Python build and coverage
+  files.
+- Shorter code comments; unused code removed (`drive.get_name`,
+  `format.SOURCE_ASR`, the `as_doc` parameters and the unused `docs_api`
+  argument of `drive.read_header`).
+
+## [1.1.0] - 2026-12-16
+
+### Fixed
+- Every file the tool creates carries its video ID as a private Drive
+  property, so a create whose reply is lost is found again instead of
+  uploaded twice.
+- Cleanup and bootstrap identify transcripts by video ID, never by title.
+  Cleanup moves only an exact copy of a tracked transcript to Trash and
+  re-checks each file just before it does.
+- A Google Doc whose styling fails is recorded as `format_pending` and
+  styled on the next run. Google Docs output works again (the styling
+  helper was missing in 1.0.0).
+- Manifest saves are atomic; a failed save stops the run (exit 5) and
+  keeps the last good copy.
+- An operating-system file lock stops two runs writing to one folder.
+- Network errors and timeouts are retried later, not reported as
+  unavailable videos.
+- The caption cleaner reads cue timing and removes rolling repetition
+  only between adjacent cues.
+- Export reads each file by its stored type, never overwrites a different
+  file, and writes atomically.
+
+### Added
+- Exit codes for `run.py`: 0 done, 1 could not start, 2 stopped early,
+  3 folder locked, 4 partial, 5 manifest not saved.
+- Optional `[auth] email`: a run refuses to write when the saved token
+  belongs to a different account.
+- `examples/demo.py`, an offline demonstration whose output the README
+  quotes.
+
+### Changed
+- The queue never edits `config.toml`; each job's settings are passed to
+  that job alone, and job files are validated.
+- `delete_removed = true` is refused; `tools.dedupe` needs a manifest for
+  the folder; the default report covers `manifest.json` plus one manifest
+  per `jobs.toml` job.
+- Tokens are written readable by the current user only.
+
+## [1.0.0] - 2026-12-14
+
+First versioned release.
+
+- Lists a playlist with yt-dlp, downloads existing English captions and
+  removes YouTube's rolling-caption repetition.
+- Uploads plain text or Google Docs with a header naming the video.
+- Syncs titles, reprocesses documents deleted from Drive, and reports
+  videos it could not process.
+- Several playlists in series (`run_queue.py`), each with its own account
+  and manifest.
+- Every command is a dry run until `--apply`.
+- Licensed under Apache-2.0.
+
+[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/releases/tag/v1.0.0

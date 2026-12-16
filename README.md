@@ -10,11 +10,26 @@ can share a title. When a video leaves the playlist, sync keeps the
 existing transcript.
 
 This tool uses existing captions. It does not transcribe audio. Use it
-only for material you have permission to archive. Start with the
-offline example below.
+only for material you have permission to archive. Runs on macOS and
+Linux with Python 3.11+.
 
 Specified and QA'd by Jonathan Ferry; built with
 [Claude Code](https://claude.com/claude-code).
+
+## Quick start
+
+```bash
+pip install -e .                    # from a clone; provides the yt2drive command
+python examples/demo.py             # offline demo, no Google account needed
+yt2drive check-auth                 # after setup below: account and folder check
+yt2drive sync                       # dry run: what would be uploaded
+yt2drive sync --apply               # upload
+```
+
+`yt2drive sync` is `python run.py`, `yt2drive queue` is
+`python run_queue.py`, and `yt2drive <tool>` is `python -m tools.<tool>`;
+either form takes the same flags. See [Setup](#setup) for credentials and
+config, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## See it work, offline
 
@@ -84,10 +99,11 @@ creator can rename a video at any time. So:
 ## Setup
 
 Requires Python 3.11+ and [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+Tested on macOS and Linux. The Windows lock code exists but is not tested.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .          # or: .venv/bin/pip install -r requirements.txt
 mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"   # macOS
 cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcripts/config.toml"
 ```
@@ -189,17 +205,23 @@ python -m tools.export --manifest X.json --out ./export
 python -m tools.normalize_typography            # Docs only
 ```
 
+`run.py` and `run_queue.py` take `--verbose` (debug detail) or `--quiet`
+(warnings and errors only); the queue passes the flag on to each job.
+`tools.status` reads the newest queue log from `logs/` in the state
+directory, or `/tmp/queue*.log` if you own it, and lists folder locks
+held by running commands.
+
 ### Tests
 
 ```bash
-pip install pyflakes PyYAML
-python tests/test_pipeline.py
-python -m unittest tests.test_archive_review tests.test_review_fixes -v
+pip install -e ".[dev]"
+pytest --cov
+ruff check . && ruff format --check .
 ```
 
-`test_archive_review.py` is an outside reviewer's set of cases, kept
-as supplied; `test_review_fixes.py` covers the fixes made in response.
-All of them run offline against stand-ins for YouTube, Drive and Docs.
+The tests run offline against in-memory stand-ins for YouTube, Drive and
+Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
+`test_clean.py`, `test_lock.py`, ...).
 
 ## Limits
 
@@ -214,19 +236,22 @@ All of them run offline against stand-ins for YouTube, Drive and Docs.
   from YouTube's own repetition and is dropped once.
 - **One computer at a time.** The folder lock stops two runs on the same
   computer. It cannot see a run on another computer.
-- **Google Docs output** has been exercised against the in-memory Drive
-  only; check it in a test folder before relying on it.
+- **Google Docs output** is covered by the offline tests against the
+  in-memory Drive. For 1.1.0 its recovery paths were also checked by
+  hand against real Google services in a test folder; that check is not
+  automated, so try it in a test folder before relying on it.
 
 ## Layout
 
 ```
-run.py                  process one playlist
-run_queue.py            process several in series (jobs.toml)
+run.py                  process one playlist (yt2drive sync)
+run_queue.py            process several in series (yt2drive queue)
+yt2drive.py             the yt2drive command
 examples/demo.py        the offline demonstration above
 
 pipeline/               imported, never run directly
   auth  config  format  clean  fetch
-  drive  manifest  resilience  lock  paths
+  drive  manifest  resilience  lock  paths  log
 
 tools/                  run occasionally, on their own
   bootstrap             record transcripts already in a folder
