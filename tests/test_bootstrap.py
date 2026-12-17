@@ -143,3 +143,22 @@ def test_title_lookup_reads_utf8():
     cmd, kwargs = run.call_args[0][0], run.call_args[1]
     assert cmd[cmd.index("--encoding") + 1] == "utf-8"
     assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"
+
+
+class BootstrapSaveFailure(Base):
+    def test_a_failed_save_is_a_message_not_a_traceback(self):
+        self.drive.add("One.txt", txt("One", A))
+        cfg = type("Cfg", (), dict(folder_id="F", playlist_url="p", cookies_from_browser=""))
+        with (
+            patch.object(bootstrap, "drive_service", return_value=self.drive),
+            patch.object(bootstrap.config_mod, "load", return_value=cfg),
+            patch.object(bootstrap, "playlist_titles", return_value={}),
+            patch.object(
+                bootstrap.Manifest, "save", side_effect=bootstrap.ManifestSaveError("disk full")
+            ),
+        ):
+            rc = self.cli(bootstrap, "--apply")
+        self.assertEqual(rc, 1)
+        self.assertIn("ERROR: disk full", self.out.getvalue())
+        self.assertIn("The manifest was not written", self.out.getvalue())
+        self.assertFalse((self.root / "manifest.json").exists())

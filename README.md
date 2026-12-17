@@ -115,7 +115,7 @@ flowchart LR
   playlist, `queue.py` runs several in series, `pipeline/` holds the
   library modules (`fetch`, `clean`, `format`, `drive`, `manifest`,
   `resilience`, `lock`, `auth`, `config`), and `tools/` holds the
-  occasional commands. About 5,600 lines of Python and 300 tests.
+  occasional commands. About 5,900 lines of Python.
 - **State.** A JSON manifest per destination folder records every video
   by YouTube ID with a status and its Drive file ID. Only `completed`
   is skipped; everything else is retried on the next run. Saves are
@@ -190,10 +190,11 @@ mypy
 ```
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs on
-Python 3.11 to 3.14 on Ubuntu and 3.13 on macOS: lint, type check, the
-test suite with an 84% branch-coverage floor, `--help` for every
-command, the offline demo, a check that the wheel ships only the
-`yt2drive` package, and the tests again from the source distribution.
+Python 3.11 to 3.14 on Ubuntu, 3.13 on macOS and 3.12 on Windows: lint,
+type check, the test suite (about 380 tests) with an 84% branch-coverage
+floor, `--help` for every command, the offline demo, a check that the
+wheel ships only the `yt2drive` package, and the tests again from the
+source distribution.
 
 ## Limitations
 

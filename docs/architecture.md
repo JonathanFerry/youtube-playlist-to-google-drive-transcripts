@@ -63,7 +63,7 @@ flowchart LR
 
 1. Take the folder lock and load the manifest for that folder.
 2. List the playlist with yt-dlp. An incomplete listing stops the run
-   (exit 1) rather than reporting most videos as removed.
+   (exit 6) rather than reporting most videos as removed.
 3. For each video ID not recorded as `completed`: download its English
    captions, clean them, build the header and body, and upload. The
    manifest is saved after every video, atomically, so an interrupted

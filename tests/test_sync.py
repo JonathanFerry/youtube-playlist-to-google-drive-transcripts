@@ -7,7 +7,8 @@ import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from tests.fakes import DOC_MIME
+from tests import fakes
+from tests.fakes import DOC_MIME, FakeHttpError
 from tests.support import (
     VTT,
     A,
@@ -23,8 +24,8 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
 
 
-class Sync(Base):
-    """One file per video, accurate results."""
+class SyncFixture(Base):
+    """sync against the in-memory Drive, with YouTube patched out."""
 
     def setUp(self):
         super().setUp()
@@ -48,6 +49,10 @@ class Sync(Base):
 
     def row(self, vid=A):
         return json.loads((self.root / "m.json").read_text())["entries"][vid]
+
+
+class Sync(SyncFixture):
+    """One file per video, accurate results."""
 
     def test_sync_returns_a_result(self):
         self.videos.append(fetch.Video(B, "Second"))
@@ -236,7 +241,7 @@ class Sync(Base):
         with patch.object(
             run.fetch, "playlist", side_effect=fetch.PlaylistIncomplete("stopped part way")
         ):
-            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 1)
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
         self.assertFalse((self.root / "m.json").exists())
 
     def test_rename_uses_each_files_own_format(self):
@@ -341,3 +346,241 @@ class SyncWithMockedDrive(MockedServices):
                 return
         self.assertNotEqual(rc, 0, self.log.getvalue())
         self.assertNotIn("Manifest saved", self.log.getvalue())
+
+
+class FailurePaths(SyncFixture):
+    """Exit codes for each way a run can fail, and the loop's recovery paths."""
+
+    def cfg_expecting(self, email):
+        return config.Config("p", "", "F", "txt", "home", False, True, 60, email)
+
+    def test_a_missing_folder_is_this_jobs_problem(self):
+        self.drive.faults = {"get": [FakeHttpError(404, "File not found: F")]}
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn("could not read the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_a_read_only_folder_is_this_jobs_problem(self):
+        real = fakes._Files._meta
+
+        def read_only(files, fid):
+            meta = real(files, fid)
+            meta.get("capabilities", {})["canAddChildren"] = False
+            return meta
+
+        with patch.object(fakes._Files, "_meta", read_only):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn("cannot add files", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_a_deleted_or_private_playlist_is_this_jobs_problem(self):
+        with patch.object(run.fetch, "playlist", side_effect=fetch.Unavailable("does not exist")):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertFalse((self.root / "m.json").exists())
+
+    def test_the_wrong_account_cannot_start(self):
+        rc = run._run(self.args, self.cfg_expecting("someone@example.com"), False)
+        self.assertEqual(rc, run.EXIT_START)
+        self.assertIn(
+            "REFUSING: profile 'home' is signed in as tester@example.com", self.out.getvalue()
+        )
+        self.assertEqual(run._run(self.args, self.cfg_expecting("tester@example.com"), False), 0)
+
+    def test_an_account_that_cannot_be_checked_cannot_start(self):
+        with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
+            rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
+        self.assertEqual(rc, run.EXIT_START)
+
+    def test_a_file_deleted_in_drive_is_uploaded_again(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        first = self.row()["drive_file_id"]
+        self.drive.store[first]["trashed"] = True
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertIn("no longer in Drive", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 2)
+        self.assertNotEqual(self.row()["drive_file_id"], first)
+        self.assertEqual(self.row()["status"], mf.COMPLETED)
+
+    def test_more_than_ten_missing_files_are_summarised(self):
+        ids = [f"{n:011d}" for n in range(12)]
+        m = mf.Manifest(self.root / "m.json", "F")
+        for vid in ids:
+            m.record(mf.Entry(vid, mf.COMPLETED, "Gone", "gone-" + vid))
+        m.save()
+        self.videos[:] = [fetch.Video(vid, "Gone") for vid in ids]
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertIn("12 manifest entries point at documents", self.out.getvalue())
+        self.assertIn("... and 2 more", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 12)
+
+    def test_throttled_captions_back_off_then_succeed(self):
+        with (
+            patch.object(
+                run.fetch,
+                "captions",
+                side_effect=[fetch.RateLimited("429"), fetch.RateLimited("429"), VTT],
+            ) as captions,
+            patch.object(run.time, "sleep") as sleep,
+        ):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(captions.call_count, 3)
+        delays = [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual(len(delays), 2)
+        self.assertGreaterEqual(delays[0], run.CAPTION_BASE_DELAY)
+        self.assertGreaterEqual(delays[1], 2 * run.CAPTION_BASE_DELAY)
+        self.assertIn("throttled by YouTube", self.out.getvalue())
+        self.assertIn("pacing: 2.2x slower (2 throttles this run)", self.out.getvalue())
+
+    def test_a_sustained_throttle_trips_the_breaker_and_stops_early(self):
+        self.videos[:] = [fetch.Video(f"{n:011d}", f"Video {n}") for n in range(7)]
+        with patch.object(run.fetch, "captions", side_effect=fetch.RateLimited("429")) as captions:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(captions.call_count, 5 * run.CAPTION_ATTEMPTS)
+        self.assertEqual(len(result.failed), 5)
+        self.assertIn("RUN STOPPED EARLY", self.out.getvalue())
+        self.assertIn("Reached 5 of 7.", self.out.getvalue())
+        rows = json.loads((self.root / "m.json").read_text())["entries"]
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(all(r["status"] == mf.FAILED for r in rows.values()))
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_exhausted_quota_stops_before_the_next_video(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        with patch.object(
+            run.drive_mod, "upload_document", side_effect=run.QuotaExhausted("quota")
+        ) as upload:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(upload.call_count, 1)
+        self.assertIn("STOPPING: quota", self.out.getvalue())
+        self.assertIn("Reached 0 of 2.", self.out.getvalue())
+
+    def test_a_failed_checkpoint_save_stops_the_run(self):
+        with patch.object(mf.Manifest, "save", side_effect=mf.ManifestSaveError("disk full")):
+            result = run.sync(self.args, self.cfg("gdoc"), False)
+        self.assertEqual(result.exit_code, run.EXIT_UNSAVED)
+        self.assertIn("MANIFEST NOT SAVED", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 1)
+
+    def test_a_failed_rename_is_retried_next_run(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        with patch.object(run.drive_mod, "rename", side_effect=RuntimeError("500")):
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual((result.exit_code, result.rename_failures), (run.EXIT_PARTIAL, [A]))
+        self.assertIn("Renamed     : 0 (1 failed)", self.out.getvalue())
+        self.assertEqual(self.row()["title"], "Interview")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.row()["title"], "Interview, renamed")
+
+    def test_a_placeholder_title_never_renames_a_file(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "[Private video]")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
+
+
+class Limit(SyncFixture):
+    """--limit reaches new videos even behind ones that have nothing to fetch."""
+
+    D1, D2 = "d1234567890", "e1234567890"
+
+    def setUp(self):
+        super().setUp()
+        m = mf.Manifest(self.root / "m.json", "F")
+        m.record(mf.Entry(self.D1, mf.NO_CAPTIONS, "No captions"))
+        m.record(mf.Entry(self.D2, mf.UNAVAILABLE, "[Private video]"))
+        m.save()
+        self.videos[:] = [
+            fetch.Video(self.D1, "No captions"),
+            fetch.Video(self.D2, "[Private video]"),
+            fetch.Video(A, "Interview"),
+        ]
+        self.fetched = []
+
+        def captions(video_id, cookies):
+            self.fetched.append(video_id)
+            if video_id == self.D1:
+                raise fetch.NoCaptions("none")
+            if video_id == self.D2:
+                raise fetch.Unavailable("private video")
+            return VTT
+
+        self.enterContext(patch.object(run.fetch, "captions", side_effect=captions))
+
+    def limited(self, n):
+        return run.sync(NS(manifest="m.json", limit=n, apply=True), self.cfg("txt"), False)
+
+    def test_new_videos_come_before_known_empty_ones(self):
+        for _ in range(3):
+            self.limited(2)
+        self.assertEqual(self.fetched[:2], [A, self.D1])
+        self.assertEqual(len(self.drive.live()), 1)
+        self.assertEqual(self.row()["status"], mf.COMPLETED)
+
+    def test_known_empty_videos_are_still_retried_within_the_limit(self):
+        self.limited(3)
+        self.assertEqual(self.fetched, [A, self.D1, self.D2])
+
+    def test_failed_videos_keep_their_place(self):
+        m = mf.Manifest.load_or_new("F", "m.json")
+        m.record(mf.Entry(self.D2, mf.FAILED, "Was throttled"))
+        m.save()
+        self.limited(2)
+        self.assertEqual(self.fetched, [self.D2, A])
+
+    def test_without_a_limit_the_playlist_order_is_kept(self):
+        self.limited(0)
+        self.assertEqual(self.fetched, [self.D1, self.D2, A])
+
+
+class SharedDrives(SyncFixture):
+    """Every Drive call works in a shared drive, not only in My Drive."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        real = self.drive.files
+
+        class Recording:
+            def __getattr__(inner, method):
+                def call(*args, **kwargs):
+                    self.calls.append((method, kwargs))
+                    return getattr(real(), method)(*args, **kwargs)
+
+                return call
+
+        self.drive.files = Recording
+
+    def test_every_call_names_all_drives(self):
+        from yt2drive.tools import bootstrap, rename_to_titles
+
+        for file_format in ("txt", "gdoc"):
+            self.drive.store.clear()
+            (self.root / "m.json").unlink(missing_ok=True)
+            self.videos[:] = [fetch.Video(A, "Interview")]
+            self.drive.add("Old.txt", txt("Old", B), props={drive_mod.APP_VIDEO_KEY: B})
+            self.videos.append(fetch.Video(B, "Old"))
+            self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+            self.drive.store[self.row()["drive_file_id"]]["trashed"] = True
+            self.videos[:] = [fetch.Video(A, "Renamed"), fetch.Video(B, "Old, renamed")]
+            with patch.object(run.drive_mod, "update_title_line", return_value=True):
+                self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+        with patch.object(rename_to_titles, "drive_service", return_value=self.drive):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        cfg = NS(folder_id="F", playlist_url="p", cookies_from_browser="")
+        with (
+            patch.object(bootstrap, "drive_service", return_value=self.drive),
+            patch.object(bootstrap.config_mod, "load", return_value=cfg),
+            patch.object(bootstrap, "playlist_titles", return_value={}),
+        ):
+            self.assertEqual(self.cli(bootstrap, "--manifest", "b.json"), 0)
+        methods = {m for m, _ in self.calls}
+        self.assertTrue({"get", "get_media", "list", "create", "update", "export"} <= methods)
+        for method, kwargs in self.calls:
+            if method == "export":  # files.export has no such parameter
+                continue
+            self.assertIs(kwargs.get("supportsAllDrives"), True, (method, kwargs))
+            if method == "list":
+                self.assertIs(kwargs.get("includeItemsFromAllDrives"), True, kwargs)

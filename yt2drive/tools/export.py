@@ -44,6 +44,12 @@ from yt2drive.pipeline.resilience import with_retry
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
+# Device names Windows reserves, with or without an extension ("NUL.txt"
+# is the null device too). Checked everywhere, so an export copied to
+# Windows still opens.
+RESERVED = re.compile(r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])(\s*(?:\..*)?)", re.I)
+
+
 # File names are limited to 255 bytes on most filesystems. The title part
 # stays well under that so " [videoId].ext" and the ".part" temp name fit.
 MAX_TITLE_CHARS = 150
@@ -63,6 +69,9 @@ def safe_filename(title: str, video_id: str, shared: bool, ext: str = ".txt") ->
     name = ILLEGAL.sub("", title).strip().rstrip(".")
     name = re.sub(r"\s+", " ", name)[:MAX_TITLE_CHARS]
     name = _truncate_bytes(name, MAX_TITLE_BYTES) or video_id
+    reserved = RESERVED.fullmatch(name)
+    if reserved:
+        name = reserved.group(1) + "_" + reserved.group(2)
     return f"{name} [{video_id}]{ext}" if shared else f"{name}{ext}"
 
 
@@ -83,7 +92,10 @@ def plan_names(entries: list[dict]) -> dict[str, str]:
 def export_one(drive, file_id: str) -> tuple[str, str]:
     """(text, extension) for a stored transcript, read by its real type."""
     meta = with_retry(
-        lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(), label="meta"
+        lambda: (
+            drive.files().get(fileId=file_id, fields="mimeType", supportsAllDrives=True).execute()
+        ),
+        label="meta",
     )
     mime = meta.get("mimeType", "")
     # read_text strips the BOM Drive prepends to exports and its CRLFs.

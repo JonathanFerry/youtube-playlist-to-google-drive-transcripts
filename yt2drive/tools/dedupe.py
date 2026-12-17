@@ -141,7 +141,10 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 
     def get(file_id):
         return with_retry(
-            lambda: drive.files().get(fileId=file_id, fields=fields).execute(), label="recheck"
+            lambda: (
+                drive.files().get(fileId=file_id, fields=fields, supportsAllDrives=True).execute()
+            ),
+            label="recheck",
         )
 
     now = get(doc["id"])
@@ -226,7 +229,11 @@ def _dedupe(args, tracked) -> int:
                 print(f"  SKIPPED {doc['name'][:40]}: {why}")
                 continue
             with_retry(
-                lambda: drive.files().update(fileId=doc["id"], body={"trashed": True}).execute(),
+                lambda: (
+                    drive.files()
+                    .update(fileId=doc["id"], body={"trashed": True}, supportsAllDrives=True)
+                    .execute()
+                ),
                 label="trash",
             )
             done += 1

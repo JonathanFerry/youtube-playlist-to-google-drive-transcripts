@@ -6,6 +6,26 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Changed
+- **Exit codes.** `sync` exits 6 (new) when this playlist or folder cannot
+  be used: the playlist does not exist, is private or could not be
+  listed completely, or the folder was not found or is read-only. These
+  exited 1 before; 1 now means only a start-up problem that would fail
+  for any playlist (configuration, sign-in, the account check, a missing
+  `yt-dlp`).
+- **The queue goes on past a job's own failure.** A job whose sync exits
+  3 or 6 is recorded and the next job starts; before, any exit other
+  than 0 or 4 stopped the queue. Exits 1, 2 and 5, Ctrl-C and anything
+  else still stop it. The queue exits 6 (new) when it ran to the end but
+  a job failed; 0, 1, 2 and 4 keep their meanings. The summary names the
+  failed jobs and why.
+- `queue`, and its dry run, check every job's `file_format` and `account`
+  before the first job starts. `file_format` is read case-insensitively,
+  as in `config.toml`.
+- `sync --limit N` takes new and failed videos before ones already found
+  to have no captions or to be unavailable, so those can no longer fill
+  the limit on every run.
+- Drive calls name shared drives, so a destination folder in a shared
+  drive works.
 - Windows is supported and tested in CI.
 - `queue --wait-for-pid` works on Windows.
 - The README is shorter and leads with an image of the offline demo.
@@ -15,6 +35,19 @@ All notable changes to this project. Versions follow
   `examples/render_demo_svg.py`, and a test fails when it goes stale.
 
 ### Fixed
+- A `.txt` header title wrapped in quotation marks keeps them when read
+  back (by `bootstrap`, `rename-to-titles` and adoption).
+- `rename-to-titles` names a file exactly as `sync` does; it no longer
+  turns `/` in a title into `-`.
+- Log lines with non-ASCII titles are no longer dropped when output is
+  ASCII with `PYTHONUTF8=0`; characters the output cannot hold are
+  replaced.
+- Ctrl-C while the manifest is being saved no longer leaves a temporary
+  file behind.
+- `bootstrap --apply` reports a manifest it cannot save with a message
+  and exit 1 instead of a traceback.
+- `export` avoids the file names Windows reserves (`CON`, `NUL`, `COM1`
+  and so on).
 - Saving the manifest works on Windows. It fsynced a read-only handle,
   which Windows refuses, so every run stopped after one video.
 - Video titles from yt-dlp are read as UTF-8 whatever the locale. On

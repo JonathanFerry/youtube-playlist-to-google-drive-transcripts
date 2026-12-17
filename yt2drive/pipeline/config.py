@@ -30,6 +30,8 @@ FOLDER_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
 PLAYLIST_URL = re.compile(
     r"https?://((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*"
 )
+# An account profile names a token file (token-<profile>.json).
+PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 def non_negative_int(value: str) -> int:
@@ -56,6 +58,21 @@ def playlist_url_problem(value: str) -> str:
     if PLAYLIST_URL.fullmatch(value):
         return ""
     return f"playlist_url {value!r} is not a YouTube URL (https://www.youtube.com/...)"
+
+
+def account_problem(value: str) -> str:
+    if PROFILE_NAME.fullmatch(value):
+        return ""
+    return (
+        f"account {value!r} is not a profile name "
+        "(letters, digits, '.', '_' and '-'; it names a token file)"
+    )
+
+
+def file_format_problem(value: str) -> str:
+    if value in FORMATS:
+        return ""
+    return f'file_format is "{value}"; expected "txt", "md" or "gdoc"'
 
 
 @dataclass

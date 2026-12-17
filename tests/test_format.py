@@ -80,3 +80,11 @@ def test_retitle_needs_a_header():
     assert fmt.retitle("just some words", "New") is None
     no_title = fmt.build_document("Old", "abc12345678", "body", "src").replace("Title: Old\n", "")
     assert fmt.retitle(no_title, "New") is None
+
+
+@pytest.mark.parametrize("title", ['"Quoted"', '"Two" and "three"', '""', '"', "Plain"])
+def test_text_header_titles_round_trip(title):
+    doc = fmt.build_document(title, "abc12345678", "body", fmt.SOURCE_CAPTIONS)
+    assert fmt.parse_header(doc)["Title"] == title
+    md = fmt.build_markdown(title, "abc12345678", "body", fmt.SOURCE_CAPTIONS)
+    assert fmt.parse_header(md)["Title"] == title

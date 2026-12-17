@@ -11,7 +11,6 @@ Neither credentials.json nor token.json should ever enter a git repo.
 from __future__ import annotations
 
 import os
-import re
 import sys
 import time
 import tomllib
@@ -23,6 +22,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
+from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
 from yt2drive.pipeline.resilience import with_retry
@@ -87,7 +87,7 @@ def configured_email() -> str:
     return email.strip().lower()
 
 
-PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+PROFILE_NAME = config_mod.PROFILE_NAME
 
 
 def set_profile(name: str) -> None:

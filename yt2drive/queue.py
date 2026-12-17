@@ -6,15 +6,28 @@ own manifest and its own settings passed explicitly on the command line. config.
 as the base and never written: a job that names no account gets the base
 account, not whichever account the previous job used.
 
-Every job is checked before the first one starts: names must be distinct
-and safe as file names, and two jobs may not share a destination folder.
+Every job is checked before the first one starts, by the dry run too:
+names must be distinct and safe as file names, two jobs may not share a
+destination folder, and each folder ID, playlist URL, file format and
+account must be one a single sync would accept.
 
-A job that stops early stops the QUEUE, not just itself. A sync exits 2
-when its circuit breaker trips or quota runs out, and that almost always
-means something systemic: expired credentials, exhausted quota, no
-network. Continuing would burn through the remaining playlists producing
-the same failure thousands of times. A job that finishes with a few
-failed items (exit 4) does not stop the queue; it is reported.
+A job whose failure is its own does not stop the queue: its playlist is
+deleted or private or could not be listed completely, its folder is
+missing or read-only (sync exit 6), or another run holds its folder
+(exit 3). It is recorded, the queue goes on to the next job, and the
+summary lists it. A job that finishes with a few failed items (exit 4)
+is reported too.
+
+A systemic failure stops the QUEUE, not just the job: a sign-in problem,
+the account check, a missing yt-dlp or another start-up error (exit 1),
+throttling, quota or the network (exit 2), a manifest that cannot be
+saved (exit 5), Ctrl-C, or any other ending. Continuing would burn
+through the remaining playlists producing the same failure each time.
+
+Queue exit status: 0 every job ran cleanly; 4 every job ran, some with
+failed items; 6 the queue ran to the end but at least one job failed on
+its own (the summary names it); 2 the queue stopped on a systemic
+failure; 1 config.toml or jobs.toml is invalid.
 
     yt2drive queue            # show the plan and current state
     yt2drive queue --apply    # run it
@@ -53,7 +66,33 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-EXIT_PARTIAL = 4  # sync: finished, some items failed (retryable)
+# sync's exit codes (see yt2drive/sync.py).
+EXIT_OK = 0
+EXIT_START = 1  # could not start: config, sign-in, account check, no yt-dlp
+EXIT_STOPPED = 2  # stopped early: breaker, quota, throttling, network
+EXIT_LOCKED = 3  # another run holds this job's folder
+EXIT_PARTIAL = 4  # finished, some items failed (retryable)
+EXIT_UNSAVED = 5  # the manifest could not be saved
+EXIT_UNUSABLE = 6  # this job's playlist or folder cannot be used
+# A job that ended with one of these says nothing about the jobs after
+# it, so the queue goes on. Any other ending stops the queue: sign-in,
+# the account check, a missing yt-dlp, throttling, quota, the network, a
+# disk or state-directory error, Ctrl-C, or anything unexpected.
+CONTINUE = {EXIT_OK, EXIT_PARTIAL, EXIT_LOCKED, EXIT_UNUSABLE}
+OUTCOMES = {
+    EXIT_OK: "ok",
+    EXIT_START: "could not start (configuration, sign-in or account check)",
+    EXIT_STOPPED: "stopped early (throttling, quota or network)",
+    EXIT_LOCKED: "another run holds its folder",
+    EXIT_PARTIAL: "finished with failures",
+    EXIT_UNSAVED: "manifest could not be saved",
+    EXIT_UNUSABLE: "playlist or folder cannot be used",
+}
+
+
+def outcome(code: int) -> str:
+    """What a job's exit code means, for the summary."""
+    return OUTCOMES.get(code, "interrupted or crashed")
 
 
 def load_jobs() -> list[dict]:
@@ -98,6 +137,14 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         problem = config_mod.folder_id_problem(folder) or config_mod.playlist_url_problem(
             job["playlist_url"].strip()
         )
+        # The same checks a single sync makes, so a typo stops the queue
+        # here and not after the jobs before it have run.
+        file_format = job.get("file_format", "").strip().lower()
+        if not problem and file_format:
+            problem = config_mod.file_format_problem(file_format)
+        account = job.get("account", "").strip()
+        if not problem and account:
+            problem = config_mod.account_problem(account)
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
@@ -111,6 +158,8 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
 
 def _normalised(job: dict) -> dict:
     out = {key: value.strip() for key, value in job.items()}
+    if "file_format" in out:
+        out["file_format"] = out["file_format"].lower()  # as config.toml reads it
     for key in ("account", "file_format"):
         if key in out and not out[key]:
             del out[key]
@@ -136,6 +185,18 @@ def job_settings(job: dict, base) -> dict:
         "folder_id": job["folder_id"].strip(),
         "file_format": job.get("file_format", "").strip() or base.file_format,
     }
+
+
+def check_accounts(jobs: list[dict], base) -> None:
+    """Refuse the queue if a job would run as an account sync cannot use.
+
+    A job without an account runs as config.toml's, which validate_jobs
+    does not see.
+    """
+    for i, job in enumerate(jobs, 1):
+        problem = config_mod.account_problem(job_settings(job, base)["account"])
+        if problem:
+            raise SystemExit(f"jobs.toml job {i} ({job['name']}): {problem}")
 
 
 def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
@@ -222,6 +283,7 @@ def main() -> int:
     if not jobs:
         log.info("No jobs in jobs.toml")
         return 1
+    check_accounts(jobs, base)
 
     log.info(f"{len(jobs)} jobs queued:\n")
     for i, j in enumerate(jobs, 1):
@@ -243,47 +305,64 @@ def main() -> int:
         log.info("It finished. Starting the queue.\n")
 
     queue_started = datetime.now()
-    results = []
+    results: list[tuple[str, int, int]] = []
+    stopped = ""
 
     for i, job in enumerate(jobs, 1):
-        code = run_job(job, i, len(jobs), base, plog.child_flags(args))
+        try:
+            code = run_job(job, i, len(jobs), base, plog.child_flags(args))
+        except KeyboardInterrupt:
+            stopped = "interrupted (Ctrl-C)"
+            log.error(f"\nQUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} was interrupted.")
+            break
         results.append((job["name"], code, manifest_count(job)))
 
+        if code == EXIT_OK:
+            continue
         if code == EXIT_PARTIAL:
             log.info(
                 f"\n  {job['name']}: finished with failed items; they retry on the "
                 "next run. Continuing the queue.",
             )
-        elif code != 0:
+        elif code in CONTINUE:
+            log.warning(
+                f"\n  {job['name']}: did not run: {outcome(code)} (exit {code}). "
+                "This is about this job alone; continuing the queue.",
+            )
+        else:
+            stopped = f"{job['name']} exited {code}: {outcome(code)}"
             log.error("\n" + "!" * 70)
-            log.error(f"QUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} exited {code}.")
-            log.error("  The run could not start or stopped early, which is")
-            log.error("  almost always systemic — credentials, quota, network.")
-            log.error("  Continuing would repeat the same failure across every")
-            log.error("  remaining playlist. Fix the cause, then re-run: each")
-            log.error("  manifest resumes where it stopped.")
+            log.error(f"QUEUE STOPPED at job {i}/{len(jobs)}: {stopped}.")
+            log.error("  This is systemic — sign-in, the account check, yt-dlp,")
+            log.error("  quota, the network or the disk — so continuing would")
+            log.error("  repeat the same failure across every remaining playlist.")
+            log.error("  Fix the cause, then re-run: each manifest resumes where")
+            log.error("  it stopped.")
             log.error("!" * 70)
             break
 
     log.info("\n" + "=" * 70)
     log.info(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
     for name, code, count in results:
-        status = (
-            "ok"
-            if code == 0
-            else "finished with failures"
-            if code == EXIT_PARTIAL
-            else f"STOPPED (exit {code})"
-        )
+        status = outcome(code)
+        if code not in (EXIT_OK, EXIT_PARTIAL):
+            status = f"FAILED (exit {code}): {status}"
         log.info(f"  {name:12s} {count:6d} entries   {status}")
     remaining = [j["name"] for j in jobs[len(results) :]]
     if remaining:
         log.info(f"  not started: {', '.join(remaining)}")
+    failed = [name for name, code, _ in results if code not in (EXIT_OK, EXIT_PARTIAL)]
+    if failed:
+        log.info(f"  failed: {', '.join(failed)}")
+    if stopped:
+        log.info(f"  queue stopped: {stopped}")
     log.info("=" * 70)
 
-    if remaining or any(c not in (0, EXIT_PARTIAL) for _, c, _ in results):
-        return 2
-    return EXIT_PARTIAL if any(c == EXIT_PARTIAL for _, c, _ in results) else 0
+    if stopped:
+        return EXIT_STOPPED
+    if failed:
+        return EXIT_UNUSABLE
+    return EXIT_PARTIAL if any(c == EXIT_PARTIAL for _, c, _ in results) else EXIT_OK
 
 
 if __name__ == "__main__":

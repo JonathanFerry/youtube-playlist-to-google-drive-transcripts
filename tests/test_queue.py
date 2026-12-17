@@ -18,6 +18,13 @@ from yt2drive import queue as run_queue
 from yt2drive import sync as run
 from yt2drive.pipeline import lock
 
+GOOD_JOB = '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+THREE_JOBS = (
+    GOOD_JOB
+    + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n'
+    + '[[job]]\nname = "Three"\nfolder_id = "FOLDER0003"\nplaylist_url = "{P}3"\n'
+)
+
 
 class Queue(Base):
     """Settings per job, never written to disk."""
@@ -134,12 +141,78 @@ class Queue(Base):
             "folder path": '[[job]]\nname = "One"\nfolder_id = "../FOLDER0001"\nplaylist_url = "{P}"\n',
             "option as url": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\n'
             'playlist_url = "--exec=touch x"\n',
+            "unknown format": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\nfile_format = "docx"\n',
+            "account with a space": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\naccount = "work account"\n',
+            "account as a path": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\naccount = "../work"\n',
         }
         for label, text in bad.items():
             with self.subTest(label):
                 rc, seen = self.run_children(text)
                 self.assertNotIn(rc, (0, None))
                 self.assertEqual(seen, [])
+                # The dry run refuses the same jobs.
+                self.assertNotIn(self.cli(run_queue), (0, None))
+
+    def test_bad_base_account_is_refused_before_any_run(self):
+        self.cfgfile.write_text(BASE_CFG.replace('"home"', '"home account"'), encoding="utf-8")
+        text = (
+            GOOD_JOB
+            + '[[job]]\nname = "Two"\naccount = "work"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}"\n'
+        )
+        rc, seen = self.run_children(text)
+        self.assertEqual(seen, [])
+        self.assertIn("job 1 (One)", str(rc))
+        self.assertIn("home account", str(self.cli(run_queue)))
+
+    def test_file_format_is_read_as_config_toml_reads_it(self):
+        rc, seen = self.run_children(
+            GOOD_JOB.replace("[[job]]\n", '[[job]]\nfile_format = " GDoc "\n')
+        )
+        self.assertEqual((rc, [s.file_format for s in seen]), (0, ["gdoc"]))
+
+    def test_a_job_specific_failure_does_not_stop_the_queue(self):
+        for code in (run.EXIT_UNUSABLE, run.EXIT_LOCKED):
+            with self.subTest(code):
+                rc, seen = self.run_children(THREE_JOBS, [code, 4, 0])
+                self.assertEqual((rc, len(seen)), (run_queue.EXIT_UNUSABLE, 3))
+                summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
+                self.assertIn(f"One               0 entries   FAILED (exit {code}): ", summary)
+                self.assertIn(run_queue.outcome(code), summary)
+                self.assertIn("Two               0 entries   finished with failures", summary)
+                self.assertIn("Three             0 entries   ok", summary)
+                self.assertIn("failed: One\n", summary)
+                self.assertNotIn("not started", summary)
+
+    def test_a_systemic_failure_stops_the_queue(self):
+        # 1: sign-in, account check, missing yt-dlp; 2: throttling, quota,
+        # network; 5: manifest not saved; then killed by a signal (POSIX)
+        # and Ctrl-C (Windows STATUS_CONTROL_C_EXIT).
+        for code in (1, 2, 5, -2, 0xC000013A):
+            with self.subTest(code):
+                rc, seen = self.run_children(THREE_JOBS, [0, code, 0])
+                self.assertEqual((rc, len(seen)), (run_queue.EXIT_STOPPED, 2))
+                summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
+                self.assertIn(f"Two               0 entries   FAILED (exit {code}): ", summary)
+                self.assertIn("not started: Three", summary)
+                self.assertIn("queue stopped: Two exited", summary)
+                self.assertIn("QUEUE STOPPED at job 2/3", self.out.getvalue())
+
+    def test_ctrl_c_stops_the_queue_with_a_summary(self):
+        self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
+        runs = [NS(returncode=0), KeyboardInterrupt()]
+        with patch.object(run_queue.subprocess, "run", side_effect=runs):
+            rc = self.cli(run_queue, "--apply")
+        self.assertEqual(rc, run_queue.EXIT_STOPPED)
+        summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
+        self.assertIn("not started: Two, Three", summary)
+        self.assertIn("queue stopped: interrupted (Ctrl-C)", summary)
+
+    def test_the_queue_knows_syncs_exit_codes(self):
+        for name in ("OK", "START", "STOPPED", "LOCKED", "PARTIAL", "UNSAVED", "UNUSABLE"):
+            self.assertEqual(getattr(run_queue, "EXIT_" + name), getattr(run, "EXIT_" + name))
 
     def test_wait_for_pid_waits_until_the_process_is_gone(self):
         with (
