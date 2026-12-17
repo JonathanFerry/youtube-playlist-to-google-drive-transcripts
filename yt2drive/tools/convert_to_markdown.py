@@ -41,7 +41,7 @@ from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_c
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
-from yt2drive.queue import validate_jobs
+from yt2drive.queue import read_jobs
 
 MD_MIME = FORMATS["md"][1]
 KNOWN_FIELDS = {"Title", "Video ID", "URL", "Words", "Source"}
@@ -159,7 +159,7 @@ def load_jobs() -> list[dict]:
     if not path.exists():
         cfg = config_mod.load()
         return [{"name": "manifest", "folder_id": cfg.folder_id, "playlist_url": cfg.playlist_url}]
-    return validate_jobs(config_mod.read_toml(path).get("job", []))
+    return read_jobs(path)
 
 
 @plog.handles_ctrl_c("yt2drive convert-to-markdown")
@@ -183,7 +183,8 @@ def main() -> int:
 
     # Every job here writes as the account in config.toml; refuse a job
     # that names a different one rather than act as the wrong account.
-    account = config_mod.load().account
+    # Only the account is read here; each job names its own folder.
+    account = config_mod.load(allow_placeholders=True).account
     other = [j["name"] for j in jobs if j.get("account", account) != account]
     if other:
         print(

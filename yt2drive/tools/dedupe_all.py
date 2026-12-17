@@ -21,9 +21,8 @@ from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.config import read_toml
 from yt2drive.pipeline.paths import CONFIG_DIR
-from yt2drive.queue import validate_jobs
+from yt2drive.queue import read_jobs
 
 BASE = Path(__file__).resolve().parents[2]  # the folder holding the yt2drive package
 JOBS_PATH = CONFIG_DIR / "jobs.toml"
@@ -39,7 +38,7 @@ def main() -> int:
         print(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
         return 1
 
-    jobs = validate_jobs(read_toml(JOBS_PATH).get("job", []))
+    jobs = read_jobs(JOBS_PATH)
     if not jobs:
         print("no jobs defined in jobs.toml")
         return 1

@@ -104,6 +104,19 @@ Optional: `[auth] account` and `email` (see below),
 sync_renames` and `rate_limit_per_minute`. `delete_removed = true` is
 refused: removal from the playlist is never mirrored.
 
+Every command checks the file before it signs in or changes anything,
+and stops with one line naming the problem (exit 1):
+
+- **Encoding.** Save it as UTF-8. A byte-order mark is fine, and so is
+  the UTF-16 that Windows PowerShell 5.1 writes with `>` or `Out-File`;
+  any other encoding is refused with the line of the first bad byte.
+- **Spelling.** A table or key the tool does not use, such as
+  `[behavior]` or `file_fromat`, is refused with the nearest real name,
+  rather than ignored in favour of a default.
+- **Placeholders.** The example's `YOUR_PLAYLIST_ID` and
+  `YOUR_FOLDER_ID` are refused until you replace them. The same checks
+  apply to `jobs.toml`.
+
 Command-line flags (`--playlist-url`, `--folder-id`, `--file-format`,
 `--account`, `--manifest`) override the file for one run. To process
 several playlists in series, copy

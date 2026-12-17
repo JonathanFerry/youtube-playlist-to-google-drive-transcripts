@@ -117,7 +117,17 @@ def outcome(code: int) -> str:
 def load_jobs() -> list[dict]:
     if not JOBS_PATH.exists():
         raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
-    return validate_jobs(config_mod.read_toml(JOBS_PATH).get("job", []))
+    return read_jobs(JOBS_PATH)
+
+
+def read_jobs(path: Path) -> list[dict]:
+    """The checked jobs in a jobs.toml file (see validate_jobs)."""
+    raw = config_mod.read_toml(path)
+    for key in raw:
+        if key != "job":
+            problem = config_mod.unknown_problem(key, ["job"], "table ")
+            raise SystemExit(f"jobs.toml: {problem} (each job is a [[job]] table)")
+    return validate_jobs(raw.get("job", []))
 
 
 def validate_jobs(jobs: list[dict]) -> list[dict]:
@@ -134,9 +144,10 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         where = f"jobs.toml job {i}"
         if not isinstance(job, dict):
             raise SystemExit(f"{where}: not a table")
-        unknown = set(job) - JOB_KEYS
+        unknown = sorted(set(job) - JOB_KEYS)
         if unknown:
-            raise SystemExit(f"{where}: unknown keys {sorted(unknown)}")
+            problem = config_mod.unknown_problem(unknown[0], sorted(JOB_KEYS), "key ")
+            raise SystemExit(f"{where}: {problem}")
         for key in ("name", "folder_id", "playlist_url"):
             if not isinstance(job.get(key), str) or not job[key].strip():
                 raise SystemExit(f"{where}: {key} is required")
@@ -164,6 +175,8 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         account = job.get("account", "").strip()
         if not problem and account:
             problem = config_mod.account_problem(account)
+        for key in ("folder_id", "playlist_url"):
+            problem = problem or config_mod.placeholder_problem(key, job[key])
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
@@ -260,7 +273,7 @@ def manifest_count(job: dict) -> int:
 
 def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | None = None) -> int:
     if base is None:
-        base = config_mod.load(CONFIG_DIR / "config.toml")
+        base = config_mod.load(CONFIG_DIR / "config.toml", allow_placeholders=True)
     settings = job_settings(job, base)
     name = job["name"]
     started = datetime.now()
@@ -347,8 +360,9 @@ def _main() -> int:
     args = ap.parse_args()
     plog.configure(args.verbose, args.quiet)
 
-    # Both files are read and checked once, before anything runs.
-    base = config_mod.load(CONFIG_DIR / "config.toml")
+    # Both files are read and checked once, before anything runs. Every
+    # job names its own playlist and folder, so config.toml's are not used.
+    base = config_mod.load(CONFIG_DIR / "config.toml", allow_placeholders=True)
     jobs = load_jobs()
     if not jobs:
         log.info("No jobs in jobs.toml")

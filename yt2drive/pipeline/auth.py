@@ -14,7 +14,6 @@ import json
 import os
 import sys
 import time
-import tomllib
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError, TransportError
@@ -53,8 +52,9 @@ _profile: str | None = None
 def _auth_config() -> dict:
     """The [auth] table of config.toml, or {} when there is no config.toml.
 
-    Read directly rather than through pipeline.config, because tools that
-    never call config.load() must still act as the configured account.
+    Read here rather than through config.load(), because tools that never
+    load the whole configuration must still act as the configured account.
+    The file is read and its keys checked as config.load() does.
     """
     path = BASE_DIR / "config.toml"
     if not path.exists():
@@ -62,15 +62,9 @@ def _auth_config() -> dict:
     # A config file that exists but cannot be read is an error, not an
     # absent setting: falling back to "default" would pick a different
     # account's token without saying so.
-    try:
-        with path.open("rb") as fh:
-            raw = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as exc:
-        raise SystemExit(f"config.toml is not valid TOML: {exc}") from None
-    table = raw.get("auth", {})
-    if not isinstance(table, dict):
-        raise SystemExit(f"config.toml: auth must be a table, got {table!r}")
-    return table
+    raw = config_mod.read_toml(path)
+    config_mod.check_keys(raw)
+    return raw.get("auth", {})
 
 
 def _profile_from_config() -> str:

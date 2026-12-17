@@ -98,14 +98,3 @@ jobs:
 
       - name: Offline demo
         run: python examples/demo.py
-
-      - name: Example config files load
-        run: |
-          python -c "
-          from pathlib import Path
-          from yt2drive.pipeline import config
-          from yt2drive.queue import validate_jobs
-          config.load(Path('config.example.toml'))
-          validate_jobs(config.read_toml(Path('jobs.example.toml'))['job'])
-          print('example configs valid')
-          "
