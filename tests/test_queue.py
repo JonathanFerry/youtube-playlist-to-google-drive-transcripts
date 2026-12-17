@@ -141,7 +141,20 @@ class Queue(Base):
                 self.assertNotIn(rc, (0, None))
                 self.assertEqual(seen, [])
 
-    @unittest.skipIf(sys.platform == "win32", "--wait-for-pid is POSIX only")
+    def test_wait_for_pid_waits_until_the_process_is_gone(self):
+        with (
+            patch.object(lock, "_pid_alive", side_effect=[True, True, False]) as alive,
+            patch.object(run_queue.time, "sleep") as sleep,
+        ):
+            rc, seen = self.run_children(
+                '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+                extra=("--wait-for-pid", "4242"),
+            )
+        self.assertEqual((rc, len(seen)), (0, 1))
+        alive.assert_called_with(4242)
+        self.assertEqual(sleep.call_count, 2)
+
+    @unittest.skipIf(sys.platform == "win32", "probes with POSIX signal 0")
     def test_wait_for_pid_waits_for_another_users_process(self):
         probes = [PermissionError(), PermissionError(), ProcessLookupError()]
         with (
