@@ -47,7 +47,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import signal
@@ -71,6 +70,7 @@ from yt2drive.pipeline.exits import (
     EXIT_UNSAVED,
     EXIT_UNUSABLE,
 )
+from yt2drive.pipeline.manifest import ManifestError, manifest_name_problem, read_data
 
 log = plog.get("queue")
 
@@ -83,10 +83,12 @@ JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-# A manifest is <name>.json in the state directory. These names would
-# collide with the default manifest, an existing manifest, or credential
-# and config files.
-RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
+# A manifest is <name>.json in the state directory, so a job name must not
+# be the default manifest's, nor one the manifest rule refuses (credential
+# and config files; see manifest.manifest_name_problem). Any other existing
+# manifest is safe to share a name with: it records its folder, and a job
+# for another folder is refused (sync exit 6).
+RESERVED = {"manifest"}
 
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
@@ -154,7 +156,11 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
             if key in job and not isinstance(job[key], str):
                 raise SystemExit(f"{where}: {key} must be a string")
         name = job["name"]
-        if not JOB_NAME.fullmatch(name) or RESERVED.match(name.lower()):
+        if (
+            not JOB_NAME.fullmatch(name)
+            or name.lower() in RESERVED
+            or manifest_name_problem(f"{name}.json")
+        ):
             raise SystemExit(f"{where}: name {name!r} cannot be used as a manifest name")
         if name.lower() in names:
             raise SystemExit(
@@ -252,7 +258,8 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     # Always passed, empty included, so the child never falls back to the
     # base account's email.
     cmd += ["--account-email", s["account_email"]]
-    # Appended last, so "yt2drive.sync --apply" stays together for status.
+    # status and watchdog recognise a queue job by --manifest, --account
+    # and --account-email on a python -m yt2drive.sync command line.
     return cmd + (extra or [])
 
 
@@ -265,9 +272,10 @@ def manifest_count(job: dict) -> int:
     if not p.exists():
         return 0
     try:
-        return json.loads(p.read_text(encoding="utf-8")).get("entry_count", 0)
-    except (OSError, json.JSONDecodeError):
+        count = read_data(p).get("entry_count", 0)
+    except ManifestError:
         return 0
+    return count if isinstance(count, int) else 0
 
 
 def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | None = None) -> int:
@@ -361,7 +369,7 @@ def _main() -> int:
     jobs = load_jobs()
     if not jobs:
         log.info("No jobs in jobs.toml")
-        return 1
+        return EXIT_START
     check_accounts(jobs, base)
 
     log.info(f"{len(jobs)} jobs queued:\n")
@@ -374,7 +382,7 @@ def _main() -> int:
 
     if not args.apply:
         log.info("\nDry run. Re-run with --apply to start.")
-        return 0
+        return EXIT_OK
 
     if args.wait_for_pid:
         log.info(f"\nWaiting for pid {args.wait_for_pid} to finish...")

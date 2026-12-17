@@ -107,6 +107,60 @@ def test_a_success_resets_the_consecutive_count():
     assert not b.tripped
 
 
+def test_the_breaker_says_whether_only_per_video_failures_tripped_it():
+    from yt2drive.pipeline.resilience import CircuitBreaker
+
+    b = CircuitBreaker(consecutive_limit=3, total_limit=10)
+    for _ in range(3):
+        b.record_failure("premiere", per_video=True)
+    assert b.tripped and b.per_video_only
+
+    b = CircuitBreaker(consecutive_limit=3, total_limit=10)
+    b.record_failure("drive", per_video=False)
+    b.record_failure("premiere", per_video=True)
+    b.record_failure("premiere", per_video=True)
+    assert b.tripped and not b.per_video_only
+
+    # A systemic failure before the last success is not part of the streak.
+    b = CircuitBreaker(consecutive_limit=3, total_limit=10)
+    b.record_failure("drive")
+    b.record_success()
+    for _ in range(3):
+        b.record_failure("premiere", per_video=True)
+    assert b.tripped and b.per_video_only
+
+    # The total ceiling looks at the whole run.
+    b = CircuitBreaker(consecutive_limit=3, total_limit=4)
+    b.record_failure("drive")
+    for _ in range(3):
+        b.record_success()
+        b.record_failure("premiere", per_video=True)
+    assert b.tripped and not b.per_video_only
+
+
+def test_a_full_drive_raises_quota_exhausted_at_once(monkeypatch):
+    import pytest
+
+    from tests.fakes import FakeHttpError
+    from yt2drive.pipeline import resilience
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+    calls = []
+
+    def full():
+        calls.append(1)
+        raise FakeHttpError(
+            403, "The user's Drive storage quota has been exceeded.", "storageQuotaExceeded"
+        )
+
+    with pytest.raises(resilience.QuotaExhausted, match="storage is full"):
+        resilience.with_retry(full)
+    assert len(calls) == 1
+    assert resilience.is_storage_full(FakeHttpError(403, "x", "storageQuotaExceeded"))
+    assert not resilience.is_storage_full(FakeHttpError(403, "x", "insufficientPermissions"))
+    assert resilience.is_temporary(resilience.QuotaExhausted("full"))
+
+
 def test_exhausted_429_raises_quota_exhausted(monkeypatch):
     import pytest
 

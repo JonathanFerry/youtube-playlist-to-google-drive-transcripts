@@ -25,10 +25,12 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
 
 Exit status:
   0    done (with --apply, the manifest was written)
-  1    could not start (a bad command line, config, sign-in, or a manifest
-       that cannot be read or belongs to another folder), or the manifest
-       could not be saved
+  1    could not start: a bad command line, config, sign-in, or a manifest
+       that cannot be read or belongs to another folder
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
   3    another run holds this folder or this manifest
+  5    the manifest could not be saved; nothing in Drive was changed
   130  interrupted (Ctrl-C)
 """
 
@@ -45,6 +47,7 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_UNSAVED
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.manifest import (
     COMPLETED,
@@ -52,6 +55,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_name,
     manifest_path,
 )
 from yt2drive.pipeline.resilience import with_retry
@@ -127,7 +131,9 @@ def main() -> int:
     ap = args_mod.command_parser("Record the transcripts already in a Drive folder.", __doc__)
     ap.add_argument("--apply", action="store_true", help="write the manifest")
     ap.add_argument("--folder-id", default="", help="override config folder")
-    ap.add_argument("--manifest", default="manifest.json", help="default: manifest.json")
+    ap.add_argument(
+        "--manifest", type=manifest_name, default="manifest.json", help="default: manifest.json"
+    )
     ap.add_argument(
         "--accept-title-matches",
         action="store_true",
@@ -294,12 +300,12 @@ def _bootstrap(args, cfg, folder_id) -> int:
         except ManifestSaveError as exc:
             print(f"\nERROR: {exc}\nThe manifest was not written; nothing in Drive changed.")
             print("Fix the disk or permissions problem, then re-run with --apply.")
-            return 1
+            return EXIT_UNSAVED
         print(f"\nWrote {manifest.path} ({len(manifest.entries)} entries)")
     else:
         print("\nDry run — nothing written. Re-run with --apply to save.")
 
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":

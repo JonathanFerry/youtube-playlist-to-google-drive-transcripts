@@ -7,6 +7,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from tests.support import (
     BASE_CFG,
     MOCK_CFG,
@@ -166,6 +168,8 @@ class Queue(Base):
             "shared folder": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
             '[[job]]\nname = "Two"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "token name": '[[job]]\nname = "token-work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "credentials name": '[[job]]\nname = "Credentials"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "default manifest name": '[[job]]\nname = "manifest"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "path in name": '[[job]]\nname = "../x"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "missing folder": '[[job]]\nname = "One"\nplaylist_url = "{P}"\n',
             "unknown key": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
@@ -354,3 +358,14 @@ class QueueSettings(MockedServices):
             )
             queue_mod.run_job(dict(name="B", playlist_url="two", folder_id="F2"), 2, 2)
         self.assertEqual(seen, ["work", "home"])
+
+
+def test_any_job_name_but_a_reserved_one_is_accepted():
+    # No name is set aside for one person's setup; "production" is a name like any other.
+    for name in ("production", "Talks_2026", "config-talks"):
+        job = {"name": name, "folder_id": "FOLDER0001", "playlist_url": PLAYLIST}
+        assert queue_mod.validate_jobs([job])[0]["name"] == name
+    for name in ("manifest", "Config", "jobs", "credentials", "token-work", "client_secret_x"):
+        job = {"name": name, "folder_id": "FOLDER0001", "playlist_url": PLAYLIST}
+        with pytest.raises(SystemExit, match="cannot be used as a manifest name"):
+            queue_mod.validate_jobs([job])

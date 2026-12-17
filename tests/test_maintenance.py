@@ -22,6 +22,7 @@ from tests.support import (
     MockedServices,
     txt,
 )
+from yt2drive import queue as queue_mod
 from yt2drive.pipeline import config
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
@@ -29,12 +30,21 @@ from yt2drive.pipeline import manifest as mf
 from yt2drive.tools import (
     audit,
     convert_to_markdown,
+    dedupe,
     dedupe_all,
     export,
     normalize_typography,
     rename_to_titles,
     status,
 )
+
+BROKEN_MANIFESTS = {
+    "not JSON": "{not json",
+    "a list": "[1, 2]",
+    "entries a list": '{"folder_id": "F", "entries": [1]}',
+    "an entry a number": '{"folder_id": "F", "entries": {"a": 5}}',
+    "not UTF-8": b"\xff\xfe{}",
+}
 
 
 class Maintenance(Base):
@@ -101,7 +111,7 @@ class Maintenance(Base):
         out = self.root / "out"
         out.mkdir()
         (out / "Interview.txt").write_text("my own notes", encoding="utf-8")
-        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 4)
         self.assertEqual((out / "Interview.txt").read_text(encoding="utf-8"), "my own notes")
         self.assertEqual([p.name for p in out.iterdir()], ["Interview.txt"])
 
@@ -110,7 +120,7 @@ class Maintenance(Base):
         m = self.manifest([(A, a)])
         out = self.root / "out"
         with patch.object(export.os, "replace", side_effect=OSError("disk full")):
-            self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+            self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 4)
         self.assertEqual(list(out.iterdir()), [])
 
     def test_typography_touches_docs_only(self):
@@ -251,7 +261,7 @@ class Maintenance(Base):
                 (convert_to_markdown, ["--apply"]),
             ):
                 with self.subTest(mod.__name__):
-                    self.assertEqual(self.cli(mod, *args), 2)
+                    self.assertEqual(self.cli(mod, *args), 1)  # refused: 1, never 2
                     self.assertIn("expects a@example.com", self.out.getvalue())
             self.assertEqual(sorted(f["name"] for f in self.drive.live()), names)
             self.assertEqual(self.docs.batches, [])
@@ -366,7 +376,7 @@ class Maintenance(Base):
             patch.object(convert_to_markdown.time, "sleep"),
         ):
             rc = self.cli(convert_to_markdown, "--apply")
-        self.assertEqual(rc, 1)  # two files need a person
+        self.assertEqual(rc, 4)  # two files need a person
         self.assertEqual(
             sorted(f["name"] for f in self.drive.live(FID)), ["Extra.txt", "One.md", "Stray.txt"]
         )
@@ -445,6 +455,52 @@ class Maintenance(Base):
         self.assertEqual(rows, [])
         self.assertIn("bad.json: unreadable", err.getvalue())
         self.assertIn("missing.json: missing", "\n".join(out))
+
+    def write(self, name, text):
+        path = self.root / name
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding="utf-8")
+
+    def test_every_manifest_reader_answers_a_broken_one_in_one_line(self):
+        cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
+        for label, text in BROKEN_MANIFESTS.items():
+            with self.subTest(label):
+                self.write("manifest.json", text)
+                self.write("one.json", text)
+                self.out.seek(0)
+                self.out.truncate()
+                # convert-to-markdown skips the job and says why.
+                with patch.object(config, "load", return_value=cfg):
+                    self.assertEqual(self.cli(convert_to_markdown), 4)
+                self.assertIn("manifest: SKIPPED — Manifest", self.out.getvalue())
+                self.assertIn("is unreadable", self.out.getvalue())
+                # export and dedupe stop with one line.
+                self.assertEqual(
+                    self.cli(export, "--manifest", "manifest.json", "--out", self.root / "o"), 1
+                )
+                with (
+                    patch.object(dedupe, "STATE_DIR", self.root),
+                    patch.object(dedupe, "drive_service", return_value=self.drive),
+                ):
+                    self.assertNotIn(
+                        self.cli(dedupe, "--manifest", "manifest.json", "--folder-id", "F"),
+                        (0, None),
+                    )
+                # Reports and status leave it out.
+                with redirect_stdout(io.StringIO()), patch.object(sys, "stderr", io.StringIO()):
+                    _, rows, _ = audit.build(["manifest.json"])
+                self.assertEqual(rows, [])
+                self.assertEqual(audit.retained("manifest"), 0)
+                with patch.object(status, "STATE_DIR", self.root):
+                    self.assertEqual(status.summarise(self.root / "manifest.json"), {})
+                with patch.object(queue_mod, "STATE_DIR", self.root):
+                    self.assertEqual(queue_mod.manifest_count({"name": "One"}), 0)
+                # sync and bootstrap refuse it (exit 6 and 1).
+                with self.assertRaises(mf.ManifestError):
+                    mf.Manifest.load_or_new("F", "manifest.json")
+                self.assertNotIn("Traceback", self.out.getvalue())
 
 
 class MaintenanceWithMockedDrive(MockedServices):

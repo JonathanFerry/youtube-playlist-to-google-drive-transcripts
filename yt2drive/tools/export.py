@@ -26,14 +26,16 @@ place, so an interrupted export never leaves a partial file.
 
 Exit status:
   0    done
-  1    a bad command line, the manifest is missing or unreadable, or a
-       file failed or conflicted with one already there
+  1    could not start: a bad command line, or the manifest is missing or
+       unreadable
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
+  4    finished, but a file failed or conflicted with one already there
   130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -47,6 +49,8 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import MD_MIMES, read_text
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
+from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 
@@ -153,7 +157,7 @@ def write_atomically(target: Path, text: str) -> None:
 @plog.handles_ctrl_c("yt2drive export")
 def main() -> int:
     ap = args_mod.command_parser("Copy transcripts from Drive to a local folder.", __doc__)
-    ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
+    ap.add_argument("--manifest", type=manifest_name, required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")
     ap.add_argument("--rate", type=int, default=30, help="exports per minute (default 30)")
@@ -162,15 +166,13 @@ def main() -> int:
     manifest_path = STATE_DIR / args.manifest
     if not manifest_path.exists():
         print(f"missing manifest: {manifest_path}")
-        return 1
+        return EXIT_START
 
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
-    except (OSError, ValueError) as exc:
-        print(f"manifest {manifest_path} is unreadable: {exc}")
-        return 1
+        data = read_data(manifest_path)
+    except ManifestError as exc:
+        print(exc)
+        return EXIT_START
     done = [
         e
         for e in data.get("entries", {}).values()
@@ -184,7 +186,7 @@ def main() -> int:
 
     if not done:
         print("  nothing to export")
-        return 0
+        return EXIT_OK
 
     names = plan_names(done)
     if not args.apply:
@@ -193,7 +195,7 @@ def main() -> int:
         if len(done) > 5:
             print(f"    ... and {len(done) - 5} more")
         print("\nDry run — nothing written. Re-run with --apply.")
-        return 0
+        return EXIT_OK
 
     out_dir.mkdir(parents=True, exist_ok=True)
     drive = drive_service()
@@ -244,7 +246,7 @@ def main() -> int:
     files = [f for f in out_dir.iterdir() if f.suffix in (".txt", ".md")]
     total_bytes = sum(f.stat().st_size for f in files)
     print(f"\n  {len(files):,} files, {total_bytes / 1_048_576:.1f} MB in {out_dir}")
-    return 1 if failed else 0
+    return EXIT_PARTIAL if failed else EXIT_OK
 
 
 if __name__ == "__main__":

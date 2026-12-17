@@ -26,16 +26,18 @@ account, as for sync.
 
 Exit status:
   0    done
-  1    a bad command line or config, or some files need attention
-  2    refused to start: no job by that name, a job for another account,
-       or the token belongs to another account
+  1    could not start: a bad command line or config, no job by that name,
+       a job for another account, or the token belongs to another account
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
   3    another run holds a job's folder
+  4    finished, but some files or jobs need attention (listed at the end,
+       for example a job whose manifest is missing or unreadable)
   130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 
@@ -46,7 +48,9 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
+from yt2drive.pipeline.exits import EXIT_LOCKED, EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 from yt2drive.queue import read_jobs
@@ -120,7 +124,14 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
-    data = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    try:
+        data = read_data(manifest_path) if manifest_path.exists() else {}
+    except ManifestError as exc:
+        print(f"\n{job['name']}: SKIPPED — {exc}", flush=True)
+        return {
+            "counts": {"error": 1},
+            "problems": [("-", manifest_path.name, "skip", "manifest unreadable")],
+        }
     if data.get("folder_id") != job["folder_id"]:
         print(
             f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "
@@ -185,7 +196,7 @@ def main() -> int:
         jobs = [j for j in jobs if j["name"].lower() == args.job.strip().lower()]
         if not jobs:
             print(f"no job named {args.job}")
-            return 2
+            return EXIT_START
 
     # Every job here writes as the account in config.toml; refuse a job
     # that names a different one rather than act as the wrong account.
@@ -197,7 +208,7 @@ def main() -> int:
             f"jobs {other} use a different account than config.toml ({account}); "
             "run them separately"
         )
-        return 2
+        return EXIT_START
 
     drive = drive_service()
     for job in jobs:
@@ -205,7 +216,7 @@ def main() -> int:
         refusal = auth.refuse_wrong_account(drive, None, None if email is None else email.strip())
         if refusal:
             print(f"{job['name']}: {refusal}")
-            return 2
+            return EXIT_START
     print("[APPLY]" if args.apply else "[DRY RUN]")
     totals: dict[str, int] = {}
     all_problems = []
@@ -215,7 +226,7 @@ def main() -> int:
                 res = run_job(drive, job, args.apply, args.limit)
         except AlreadyRunning as exc:
             print(f"\n{job['name']}: REFUSING — {exc}")
-            return 3
+            return EXIT_LOCKED
         for k, v in res["counts"].items():
             totals[k] = totals.get(k, 0) + v
         all_problems += [(job["name"], *p) for p in res["problems"]]
@@ -225,7 +236,7 @@ def main() -> int:
         print("\nNeeds attention:")
         for job, fid, name, outcome, detail in all_problems:
             print(f"  [{job}] {name[:60]} ({fid}): {outcome}: {detail}")
-    return 0 if not all_problems else 1
+    return EXIT_PARTIAL if all_problems else EXIT_OK
 
 
 if __name__ == "__main__":

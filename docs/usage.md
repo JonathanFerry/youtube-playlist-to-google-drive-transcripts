@@ -81,7 +81,7 @@ header, URL, video ID and body agree; anything else is listed for you.
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
 | 1 | Could not start: a bad command line, config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
-| 2 | Stopped early: circuit breaker, quota or a rate limit that ran out while uploading or renaming, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
+| 2 | Stopped early: circuit breaker, quota or a rate limit that ran out while uploading or renaming, a full Drive, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
 | 3 | Another run holds the folder, or is saving the same manifest file (for another folder). |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
@@ -108,13 +108,29 @@ a typo for ever.
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
 | 130 | Interrupted with Ctrl-C; the jobs after the interrupted one were not started. |
 
+The other commands use the same numbers for the same meanings, so a
+script can treat every `yt2drive` command alike: 2 never means anything
+but "try again later".
+
+| Code | Meaning for the tools |
+|---|---|
+| 0 | Done. |
+| 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), or `watchdog` without `pgrep`. |
+| 2 | The Google token could not be refreshed because of the network; nothing was changed. Try again later. (`check-auth` also reports it this way.) |
+| 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`). |
+| 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash or converted. They are listed; running again retries them. |
+| 5 | `bootstrap --apply` could not save the manifest. |
+| 130 | Interrupted with Ctrl-C. |
+
+`dedupe-all` stops at the first folder whose `dedupe` does not exit 0 and
+exits with that code. Each command's `--help` ends with its own list.
+
 Ctrl-C exits 130 with a one-line message, not a traceback, from every
 command (all 13 `yt2drive` commands) however it is started:
 `yt2drive <command>`, `python -m yt2drive <command>`, `python -m
 yt2drive.sync`, `python -m yt2drive.queue` and `python -m
 yt2drive.tools.<tool>`. `status --watch` and
-`watchdog` print their usual "stopped" line first. `yt2drive sync --help`
-and `yt2drive queue --help` list these codes too.
+`watchdog` print their usual "stopped" line first.
 
 The queue's summary lists each job's outcome, names the jobs that failed
 and why, marks a job stopped by Ctrl-C as interrupted, and names any job
@@ -188,4 +204,13 @@ yt2drive queue --apply > "$HOME/Library/Application Support/yt-playlist-transcri
 `watchdog` alerts when a queue's supervisor dies while its current job
 runs, when everything has stopped, and when no manifest has been written
 for `--stall` minutes. A `sync --apply` run on its own has no supervisor,
-and is not reported as a broken queue.
+and is not reported as a broken queue. `status` and `watchdog` recognise
+a run by its command and an `--apply` among its options, in any order
+(`yt2drive sync -v --apply` included).
+
+Alerts are written to `ALERT.txt` in the state directory and to the
+watchdog's output. To be told another way as well, set
+`[watchdog] alert_command` in `config.toml` to a program and its
+arguments; the watchdog runs it with the alert text as the last argument
+(examples in [`config.example.toml`](../config.example.toml)). Nothing
+else is run unless it is set.

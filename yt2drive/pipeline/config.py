@@ -44,6 +44,7 @@ KEYS = {
     "source": ("playlist_url", "cookies_from_browser"),
     "destination": ("folder_id", "file_format"),
     "behaviour": ("delete_removed", "sync_renames", "rate_limit_per_minute"),
+    "watchdog": ("alert_command",),
 }
 # The example files' stand-ins (YOUR_FOLDER_ID, list=YOUR_PLAYLIST_ID).
 PLACEHOLDER = re.compile(r"YOUR_[A-Z_]+")
@@ -243,6 +244,28 @@ def validate(cfg: Config) -> Config:
             "removed videos always keep their transcripts"
         )
     return cfg
+
+
+def alert_command(path: Path = CONFIG_PATH) -> list[str]:
+    """[watchdog] alert_command: a program to run on each watchdog alert.
+
+    A list of strings, the program and its arguments; the alert text is
+    added as the last argument. Empty (the default, or no config.toml at
+    all) means alerts go only to ALERT.txt and the watchdog's output. Only
+    this table is checked here, so the watchdog runs without a playlist or
+    folder configured.
+    """
+    if not path.exists():
+        return []
+    raw = read_toml(path)
+    check_keys(raw)
+    command = _table(raw, "watchdog").get("alert_command", [])
+    if not isinstance(command, list) or not all(isinstance(w, str) and w for w in command):
+        _fail(
+            "watchdog.alert_command must be a list of strings, the program and its "
+            f'arguments, such as ["notify-send", "yt2drive"]; got {command!r}'
+        )
+    return command
 
 
 def load(path: Path = CONFIG_PATH, allow_placeholders: bool = False, **overrides) -> Config:

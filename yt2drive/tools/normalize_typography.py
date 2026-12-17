@@ -18,10 +18,13 @@ folder are counted and left alone.
 
 Exit status:
   0    done
-  1    a bad command line or config, or a document could not be checked
-       or styled
-  2    refused to start: the token belongs to another account
+  1    could not start: a bad command line or config, or the token belongs
+       to another account
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
   3    another run holds the folder
+  4    finished, but a document could not be checked or styled; run again
+       to retry
   130  interrupted (Ctrl-C)
 """
 
@@ -37,6 +40,7 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.resilience import with_retry
 
@@ -145,7 +149,7 @@ def _normalize(args, folder_id) -> int:
     refusal = auth.refuse_wrong_account(drive, args.account, args.account_email)
     if refusal:
         print(refusal)
-        return 2
+        return EXIT_START
     docs_api = docs_service()
 
     name = with_retry(
@@ -190,7 +194,7 @@ def _normalize(args, folder_id) -> int:
 
     if not args.apply and changed:
         print("\nDry run — nothing written. Re-run with --apply.")
-    return 1 if failed else 0
+    return EXIT_PARTIAL if failed else EXIT_OK
 
 
 if __name__ == "__main__":

@@ -56,9 +56,10 @@ class RateLimited(Exception):
 
 
 class FetchFailed(RuntimeError):
-    """yt-dlp failed for a reason that says nothing about the video:
-    a network error, a timeout, an unrecognised message. Retryable, and
-    counted by the circuit breaker, unlike Unavailable."""
+    """yt-dlp failed without saying the video is gone: a network error, a
+    timeout, a premiere not yet out, an unrecognised message. Retryable,
+    and a failure for the circuit breaker, unlike Unavailable (see
+    sync.failure_category for which repeats it does not count)."""
 
 
 class PlaylistIncomplete(RuntimeError):

@@ -25,6 +25,13 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "STATE_DIR", tmp_path)
     monkeypatch.setattr(lock, "LOCK_DIR", tmp_path / ".locks")
     monkeypatch.setattr(watchdog, "STATE_DIR", tmp_path)
+    # Never the real config.toml of whoever runs the tests.
+    monkeypatch.setattr(watchdog.config_mod, "CONFIG_PATH", tmp_path / "config.toml")
+    monkeypatch.setattr(
+        watchdog.config_mod,
+        "alert_command",
+        lambda path=tmp_path / "config.toml", real=watchdog.config_mod.alert_command: real(path),
+    )
     (tmp_path / ".locks").mkdir()
     return tmp_path
 
@@ -115,11 +122,50 @@ def test_watchdog_alert_passes_text_as_arguments(state):
         patch.object(watchdog.subprocess, "run", side_effect=lambda cmd, **k: calls.append(cmd)),
         redirect_stdout(io.StringIO()),
     ):
-        watchdog.alert('Title "x"', 'Message "y"', "spoken")
-    osascript = calls[0]
-    assert osascript[-2:] == ['Message "y"', 'Title "x"']
-    assert all('"y"' not in part for part in osascript[:-2])
+        watchdog.alert('Title "x"', 'Message "y"', ["notify", "--title", "yt2drive"])
+    assert calls == [["notify", "--title", "yt2drive", 'Message "y"']]
     assert "Message" in (state / "ALERT.txt").read_text()
+
+
+def test_watchdog_runs_nothing_unless_an_alert_command_is_set(state):
+    with (
+        patch.object(watchdog.subprocess, "run") as run,
+        redirect_stdout(io.StringIO()),
+    ):
+        watchdog.alert("Title", "Message")
+        watchdog.alert("Title", "Message", [])
+    run.assert_not_called()
+    assert (state / "ALERT.txt").read_text().count("Message") == 2
+
+
+def test_a_failing_alert_command_is_reported_not_raised(state):
+    with redirect_stdout(io.StringIO()) as out:
+        watchdog.alert("Title", "Message", [str(state / "no-such-program")])
+    assert "alert_command failed" in out.getvalue()
+    assert "Message" in (state / "ALERT.txt").read_text()
+
+
+def test_the_watchdog_reads_its_alert_command_from_config(state):
+    cfg = state / "config.toml"
+    assert watchdog.config_mod.alert_command(cfg) == []  # no config.toml at all
+    cfg.write_text('[watchdog]\nalert_command = ["say"]\n', encoding="utf-8")
+    assert watchdog.config_mod.alert_command(cfg) == ["say"]
+    cfg.write_text('[auth]\naccount = "home"\n', encoding="utf-8")
+    assert watchdog.config_mod.alert_command(cfg) == []
+    for bad in ('"say"', "[1]", '[""]'):
+        cfg.write_text(f"[watchdog]\nalert_command = {bad}\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="alert_command must be a list of strings"):
+            watchdog.config_mod.alert_command(cfg)
+    cfg.write_text('[watchdog]\nalert_comand = ["say"]\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match='did you mean "alert_command"'):
+        watchdog.config_mod.alert_command(cfg)
+
+
+def test_the_watchdog_passes_its_alert_command_to_each_alert(state):
+    (state / "config.toml").write_text('[watchdog]\nalert_command = ["say"]\n', encoding="utf-8")
+    alerts, out = _watch([set()], state)
+    assert alerts == ["All processes stopped — finished or crashed"]
+    assert "and to say (alert_command)" in out
 
 
 def test_watchdog_reports_a_broken_chain_once(state):
@@ -139,6 +185,7 @@ def test_watchdog_reports_a_broken_chain_once(state):
         patch.object(watchdog.time, "sleep", sleep),
         patch.object(watchdog, "alert") as alert,
         patch.object(watchdog, "LOG_DIR", state / "logs"),
+        patch.object(status, "running", return_value="4321"),
         patch("sys.argv", ["watchdog", "--interval", "1"]),
         redirect_stdout(io.StringIO()) as out,
     ):
@@ -147,7 +194,7 @@ def test_watchdog_reports_a_broken_chain_once(state):
     assert alert.call_count == 1
     assert "Supervisor died" in alert.call_args.args[1]
     rearm = next(line for line in out.getvalue().splitlines() if "re-arm:" in line)
-    assert "-m yt2drive.queue --apply --wait-for-pid" in rearm
+    assert "-m yt2drive.queue --apply --wait-for-pid 4321 " in rearm
     assert str(state / "logs" / "queue_next.log") in rearm
 
 
@@ -174,6 +221,8 @@ def _watch(states, state_dir):
         redirect_stdout(io.StringIO()) as out,
     ):
         assert watchdog.main() == 130
+    for call in alert.call_args_list:
+        assert call.args[2] == watchdog.config_mod.alert_command()
     return [c.args[1] for c in alert.call_args_list], out.getvalue()
 
 
@@ -210,15 +259,60 @@ def test_status_does_not_warn_about_a_sync_run_on_its_own(state):
 
 
 def test_the_queue_worker_pattern_matches_the_queues_command_line():
-    import re
-
     base = NS(account="home", account_email="", file_format="txt")
     job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
-    line = " ".join(queue_mod.child_command(job, base))
-    assert re.search(status.QUEUE_WORKER, line) and re.search(status.WORKER, line)
-    assert not re.search(status.QUEUE_WORKER, "/venv/bin/yt2drive sync --apply")
-    assert re.search(status.WORKER, "/venv/bin/yt2drive sync --apply --limit 3")
-    assert re.search(status.WORKER, "python -m yt2drive sync --apply")
+    # ps prints the arguments joined by spaces; the empty email vanishes.
+    line = " ".join(a for a in queue_mod.child_command(job, base, ["--quiet"]) if a)
+    assert status.matches(status.QUEUE_WORKER, line) and status.matches(status.WORKER, line)
+    assert not status.matches(status.QUEUE_WORKER, "/venv/bin/yt2drive sync --apply")
+    assert status.matches(status.WORKER, "/venv/bin/yt2drive sync --apply --limit 3")
+    assert status.matches(status.WORKER, "python -m yt2drive sync --apply")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/venv/bin/python /venv/bin/yt2drive sync --apply --limit 5",
+        "/venv/bin/python /venv/bin/yt2drive sync --limit 5 --apply",
+        "/venv/bin/python /venv/bin/yt2drive sync -v --apply",
+        "/venv/bin/python /venv/bin/yt2drive sync --manifest a.json --app",
+        "python3 -u -m yt2drive sync --quiet --apply",
+        "python3 -m yt2drive.sync -v --apply --manifest b.json",
+        r"C:\venv\Scripts\yt2drive.exe sync -v --apply",
+    ],
+)
+def test_a_sync_run_is_found_whatever_the_order_of_its_options(line):
+    assert status.matches(status.WORKER, line)
+    assert not status.matches(status.SUPERVISOR, line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/venv/bin/yt2drive sync",  # a dry run writes nothing
+        "/venv/bin/yt2drive sync --fetch -v",
+        "/venv/bin/yt2drive sync -- --apply",  # after --, not an option
+        "/venv/bin/yt2drive status --watch",
+        "/venv/bin/yt2drive export --apply --manifest m.json --out x",
+        "vim notes-about-yt2drive.txt --apply",
+        "python3 -m pytest tests/test_sync.py --apply",
+    ],
+)
+def test_other_command_lines_are_not_a_sync_run(line):
+    assert not status.matches(status.WORKER, line)
+
+
+def test_a_queue_is_found_whatever_the_order_of_its_options():
+    for line in (
+        "/venv/bin/yt2drive queue --apply",
+        "/venv/bin/yt2drive queue -v --apply",
+        "python -u -m yt2drive queue --wait-for-pid 42 --apply",
+        "python -u -m yt2drive.queue --quiet --apply",
+    ):
+        assert status.matches(status.SUPERVISOR, line), line
+        assert status.matches(status.ANY_SUPERVISOR, line), line
+    assert status.matches(status.ANY_SUPERVISOR, "/venv/bin/yt2drive queue")
+    assert not status.matches(status.SUPERVISOR, "/venv/bin/yt2drive queue -v")
 
 
 def test_watchdog_alerts_when_everything_stops(state):
@@ -294,11 +388,30 @@ def test_watchdog_without_pgrep_stops_with_a_message(monkeypatch, capsys):
 def test_process_checks_see_only_this_users_processes():
     from yt2drive.tools import status, watchdog
 
-    with patch.object(status.subprocess, "run", return_value=NS(stdout="42\n")) as run:
-        assert status.running("x") == "42"
-        assert watchdog.alive("x")
-    for call in run.call_args_list:
-        assert call.args[0][:3] == ["pgrep", "-u", str(os.getuid())]
+    def run(cmd, **_):
+        if cmd[0] == "pgrep":
+            return NS(stdout="42\n43\n")
+        return NS(
+            stdout="  42 /venv/bin/yt2drive status\n  43 /venv/bin/yt2drive sync -v --apply\n"
+        )
+
+    with patch.object(status.subprocess, "run", side_effect=run) as calls:
+        assert status.running(status.WORKER) == "43"
+        assert watchdog.alive(status.WORKER)
+        assert not watchdog.alive(status.ANY_SUPERVISOR)
+    pgreps = [c.args[0] for c in calls.call_args_list if c.args[0][0] == "pgrep"]
+    assert pgreps and all(c[:3] == ["pgrep", "-u", str(os.getuid())] for c in pgreps)
+    ps = next(c.args[0] for c in calls.call_args_list if c.args[0][0] == "ps")
+    assert ps[-1] == "42,43"
+
+
+def test_status_names_the_manifest_of_a_run_found_out_of_order():
+    with patch.object(
+        status, "processes", return_value=[("7", "yt2drive sync -v --apply --manifest b.json")]
+    ):
+        assert status.current_manifest() == "b.json"
+    with patch.object(status, "processes", return_value=[("7", "yt2drive sync --apply")]):
+        assert status.current_manifest() == ""
 
 
 def test_status_and_watchdog_without_user_ids(state, monkeypatch, capsys):

@@ -253,3 +253,73 @@ def test_a_tool_started_as_a_module_exits_130_on_sigint(command, tmp_path):
     assert proc.returncode == 130
     assert "Traceback" not in err
     assert "stopped watching" in out
+
+
+@pytest.mark.parametrize(
+    "command, extra",
+    [
+        ("sync", ["--apply"]),
+        ("bootstrap", ["--apply"]),
+        ("dedupe", ["--folder-id", "FOLDER0001", "--apply"]),
+        ("export", ["--out", "x"]),
+        ("audit", []),
+    ],
+)
+@pytest.mark.parametrize("name", ["credentials.json", "token-home.json", "config.toml"])
+def test_every_manifest_option_refuses_a_reserved_name(command, extra, name, tmp_path, capsys):
+    from yt2drive import cli
+    from yt2drive.pipeline import manifest as mf
+
+    secret = tmp_path / name
+    secret.write_text('{"installed": {"client_id": "x"}}', encoding="utf-8")
+    with patch.object(mf, "BASE_DIR", tmp_path):
+        assert cli.main([command, "--manifest", name, *extra]) == 1
+    assert "choose another name" in capsys.readouterr().err
+    assert secret.read_text(encoding="utf-8") == '{"installed": {"client_id": "x"}}'
+
+
+def test_exit_statuses_come_from_the_exits_module():
+    """No command returns or exits with a bare number: each status is named."""
+    import ast
+
+    # Functions whose integer returns are counts or ranks, not exit statuses.
+    counts = {"work_order", "rank", "manifest_count", "retained"}
+    found = []
+    for path in sorted(Path("yt2drive").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef) or fn.name in counts:
+                continue
+            for node in ast.walk(fn):
+                value = None
+                if isinstance(node, ast.Return):
+                    value = node.value
+                elif (
+                    isinstance(node, ast.Call)
+                    and getattr(node.func, "id", "") == "SystemExit"
+                    and node.args
+                ):
+                    value = node.args[0]
+                values = [value]
+                if isinstance(value, ast.IfExp):
+                    values = [value.body, value.orelse]
+                for v in values:
+                    if isinstance(v, ast.Constant) and type(v.value) is int:
+                        found.append(f"{path}:{v.lineno} {fn.name}")
+    assert found == []
+
+
+@pytest.mark.parametrize("command", sorted(yt2drive.COMMANDS))
+def test_exit_status_2_only_ever_means_try_again_later(command):
+    import importlib
+    import re
+
+    doc = importlib.import_module(yt2drive.COMMANDS[command][0]).__doc__ or ""
+    section = doc.split("Exit status:\n", 1)[1]
+    entries = dict(re.findall(r"^  (\d+|N)\s+(.*(?:\n {7}.*)*)", section, re.M))
+    assert "0" in entries or command == "watchdog", entries
+    assert set(entries) <= {"N", "0", "1", "2", "3", "4", "5", "6", "130"}, (command, entries)
+    if "2" in entries:
+        text = entries["2"]
+        assert "refus" not in text, (command, text)
+        assert any(w in text for w in ("again later", "try again", "stopped")), (command, text)

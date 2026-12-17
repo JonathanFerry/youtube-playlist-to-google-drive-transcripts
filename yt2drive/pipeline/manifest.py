@@ -24,8 +24,10 @@ failure is raised, never reported as a successful save.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
@@ -73,9 +75,64 @@ class ManifestError(Exception):
     """
 
 
+# Files kept beside the manifests: on macOS and Windows the state directory
+# is the config directory. A manifest saved under one of these names would
+# replace the OAuth client, a sign-in token or a settings file. Matched
+# against the file name without its extension, ignoring case.
+RESERVED_NAMES = re.compile(r"(config|jobs|credentials|token.*|client_secret.*)", re.IGNORECASE)
+
+
+def manifest_name_problem(name: str) -> str:
+    """Why name cannot name a manifest ("" when it can).
+
+    The one rule for --manifest in every command and for job names in
+    jobs.toml.
+    """
+    base = re.split(r"[\\/]", name)[-1]
+    if not base.strip():
+        return f"{name!r} is not a file name"
+    if RESERVED_NAMES.fullmatch(base.split(".", 1)[0]):
+        return (
+            f"{base!r} is kept beside the manifests (config.toml, jobs.toml, "
+            "credentials.json, client_secret*, token*.json); choose another name"
+        )
+    return ""
+
+
+def manifest_name(value: str) -> str:
+    """argparse type for --manifest: refuses names that would replace another file."""
+    problem = manifest_name_problem(value)
+    if problem:
+        raise argparse.ArgumentTypeError(problem)
+    return value
+
+
 def manifest_path(name: str) -> Path:
     """Where the manifest called name (as given to --manifest) is kept."""
     return BASE_DIR / name
+
+
+NOT_A_MANIFEST = "not a manifest"
+
+
+def read_data(path: Path) -> dict:
+    """The contents of the manifest file at path, checked to be a manifest.
+
+    For the commands that only read a manifest. Raises ManifestError, with
+    a one-line message, when the file cannot be read, is not JSON, or is
+    not a manifest: a JSON object whose entries are objects.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
+        raise ManifestError(f"Manifest {path} is unreadable: {exc}") from None
+    entries = data.get("entries", {}) if isinstance(data, dict) else None
+    if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
+        raise ManifestError(
+            f"Manifest {path} is unreadable: {NOT_A_MANIFEST}, expected a JSON object "
+            "whose entries are objects"
+        )
+    return data
 
 
 def _now() -> str:
@@ -133,16 +190,15 @@ class Manifest:
         if not path.exists():
             return m
 
+        restore = "Restore it from a backup or move it aside, then re-run."
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("not a JSON object")
-            entries = {vid: _entry(raw) for vid, raw in data.get("entries", {}).items()}
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            raise ManifestError(
-                f"Manifest {path} is unreadable: {exc}\n"
-                "Restore it from a backup or move it aside, then re-run."
-            ) from None
+            data = read_data(path)
+        except ManifestError as exc:
+            raise ManifestError(f"{exc}\n{restore}") from None
+        try:
+            entries = {vid: _entry(raw) for vid, raw in data["entries"].items()}
+        except (KeyError, TypeError) as exc:
+            raise ManifestError(f"Manifest {path} is unreadable: {exc}\n{restore}") from None
         stored_folder = data.get("folder_id", "")
         if stored_folder and folder_id and stored_folder != folder_id:
             raise ManifestError(

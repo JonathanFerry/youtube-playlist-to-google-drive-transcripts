@@ -3,6 +3,114 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-17
+
+1.2.1 changed exit codes and began refusing some configurations that
+1.2.0 accepted, so under Semantic Versioning it should have been a minor
+release, not a patch. This release changes exit codes again and is
+numbered as a minor release.
+
+### Exit codes
+What a script reading the exit status sees differently from 1.2.1. Every
+command now uses the same numbers for the same meanings
+(`yt2drive.pipeline.exits`): 1 could not start, 2 try again later, 3
+locked, 4 finished with some items failed, 5 manifest not saved, 6 this
+playlist, folder or manifest cannot be used.
+
+`yt2drive sync`:
+- **2 instead of 4** when the Drive account's storage is full. The run
+  stops at the first upload Drive refuses. Before, each video failed in
+  turn, and once every video had failed once, every run tried them all
+  and exited 4.
+- **2 instead of 4** when a Drive error (or any other systemic failure)
+  repeats on the next run. 1.2.1 stopped counting any failure whose
+  message matched the last run's; only per-video failures are exempt
+  now (see Fixed).
+- **4 instead of 2** when the only repeat failures are per-video ones
+  whose message changes between runs, such as "Premieres in 3 days",
+  then "in 2 days".
+- **1** for a `--manifest` name kept for another file (`credentials.json`,
+  `token*.json`, `client_secret*`, `config.*`, `jobs.*`) or an empty one.
+  Before, `credentials.json` and `token.json` exited 0 and were replaced
+  by a manifest; `config.toml` and `''` exited 6.
+
+`yt2drive dedupe`, `rename-to-titles`, `normalize-typography`,
+`convert-to-markdown`: **1 instead of 2** when they refuse to start (the
+token belongs to another account; for `dedupe`, a manifest that is
+missing, unreadable or for another folder; for `convert-to-markdown`, no
+job by that name or a job for another account). 2 now only ever means
+"try again later".
+
+`yt2drive dedupe`, `rename-to-titles`, `normalize-typography`, `export`,
+`convert-to-markdown`: **4 instead of 1** when the command finished but
+some items failed or need attention (a read, move to Trash, rename,
+restyle, export or conversion). `dedupe-all` passes the code of the
+`dedupe` it stopped at through, as before.
+
+`yt2drive bootstrap`: **5 instead of 1** when the manifest cannot be
+saved, as for `sync`.
+
+`yt2drive bootstrap`, `dedupe`, `export`, `audit`: **1** for a
+`--manifest` name kept for another file, as for `sync`. Before, `export`
+and `audit` read it as an empty manifest (exit 0) and `dedupe` refused it
+as another folder's (exit 2).
+
+`yt2drive convert-to-markdown`: **4** with one line for a job whose
+manifest is not valid JSON or not a manifest, instead of a traceback
+(exit 1). The job is skipped and listed; the others run.
+
+`yt2drive queue`: a job may now be named `production` (exit 0 instead of
+1). The table of all codes is in `docs/usage.md`; each command's `--help`
+lists its own.
+
+### Fixed
+- **The circuit breaker classifies failures instead of comparing their
+  text.** Each failure is throttling, network, Drive (systemic), or a
+  premiere not yet out, another yt-dlp error about the video, or several
+  files for one video (per-video). A per-video failure that repeats the
+  same category as the same video's last run is not counted; a systemic
+  one always is. In 1.2.1 a message that changed from run to run
+  ("Premieres in N days") counted every time, so five such videos
+  stopped every run, and a full Drive's constant message stopped
+  counting after one pass. The rules are in `docs/architecture.md`.
+- **Renames are mirrored when only per-video failures stopped the run.**
+  A breaker trip caused by per-video failures alone no longer skips the
+  rename step, which makes no YouTube calls. A systemic stop (quota, a
+  full Drive, throttling, the network, Drive errors) still skips it.
+  New videos are still taken first.
+- **A full Drive stops the run** (exit 2) at the first refused upload, in
+  `sync` and in every other upload through the retry code, as
+  `docs/architecture.md` says.
+- **`status` and `watchdog` see a run whatever the order of its
+  options.** `yt2drive sync -v --apply`, `sync --limit 5 --apply` and
+  `queue -v --apply` were reported as not running, and `watchdog` raised
+  "All processes stopped". Each process's command line is now read as a
+  command and its options; the queue's jobs are still told apart from a
+  sync run on its own. The watchdog's re-arm line names the worker's pid.
+- **`--manifest` cannot replace credentials or settings.** One rule, shared
+  with the queue's job names, refuses `credentials.json`, `token*.json`,
+  `client_secret*`, `config.*` and `jobs.*` in every command that takes
+  `--manifest`. On macOS and Windows those files sit beside the
+  manifests.
+- **Every command that reads a manifest answers a broken one in one
+  line**: not JSON, not UTF-8, a JSON list, or entries that are not
+  objects. `convert-to-markdown` crashed with a traceback; `status`,
+  `audit`, `dedupe` and the queue's entry count could crash on a
+  manifest that was valid JSON but not a manifest. They share one
+  checked loader, `manifest.read_data`.
+
+### Changed
+- **Watchdog notifications are opt-in.** The watchdog no longer runs
+  `osascript` and `say` itself. Alerts go to `ALERT.txt` and its output;
+  set `[watchdog] alert_command` in `config.toml` to run a program of
+  your choice with the alert text (the example config shows a macOS
+  banner with speech and a Linux `notify-send`).
+- The queue no longer reserves the job name `production`. A job that
+  shares a name with another folder's manifest is still refused by the
+  manifest's folder check (exit 6).
+- `sync --help` explains `--manifest`.
+- `docs/usage.md` lists the tools' exit codes beside `sync` and `queue`.
+
 ## [1.2.1] - 2026-12-17
 
 ### Exit codes
@@ -444,6 +552,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.3.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.0.0...v1.1.0

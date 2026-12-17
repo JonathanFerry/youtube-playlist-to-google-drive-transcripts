@@ -51,3 +51,12 @@ sync_renames = true
 
 # Requests per minute against YouTube. Keep modest to avoid throttling.
 rate_limit_per_minute = 20
+
+[watchdog]
+# Optional: a program `yt2drive watchdog` runs on each alert, with the
+# alert text as its last argument. Without it, alerts go only to ALERT.txt
+# in the state directory and to the watchdog's output. Examples:
+#   Linux desktop:  alert_command = ["notify-send", "yt2drive"]
+#   macOS banner and speech:
+#   alert_command = ["osascript", "-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"yt2drive\" sound name \"Basso\"", "-e", "say (item 1 of argv)", "-e", "end run"]
+# alert_command = []

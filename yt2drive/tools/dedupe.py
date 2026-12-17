@@ -30,16 +30,18 @@ config.toml for the configured profile).
 
 Exit status:
   0    done, or nothing to do
-  1    a bad command line or config, or a read or a move to Trash failed
-  2    refused to start: the manifest is missing or belongs to another
-       folder, or the token belongs to another account
+  1    could not start: a bad command line or config, the manifest is
+       missing, unreadable or belongs to another folder, or the token
+       belongs to another account
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
   3    another run holds this folder
+  4    finished, but a read or a move to Trash failed; run again to retry
   130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
 
-import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -50,7 +52,9 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_text
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 
@@ -58,17 +62,17 @@ from yt2drive.pipeline.resilience import with_retry
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
     """drive_file_id -> video_id for every tracked file.
 
-    Raises SystemExit(2) unless the manifest exists and belongs to this
+    Raises SystemExit(EXIT_START) unless the manifest exists and belongs to this
     folder. A manifest for another folder would protect the wrong files.
     """
     if not manifest_path.exists():
         print(f"missing manifest: {manifest_path}")
-        raise SystemExit(2)
+        raise SystemExit(EXIT_START)
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"unreadable manifest {manifest_path}: {exc}")
-        raise SystemExit(2) from None
+        data = read_data(manifest_path)
+    except ManifestError as exc:
+        print(exc)
+        raise SystemExit(EXIT_START) from None
     stored = data.get("folder_id", "")
     if stored != folder_id:
         print(
@@ -76,7 +80,7 @@ def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
             f"  manifest folder : {stored or '(none recorded)'}\n"
             f"  --folder-id     : {folder_id}"
         )
-        raise SystemExit(2)
+        raise SystemExit(EXIT_START)
     return {
         e["drive_file_id"]: vid
         for vid, e in data.get("entries", {}).items()
@@ -171,7 +175,12 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 @plog.handles_ctrl_c("yt2drive dedupe")
 def main() -> int:
     ap = args_mod.command_parser("Move verified duplicate transcripts to Trash.", __doc__)
-    ap.add_argument("--manifest", required=True, help="the folder's manifest, e.g. playlist.json")
+    ap.add_argument(
+        "--manifest",
+        type=manifest_name,
+        required=True,
+        help="the folder's manifest, e.g. playlist.json",
+    )
     ap.add_argument("--folder-id", required=True, help="the Drive folder to clean")
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
@@ -183,7 +192,7 @@ def main() -> int:
     try:
         tracked = load_tracked(STATE_DIR / args.manifest, args.folder_id)
     except SystemExit as exc:
-        return int(exc.code or 2)
+        return int(exc.code or EXIT_START)
 
     if args.apply:
         return run_locked(args.folder_id, f"dedupe {args.manifest}", lambda: _dedupe(args, tracked))
@@ -195,7 +204,7 @@ def _dedupe(args, tracked) -> int:
     refusal = auth.refuse_wrong_account(drive, args.account, getattr(args, "account_email", None))
     if refusal:
         print(refusal)
-        return 2
+        return EXIT_START
     docs = list_docs(drive, args.folder_id)
     to_trash, review = plan(drive, docs, tracked)
 
@@ -214,7 +223,7 @@ def _dedupe(args, tracked) -> int:
 
     if not to_trash:
         print("\n  nothing to trash")
-        return 0
+        return EXIT_OK
 
     print("\n  verified copies of a tracked transcript:")
     for doc, keeper in to_trash[: args.show]:
@@ -224,7 +233,7 @@ def _dedupe(args, tracked) -> int:
 
     if not args.apply:
         print("\nDry run — nothing trashed. Re-run with --apply.")
-        return 0
+        return EXIT_OK
 
     print()
     done, failed, skipped = 0, 0, 0
@@ -256,7 +265,7 @@ def _dedupe(args, tracked) -> int:
         + (f", FAILED {failed}" if failed else "")
     )
     print("  Recoverable from Drive trash for 30 days.")
-    return 1 if failed else 0
+    return EXIT_PARTIAL if failed else EXIT_OK
 
 
 if __name__ == "__main__":

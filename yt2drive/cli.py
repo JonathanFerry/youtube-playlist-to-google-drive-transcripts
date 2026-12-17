@@ -15,6 +15,8 @@ from __future__ import annotations
 import importlib
 import sys
 
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_START
+
 COMMANDS = {
     "sync": ("yt2drive.sync", "process one playlist"),
     "queue": ("yt2drive.queue", "process the playlists in jobs.toml in series"),
@@ -55,15 +57,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("-h", "--help"):
         print(usage())
-        return 0
+        return EXIT_OK
     if argv[0] == "--version":
         print(f"yt2drive {version()}")
-        return 0
+        return EXIT_OK
     name, rest = argv[0], argv[1:]
     if name not in COMMANDS:
         # 1, like any bad command line: 2 means "try again later".
         print(f"yt2drive: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
-        return 1
+        return EXIT_START
     saved_argv = sys.argv
     sys.argv = [f"yt2drive {name}", *rest]
     try:
@@ -84,11 +86,11 @@ def main(argv: list[str] | None = None) -> int:
 def exit_status(code) -> int:
     """The exit status for SystemExit(code), printing a message code as Python does."""
     if code is None:
-        return 0
+        return EXIT_OK
     if isinstance(code, int):
         return code
     print(code, file=sys.stderr)
-    return 1
+    return EXIT_START
 
 
 if __name__ == "__main__":

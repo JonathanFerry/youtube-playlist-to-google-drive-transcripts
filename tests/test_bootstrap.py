@@ -166,7 +166,7 @@ class BootstrapSaveFailure(Base):
             ),
         ):
             rc = self.cli(bootstrap, "--apply")
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 5)  # as sync: the manifest could not be saved
         self.assertIn("ERROR: disk full", self.out.getvalue())
         self.assertIn("The manifest was not written", self.out.getvalue())
         self.assertFalse((self.root / "manifest.json").exists())

@@ -82,10 +82,10 @@ yt2drive sync --apply     # fetch, clean and upload
 - **Never deletes.** Videos that leave the playlist keep their
   transcripts; renamed videos keep their file.
 - **Dry run by default.** Nothing changes until `--apply`.
-- **Unattended-safe.** Distinct exit codes for scripts and cron (2 means
-  try again later, 1 means fix the setup; see
-  [usage](docs/usage.md#exit-status)), a folder lock against overlapping
-  runs, and no browser prompts outside a terminal.
+- **Unattended-safe.** Distinct exit codes for scripts and cron, the
+  same for every command (2 means try again later, 1 means fix the
+  setup; see [usage](docs/usage.md#exit-status)), a folder lock against
+  overlapping runs, and no browser prompts outside a terminal.
 - **Maintenance tools** for importing an existing folder, auditing gaps,
   exporting, de-duplicating and monitoring long runs
   ([usage](docs/usage.md)).

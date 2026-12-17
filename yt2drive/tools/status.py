@@ -5,7 +5,10 @@ status.py - one-glance progress across all runs.
     yt2drive status          # snapshot
     yt2drive status --watch  # refresh every 60s
 
-Needs pgrep (macOS, Linux) to show running processes. Folder locks held
+Needs pgrep and ps (macOS, Linux) to show running processes. A run is
+recognised by its command (yt2drive sync, python -m yt2drive sync or
+python -m yt2drive.sync) and an --apply anywhere among its options; a
+dry run writes nothing and is not shown. Folder locks held
 by running commands are listed from the lock files. The current job's
 position is read from the newest log in logs/ in the state directory, or
 a /tmp/queue*.log owned by you; nothing writes these by itself, so
@@ -24,7 +27,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -37,17 +39,80 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import EXIT_INTERRUPTED, EXIT_OK
+from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 
-# Command lines of a sync run and of the queue (pgrep -f patterns): through
-# the yt2drive command, python -m yt2drive, or as modules (how the queue
-# starts each job).
-WORKER = "yt2drive[. ]sync --apply"
-SUPERVISOR = "yt2drive[. ]queue --apply"
-# A sync the queue started: the queue passes these options first, in this
-# order (see queue.child_command). A sync run on its own has no queue
-# behind it, so a missing supervisor means nothing for it.
-QUEUE_WORKER = "yt2drive[.]sync --apply --manifest [^ ]+ --account "
+# What to look for among this user's processes (see matches): a sync run
+# that writes, a queue that runs, any queue, and a sync the queue started.
+WORKER = "sync --apply"
+SUPERVISOR = "queue --apply"
+ANY_SUPERVISOR = "queue"
+QUEUE_WORKER = "sync --apply, started by the queue"
+# The queue starts each job as python -m yt2drive.sync and always passes
+# these options (see queue.child_command). A sync run on its own has no
+# queue behind it, so a missing supervisor means nothing for it.
+QUEUE_JOB_OPTIONS = ("--manifest", "--account", "--account-email")
+# The module names a command can be started as: yt2drive sync, python -m
+# yt2drive sync, python -m yt2drive.sync (how the queue starts each job).
+COMMAND_MODULES = ("yt2drive", "yt2drive.cli", "yt2drive.__main__")
+COMMAND_SCRIPTS = ("yt2drive", "yt2drive.exe")
+
+
+def yt2drive_command(cmdline: str) -> tuple[str, str, list[str]] | None:
+    """How a process command line runs a yt2drive command, if it does.
+
+    Returns (how, command, arguments): how is "module" for python -m
+    yt2drive.<command>, and "command" for yt2drive <command> or python -m
+    yt2drive <command>. The line is split on spaces, as ps prints it.
+    """
+    words = cmdline.split()
+    for i, word in enumerate(words):
+        if word == "-m" and i + 1 < len(words):
+            module = words[i + 1]
+            if module in COMMAND_MODULES:
+                rest = words[i + 2 :]
+                return ("command", rest[0], rest[1:]) if rest else None
+            if module.startswith("yt2drive."):
+                return "module", module.rsplit(".", 1)[-1].replace("_", "-"), words[i + 2 :]
+            return None  # python -m some other module
+        if re.split(r"[\\/]", word)[-1].lower() in COMMAND_SCRIPTS:
+            rest = words[i + 1 :]
+            return ("command", rest[0], rest[1:]) if rest else None
+    return None
+
+
+def has_option(args: list[str], option: str) -> bool:
+    """Whether args give option, anywhere before a "--", in any order.
+
+    argparse accepts an unambiguous prefix (--app for --apply), so one is
+    accepted here too; the shortest is taken to be four characters.
+    """
+    args = args[: args.index("--")] if "--" in args else args
+    return any(len(a) >= 4 and option.startswith(a) for a in args if a.startswith("--"))
+
+
+def matches(kind: str, cmdline: str) -> bool:
+    """Whether a process command line is one of the kinds above."""
+    found = yt2drive_command(cmdline)
+    if not found:
+        return False
+    how, command, args = found
+    if kind == ANY_SUPERVISOR:
+        return command == "queue"
+    if not has_option(args, "--apply"):
+        return False
+    if kind == WORKER:
+        return command == "sync"
+    if kind == SUPERVISOR:
+        return command == "queue"
+    if kind == QUEUE_WORKER:
+        return (
+            command == "sync"
+            and how == "module"
+            and all(has_option(args, o) for o in QUEUE_JOB_OPTIONS)
+        )
+    raise ValueError(f"unknown process kind {kind!r}")
 
 
 def manifest_paths() -> list[Path]:
@@ -72,30 +137,57 @@ def pgrep(pattern: str) -> list[str]:
     return ["pgrep", "-f", pattern]
 
 
-def running(pattern: str) -> str | None:
-    """Return the pid of a matching process, or None."""
+def processes() -> list[tuple[str, str]]:
+    """(pid, command line) of this user's processes that mention yt2drive.
+
+    Raises OSError when pgrep or ps cannot be run.
+    """
+    pids = subprocess.run(
+        pgrep("yt2drive"), capture_output=True, text=True, errors="replace"
+    ).stdout.split()
+    if not pids:
+        return []
+    listing = subprocess.run(
+        ["ps", "-ww", "-o", "pid=,command=", "-p", ",".join(pids)],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    ).stdout
+    found = []
+    for line in listing.splitlines():
+        pid, _, cmd = line.strip().partition(" ")
+        if pid.isdigit() and pid != str(os.getpid()):
+            found.append((pid, cmd.strip()))
+    return found
+
+
+def find(kind: str) -> tuple[str, str] | None:
+    """(pid, command line) of a process of this kind, or None.
+
+    Raises OSError when processes cannot be listed.
+    """
+    return next(((pid, cmd) for pid, cmd in processes() if matches(kind, cmd)), None)
+
+
+def running(kind: str) -> str | None:
+    """Return the pid of a process of this kind, or None."""
     try:
-        out = subprocess.run(
-            pgrep(pattern), capture_output=True, text=True, errors="replace"
-        ).stdout.strip()
-        return out.splitlines()[0] if out else None
-    except (OSError, IndexError):
+        found = find(kind)
+    except OSError:
         return None
+    return found[0] if found else None
 
 
 def current_manifest() -> str:
-    """Which manifest the running worker is writing to."""
-    pid = running(WORKER)
-    if not pid:
-        return ""
+    """Which manifest the running worker is writing to ("" if not named)."""
     try:
-        cmd = subprocess.run(
-            ["ps", "-o", "command=", "-p", pid], capture_output=True, text=True, errors="replace"
-        ).stdout
-        m = re.search(r"--manifest\s+(\S+)", cmd)
-        return m.group(1) if m else ""
-    except (OSError, AttributeError):
+        found = find(WORKER)
+    except OSError:
         return ""
+    if not found:
+        return ""
+    m = re.search(r"--manifest(?:\s+|=)(\S+)", found[1])
+    return m.group(1) if m else ""
 
 
 def log_position(log_path: Path) -> str:
@@ -135,14 +227,15 @@ def run_logs() -> list[Path]:
 
 def summarise(path: Path) -> dict:
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        d = read_data(path)
+    except ManifestError:
         return {}
-    counts = Counter(v.get("status", "?") for v in d.get("entries", {}).values())
+    counts = Counter(str(v.get("status", "?")) for v in d.get("entries", {}).values())
+    total = d.get("entry_count", 0)
     return {
-        "total": d.get("entry_count", 0),
+        "total": total if isinstance(total, int) else len(d.get("entries", {})),
         "counts": counts,
-        "updated": d.get("updated_at", "")[11:19],
+        "updated": str(d.get("updated_at", ""))[11:19],
     }
 
 
@@ -225,7 +318,7 @@ def main() -> int:
 
     if not args.watch:
         snapshot()
-        return 0
+        return EXIT_OK
 
     try:
         while True:
@@ -236,7 +329,7 @@ def main() -> int:
     except KeyboardInterrupt:
         # 130, as for any command stopped with Ctrl-C.
         print("\nstopped watching (runs are unaffected)")
-        return plog.EXIT_INTERRUPTED
+        return EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

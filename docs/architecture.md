@@ -8,6 +8,7 @@ How a sync run works and why it is built the way it is. The
 - [The manifest](#the-manifest)
 - [Telling videos apart](#telling-videos-apart)
 - [Retries and idempotent writes](#retries-and-idempotent-writes)
+- [The circuit breaker](#the-circuit-breaker)
 - [Locking](#locking)
 - [Authentication](#authentication)
 - [Caption cleaning](#caption-cleaning)
@@ -73,7 +74,11 @@ flowchart LR
    `--limit N` takes the first N in that order. Videos that fail on every
    run therefore never keep a run from reaching new ones.
 4. For videos renamed on YouTube, rename the Drive file and update its
-   header `Title:` line. Skipped when the run has already stopped early.
+   header `Title:` line. Skipped when the run has stopped for a systemic
+   reason (quota, a full Drive, throttling, the network, Drive errors),
+   since every rename would meet the same problem. A stop caused only by
+   per-video failures (see [the circuit breaker](#the-circuit-breaker))
+   does not skip it: renames make no YouTube calls.
 5. Report what was added, skipped, renamed, and what left the playlist.
    Nothing is ever deleted.
 
@@ -133,9 +138,10 @@ the header and the name together, so the two never disagree.
   Other errors, such as a 403 for missing permission, a bad certificate
   or a local file error, are raised at once. A rate limit or quota that
   outlasts the retries, while uploading or renaming, stops the run with
-  exit 2 before the next video. Any other upload that still fails counts
-  as a failed item (exit 4, retried next run), and a run of such
-  failures trips the circuit breaker (exit 2). Exhausted retries of any
+  exit 2 before the next video, and so does a full Drive (403
+  `storageQuotaExceeded`), at the first upload it refuses. Any other
+  upload that still fails counts as a failed item (exit 4, retried next
+  run), and a run of such failures trips the circuit breaker (exit 2). Exhausted retries of any
   temporary failure on the calls made before the first write (reading
   the folder, checking the account, listing the folder) are exit 2 as
   well: the next run is expected to work. A permanent error there is
@@ -161,14 +167,49 @@ the header and the name together, so the two never disagree.
   the messages that mean the playlist itself cannot be used (exit 6),
   since "503 Service Unavailable" would otherwise read as an unavailable
   playlist.
-- **A circuit breaker** stops the run after 5 consecutive or 50 total
-  failures in a run. That pattern means something systemic (expired
-  credentials, lost network, quota, YouTube throttling), and stopping
-  keeps the manifest accurate instead of filling it with failed entries.
-  A video that fails with exactly the message it failed with on the last
-  run (a premiere not yet out, a yt-dlp message the tool does not
-  classify) is recorded as failed but not counted: that failure belongs
-  to the video, not to this run. A throttle always counts.
+- **A circuit breaker** stops the run (exit 2); see below.
+
+## The circuit breaker
+
+A run stops after 5 consecutive or 50 total counted failures. That
+pattern means something systemic (expired credentials, lost network,
+quota, YouTube throttling), and stopping keeps the manifest accurate
+instead of filling it with failed entries. Videos with no captions, and
+private, deleted, members-only, age-restricted or region-blocked videos,
+are recorded as `no_captions` or `unavailable`: handled outcomes, never
+failures.
+
+Each failure is put in a category, read from the note it is recorded
+with (so a manifest from an earlier version is read the same way):
+
+| Category | Kind | Examples |
+|---|---|---|
+| throttled | systemic | YouTube's 429, "not a bot", "try again later" |
+| network | systemic | a yt-dlp timeout, a network error, an HTTP 5xx from YouTube |
+| Drive or other | systemic | an upload or styling error, a sign-in error, anything unexpected |
+| premiere | per-video | "Premieres in 3 days", "This live event will begin in 2 hours" |
+| yt-dlp error | per-video | any other yt-dlp error about the video |
+| several files | per-video | more than one file already created for the video |
+
+The rules:
+
+1. A systemic failure always counts.
+2. A per-video failure counts the first time. When the same video failed
+   with the same category on the last run, it is recorded and logged
+   ("the same as last run: not counted") but not counted, so a few
+   videos that fail on every run cannot stop each run before it reaches
+   the rest. The category is compared, not the message, because a
+   message can change from run to run ("Premieres in 3 days", then "in 2
+   days").
+3. A full Drive or a quota that outlasts the retries stops the run at
+   once (exit 2), whatever the breaker's count.
+4. When only per-video failures tripped the breaker (every failure since
+   the last success, or in the run for the 50 ceiling), the run still
+   exits 2 but goes on to mirror renames. A systemic stop skips them.
+5. The work order is unchanged: videos never tried come first, then
+   failed ones, then ones known to have no captions or to be
+   unavailable. Videos that fail on every run are therefore never in
+   front of new ones.
 
 ## Locking
 
