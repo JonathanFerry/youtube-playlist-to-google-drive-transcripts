@@ -42,6 +42,10 @@ All notable changes to this project. Versions follow
 - Log lines with non-ASCII titles are no longer dropped when output is
   ASCII with `PYTHONUTF8=0`; characters the output cannot hold are
   replaced.
+- Ctrl-C while the manifest is being saved no longer leaves a temporary
+  file behind.
+- `bootstrap --apply` reports a manifest it cannot save with a message
+  and exit 1 instead of a traceback.
 - `export` avoids the file names Windows reserves (`CON`, `NUL`, `COM1`
   and so on).
 - Saving the manifest works on Windows. It fsynced a read-only handle,

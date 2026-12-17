@@ -157,15 +157,19 @@ class Manifest:
                 fh.flush()
                 os.fsync(fh.fileno())
             _replace(tmp, self.path)
-        except OSError as exc:
-            # Disk full, permissions, a vanished directory. The old file is
-            # untouched; whoever called save() decides what to do next. A
-            # TypeError from unserialisable state is a bug and is not caught.
+        except BaseException as exc:
+            # Disk full, permissions, a vanished directory, or Ctrl-C part
+            # way through. The old file is untouched and the temporary one
+            # is removed. Only an OSError becomes ManifestSaveError, for
+            # the caller to handle; anything else (KeyboardInterrupt, a
+            # TypeError from a bug) goes on up as it is.
             try:
                 tmp.unlink()
             except OSError:
                 pass
-            raise ManifestSaveError(f"could not save {self.path.name}: {exc}") from exc
+            if isinstance(exc, OSError):
+                raise ManifestSaveError(f"could not save {self.path.name}: {exc}") from exc
+            raise
 
     def is_done(self, video_id: str) -> bool:
         e = self.entries.get(video_id)

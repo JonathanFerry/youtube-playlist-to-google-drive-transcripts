@@ -131,3 +131,21 @@ def test_save_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
     with pytest.raises(mf.ManifestSaveError):
         m.save()
     assert not list(tmp_path.glob(".x.json.*.tmp"))
+
+
+def test_interrupted_save_leaves_no_temporary_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    m = mf.Manifest(tmp_path / "x.json", "F")
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.save()
+    before = (tmp_path / "x.json").read_bytes()
+
+    def ctrl_c(fd):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(mf.os, "fsync", ctrl_c)
+    m.record(mf.Entry(video_id="w", status=mf.COMPLETED))
+    with pytest.raises(KeyboardInterrupt):
+        m.save()
+    assert (tmp_path / "x.json").read_bytes() == before
+    assert not list(tmp_path.glob(".x.json.*.tmp"))
