@@ -7,6 +7,7 @@ import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+from tests.fakes import DOC_MIME
 from tests.support import (
     VTT,
     A,
@@ -149,6 +150,42 @@ class Sync(Base):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
         self.assertEqual(self.drive.creates, 0)
         self.assertEqual((self.row()["drive_file_id"], self.row()["word_count"]), (fid, 3))
+
+    def test_adopted_file_follows_a_later_rename(self):
+        # The upload landed but its manifest entry was never saved, and the
+        # video was renamed on YouTube before the next run adopted the file.
+        cases = {
+            "txt": ("Old title.txt", "text/plain", fmt.build_document),
+            "md": ("Old title.md", "text/markdown", fmt.build_markdown),
+            "gdoc": ("Old title", DOC_MIME, fmt.build_document),
+        }
+        self.videos[0] = fetch.Video(A, "New title")
+        for file_format, (name, mime, builder) in cases.items():
+            with self.subTest(file_format):
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.drive.store.clear()
+                fid = self.drive.add(
+                    name,
+                    txt("Old title", A, "One small step.", builder),
+                    mime,
+                    props={drive_mod.APP_VIDEO_KEY: A},
+                )
+                # The fake Docs API keeps a Doc as one paragraph, so the
+                # Doc's header edit is checked by what it was asked to do.
+                with patch.object(
+                    run.drive_mod, "update_title_line", return_value=True
+                ) as title_line:
+                    self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                self.assertEqual(self.drive.creates, 0)
+                f = self.drive.store[fid]
+                self.assertEqual(f["name"], drive_mod.file_name("New title", file_format))
+                if file_format == "gdoc":
+                    title_line.assert_called_once_with(self.docs, fid, "Old title", "New title")
+                else:
+                    self.assertEqual(fmt.parse_header(f["content"])["Title"], "New title")
+                self.assertEqual(
+                    (self.row()["drive_file_id"], self.row()["title"]), (fid, "New title")
+                )
 
     def test_two_created_files_stop_for_review(self):
         for _ in range(2):
