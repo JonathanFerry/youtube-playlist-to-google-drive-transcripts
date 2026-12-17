@@ -172,25 +172,33 @@ def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry
     """Record a file an earlier, interrupted run created for this video.
 
     The entry keeps the title the file was written with, read from its
-    header, so a video renamed since then is renamed like any other.
+    header, so a video renamed since then is renamed like any other. When
+    the header cannot be read, the title is taken from the file's name:
+    the video's current title would hide a rename that the file has not
+    had, and the file would keep its old name for good.
     """
+    mime = found.get("mimeType", "")
     entry = Entry(
         video_id=video.video_id,
         status=FAILED,
-        title=fmt.normalize_title(video.title),
+        title=title_from_name(found.get("name", ""), mime),
         drive_file_id=found["id"],
         source="captions",
     )
     try:
-        header, body = fmt.split_document(
-            drive_mod.read_text(drive, found["id"], found.get("mimeType", ""))
-        )
+        header, body = fmt.split_document(drive_mod.read_text(drive, found["id"], mime))
         entry.word_count = len(body.split())
         entry.title = header.get("Title", "").strip() or entry.title
     except Exception:
         pass  # the file itself is what matters; title and count are best effort
     log.info(f"        found the file an earlier run created ({found['id']}); not uploading again")
     return finish_upload(entry, found.get("mimeType") == drive_mod.DOC_MIME, docs_api, checkpoint)
+
+
+def title_from_name(name: str, mime: str) -> str:
+    """The title a transcript file's name stands for: its name without the extension."""
+    ext = drive_mod.FORMATS[file_format_of(mime)][0]
+    return name[: -len(ext)] if ext and name.endswith(ext) else name
 
 
 def file_format_of(mime: str) -> str:

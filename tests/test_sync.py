@@ -195,6 +195,55 @@ class Sync(SyncFixture):
                     (self.row()["drive_file_id"], self.row()["title"]), (fid, "New title")
                 )
 
+    def test_adopted_file_is_renamed_even_when_its_header_cannot_be_read(self):
+        # As above, but reading the adopted file fails (retries exhausted).
+        # Its title is then taken from its name, so the rename still happens.
+        cases = {
+            "txt": ("Old title.txt", "text/plain", fmt.build_document),
+            "md": ("Old title.md", "text/markdown", fmt.build_markdown),
+            "gdoc": ("Old title", DOC_MIME, fmt.build_document),
+        }
+        self.videos[0] = fetch.Video(A, "New title")
+        real_read = drive_mod.read_text
+        for file_format, (name, mime, builder) in cases.items():
+            with self.subTest(file_format):
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.drive.store.clear()
+                fid = self.drive.add(
+                    name,
+                    txt("Old title", A, "One small step.", builder),
+                    mime,
+                    props={drive_mod.APP_VIDEO_KEY: A},
+                )
+                reads = [FakeHttpError(500, "backend")]
+
+                def flaky_read(*a, **k):
+                    if reads:
+                        raise reads.pop()
+                    return real_read(*a, **k)
+
+                with (
+                    patch.object(run.drive_mod, "read_text", side_effect=flaky_read),
+                    patch.object(run.drive_mod, "update_title_line", return_value=True) as line,
+                ):
+                    self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                    self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                self.assertEqual(self.drive.creates, 0)
+                f = self.drive.store[fid]
+                self.assertEqual(f["name"], drive_mod.file_name("New title", file_format))
+                if file_format == "gdoc":
+                    line.assert_called_once_with(self.docs, fid, "Old title", "New title")
+                else:
+                    self.assertEqual(fmt.parse_header(f["content"])["Title"], "New title")
+                self.assertEqual(self.row()["title"], "New title")
+
+    def test_title_from_name(self):
+        self.assertEqual(run.title_from_name("A.txt", "text/plain"), "A")
+        self.assertEqual(run.title_from_name("A.md", "text/markdown"), "A")
+        self.assertEqual(run.title_from_name("A.txt", DOC_MIME), "A.txt")
+        self.assertEqual(run.title_from_name("A", "text/plain"), "A")
+        self.assertEqual(run.title_from_name("", "text/plain"), "")
+
     def test_two_created_files_stop_for_review(self):
         for _ in range(2):
             self.drive.add("Interview.txt", txt("Interview", A), props={drive_mod.APP_VIDEO_KEY: A})
