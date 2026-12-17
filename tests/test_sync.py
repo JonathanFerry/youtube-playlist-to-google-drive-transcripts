@@ -7,7 +7,8 @@ import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from tests.fakes import DOC_MIME
+from tests import fakes
+from tests.fakes import DOC_MIME, FakeHttpError
 from tests.support import (
     VTT,
     A,
@@ -23,8 +24,8 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
 
 
-class Sync(Base):
-    """One file per video, accurate results."""
+class SyncFixture(Base):
+    """sync against the in-memory Drive, with YouTube patched out."""
 
     def setUp(self):
         super().setUp()
@@ -48,6 +49,10 @@ class Sync(Base):
 
     def row(self, vid=A):
         return json.loads((self.root / "m.json").read_text())["entries"][vid]
+
+
+class Sync(SyncFixture):
+    """One file per video, accurate results."""
 
     def test_sync_returns_a_result(self):
         self.videos.append(fetch.Video(B, "Second"))
@@ -236,7 +241,7 @@ class Sync(Base):
         with patch.object(
             run.fetch, "playlist", side_effect=fetch.PlaylistIncomplete("stopped part way")
         ):
-            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 1)
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
         self.assertFalse((self.root / "m.json").exists())
 
     def test_rename_uses_each_files_own_format(self):
@@ -341,3 +346,47 @@ class SyncWithMockedDrive(MockedServices):
                 return
         self.assertNotEqual(rc, 0, self.log.getvalue())
         self.assertNotIn("Manifest saved", self.log.getvalue())
+
+
+class FailurePaths(SyncFixture):
+    """Exit codes for each way a run can fail, and the loop's recovery paths."""
+
+    def cfg_expecting(self, email):
+        return config.Config("p", "", "F", "txt", "home", False, True, 60, email)
+
+    def test_a_missing_folder_is_this_jobs_problem(self):
+        self.drive.faults = {"get": [FakeHttpError(404, "File not found: F")]}
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn("could not read the Drive folder", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_a_read_only_folder_is_this_jobs_problem(self):
+        real = fakes._Files._meta
+
+        def read_only(files, fid):
+            meta = real(files, fid)
+            meta.get("capabilities", {})["canAddChildren"] = False
+            return meta
+
+        with patch.object(fakes._Files, "_meta", read_only):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn("cannot add files", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_a_deleted_or_private_playlist_is_this_jobs_problem(self):
+        with patch.object(run.fetch, "playlist", side_effect=fetch.Unavailable("does not exist")):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertFalse((self.root / "m.json").exists())
+
+    def test_the_wrong_account_cannot_start(self):
+        rc = run._run(self.args, self.cfg_expecting("someone@example.com"), False)
+        self.assertEqual(rc, run.EXIT_START)
+        self.assertIn(
+            "REFUSING: profile 'home' is signed in as tester@example.com", self.out.getvalue()
+        )
+        self.assertEqual(run._run(self.args, self.cfg_expecting("tester@example.com"), False), 0)
+
+    def test_an_account_that_cannot_be_checked_cannot_start(self):
+        with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
+            rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
+        self.assertEqual(rc, run.EXIT_START)

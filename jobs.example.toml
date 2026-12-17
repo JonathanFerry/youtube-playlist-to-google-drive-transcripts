@@ -16,6 +16,11 @@
 # Optional per job: account (profile), email (the account it must be
 # signed in as), file_format. A job without an account uses config.toml's.
 # config.toml is read, never written, by the queue.
+#
+# Every job is checked before the first one runs. A job that fails on its
+# own (a deleted or private playlist, a missing or read-only folder) is
+# reported and the queue goes on; a systemic failure (sign-in, the
+# account check, quota, the network, the disk) stops the queue.
 
 [[job]]
 name = "FirstPlaylist"

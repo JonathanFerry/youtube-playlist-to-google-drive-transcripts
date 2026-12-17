@@ -75,6 +75,11 @@ def is_rate_limit(exc: Exception) -> bool:
     return status == 403 and bool(_reasons(exc) & RATE_LIMIT_REASONS)
 
 
+def is_not_found(exc: Exception) -> bool:
+    """A 404: the file or folder does not exist, or this account cannot see it."""
+    return _status_of(exc) == 404
+
+
 def is_network_error(exc: Exception) -> bool:
     return isinstance(exc, NETWORK_ERRORS) and not isinstance(exc, PERMANENT_NETWORK_ERRORS)
 

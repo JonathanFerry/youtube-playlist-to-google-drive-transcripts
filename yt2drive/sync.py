@@ -13,9 +13,9 @@ video pulled from YouTube makes its transcript the only surviving copy.
 Exit status:
   0  every video was handled (a video with no captions, or a private or
      deleted one, is a handled outcome, not a failure)
-  1  could not start: configuration, account, folder, an incomplete
-     playlist listing, or a Google sign-in is needed and there is no
-     terminal to do it in
+  1  could not start: configuration, the account check, a missing
+     yt-dlp, or a Google sign-in is needed and there is no terminal to
+     do it in
   2  stopped early: the circuit breaker tripped, quota ran out, or the
      playlist could not be listed or the Google token refreshed because
      of throttling or the network
@@ -24,6 +24,11 @@ Exit status:
      not be renamed; the next run retries them
   5  the manifest could not be saved; the run stopped before uploading
      anything else
+  6  this playlist or folder cannot be used: the playlist does not exist,
+     is private, or could not be listed completely, or the Drive folder
+     was not found or the account cannot add files to it. Nothing was
+     changed. Unlike 1, this says nothing about other playlists, so the
+     queue goes on to its next job.
 """
 
 from __future__ import annotations
@@ -54,7 +59,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestSaveError,
 )
-from yt2drive.pipeline.resilience import CircuitBreaker, QuotaExhausted, with_retry
+from yt2drive.pipeline.resilience import CircuitBreaker, QuotaExhausted, is_not_found, with_retry
 
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
@@ -63,6 +68,7 @@ PLACEHOLDER_TITLE = re.compile(r"^\[(Deleted|Private|Unavailable) video\]$")
 log = plog.get("run")
 
 EXIT_OK, EXIT_START, EXIT_STOPPED, EXIT_LOCKED, EXIT_PARTIAL, EXIT_UNSAVED = 0, 1, 2, 3, 4, 5
+EXIT_UNUSABLE = 6  # this playlist or folder, not the setup: see the docstring
 
 
 def fetch_captions_with_backoff(video_id, cookies_browser, on_throttle=None):
@@ -309,7 +315,10 @@ def sync(args, cfg, dry) -> RunResult:
         )
     except Exception as exc:
         log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
-        return RunResult(EXIT_START)
+        # Drive answers 404 for a folder that does not exist or is not
+        # shared with this account. Anything else (sign-in, network) is
+        # not about this folder.
+        return RunResult(EXIT_UNUSABLE if is_not_found(exc) else EXIT_START)
     folder_name = folder["name"]
 
     # Check who is signed in and whether they can write here before any
@@ -329,7 +338,7 @@ def sync(args, cfg, dry) -> RunResult:
             return RunResult(EXIT_START)
     if not dry and folder.get("capabilities", {}).get("canAddChildren") is False:
         log.error(f"REFUSING: the signed-in account cannot add files to folder {folder_name!r}.")
-        return RunResult(EXIT_START)
+        return RunResult(EXIT_UNUSABLE)
 
     log.info(f"{'[DRY RUN]' if dry else '[APPLY]'}")
     log.info(f"  account  : {cfg.account}" + (f" ({who})" if who else ""))
@@ -344,7 +353,7 @@ def sync(args, cfg, dry) -> RunResult:
         # An incomplete listing must not be treated as the playlist: it
         # would report most videos as removed and rename nothing correctly.
         log.error(f"ERROR: {exc}")
-        return RunResult(EXIT_START)
+        return RunResult(EXIT_UNUSABLE)
     except (fetch.RateLimited, fetch.FetchFailed) as exc:
         log.error(f"ERROR: {exc}")
         return RunResult(EXIT_STOPPED)

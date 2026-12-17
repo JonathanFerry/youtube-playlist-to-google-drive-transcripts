@@ -75,11 +75,28 @@ header, URL, video ID and body agree; anything else is listed for you.
 | Code | Meaning |
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
-| 1 | Could not start: config, account, folder, an incomplete playlist listing, or a Google sign-in is needed outside a terminal. |
+| 1 | Could not start: config, the account check, a missing `yt-dlp`, or a Google sign-in is needed outside a terminal. |
 | 2 | Stopped early: circuit breaker, quota, or YouTube throttling or a network failure while listing the playlist or refreshing the Google token. |
 | 3 | Another run holds the folder. |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
+| 6 | This playlist or folder cannot be used: the playlist does not exist, is private, or could not be listed completely, or the Drive folder was not found or the account cannot add files to it. Nothing was changed. |
+
+Codes 1 and 6 both mean nothing was done. 1 is about the setup and would
+fail for any playlist; 6 is about this playlist or folder alone.
+
+`yt2drive queue --apply`:
+
+| Code | Meaning |
+|---|---|
+| 0 | Every job ran cleanly. |
+| 1 | `config.toml` or `jobs.toml` is invalid; no job was started. |
+| 2 | The queue stopped on a systemic failure, or Ctrl-C; the jobs after it were not started. |
+| 4 | Every job ran; some finished with failed items, which the next run retries. |
+| 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
+
+The queue's summary lists each job's outcome, names the jobs that failed
+and why, and names any job not started.
 
 ## Unattended runs
 
@@ -102,6 +119,21 @@ series, not in parallel: they share one Google quota pool, so running two
 at once doubles the request rate instead of halving the time. The code
 refuses to run when a manifest's folder and the configured folder
 disagree, rather than guessing.
+
+Every job in `jobs.toml` is checked before the first one starts, by the
+dry run (`yt2drive queue`) too: names, folder IDs, playlist URLs,
+`file_format` and `account` must be ones a single `sync` would accept.
+
+When a job fails for a reason of its own, the queue records it and goes
+on to the next job: a deleted or private playlist, a listing that did
+not finish, a folder that is missing or read-only (sync exit 6), or
+another run holding its folder (exit 3). A job that finishes with failed
+items (exit 4) is reported and the queue goes on. Anything systemic
+stops the queue: a sign-in problem, the account check, a missing
+`yt-dlp` or another start-up error (exit 1), throttling, quota or the
+network (exit 2), a manifest that cannot be saved (exit 5), Ctrl-C, or
+any other ending. Carrying on would only repeat the failure for every
+playlist left. Each manifest resumes where it stopped on the next run.
 
 ## Maintenance
 
