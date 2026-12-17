@@ -284,7 +284,9 @@ def test_other_output_keeps_its_encoding_and_does_not_crash():
 
 def test_ascii_output_with_surrogateescape_does_not_drop_lines():
     # stdout under LC_ALL=C with PYTHONUTF8=0.
-    ascii_out = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="surrogateescape")
+    ascii_out = io.TextIOWrapper(
+        io.BytesIO(), encoding="ascii", errors="surrogateescape", newline="\n"
+    )
     plog.utf8_output([ascii_out], windows=False)
     assert ascii_out.errors == "replace"
     ascii_out.write("[1/1] 日本語 Café\n")
@@ -293,7 +295,7 @@ def test_ascii_output_with_surrogateescape_does_not_drop_lines():
 
 
 def test_a_log_line_is_written_even_to_a_stream_that_cannot_hold_it():
-    strict = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    strict = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict", newline="\n")
     with patch.object(sys, "stdout", strict), patch.object(logging, "raiseExceptions", True):
         plog.get("test").warning("[2/9] 日本語")
     strict.flush()
