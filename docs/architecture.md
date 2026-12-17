@@ -124,15 +124,19 @@ the header and the name together, so the two never disagree.
 
 ## Retries and idempotent writes
 
-- **Google API calls** are retried on 429, 5xx, Drive's per-user rate
-  limit reasons, and network errors (dropped connections, timeouts, DNS,
-  TLS), up to five attempts with exponential backoff (2 s doubling to a
-  64 s cap) plus jitter. Other errors, such as a 403 for missing
-  permission or a bad certificate, are raised at once. Exhausted retries
-  on a rate limit stop the run with exit 2. So do exhausted retries of
-  any temporary failure on the calls made before the first write
-  (reading the folder, checking the account, listing the folder): the
-  next run is expected to work. A permanent error there is exit 1.
+- **Google API calls** are retried on 429, 5xx, Drive's rate-limit and
+  quota reasons (per user, per project and daily), and network errors
+  (any `OSError` from the request: an unreachable network or host, a
+  dropped, refused or timed-out connection, DNS, TLS), up to five
+  attempts with exponential backoff (2 s doubling to a 64 s cap) plus
+  jitter. The token refresh uses the same rule for network errors.
+  Other errors, such as a 403 for missing permission, a bad certificate
+  or a local file error, are raised at once. Exhausted retries on a rate
+  limit or quota stop the run with exit 2, whether they happen while
+  uploading or while renaming. So do exhausted retries of any temporary
+  failure on the calls made before the first write (reading the folder,
+  checking the account, listing the folder): the next run is expected to
+  work. A permanent error there is exit 1.
 - **Uploads are not blindly retried.** Every file the tool creates
   carries its video ID as a private Drive app property. If a create call
   fails, the folder is searched for a file with that property before any
@@ -148,10 +152,12 @@ the header and the name together, so the two never disagree.
   throttles for longer than an API does. "Try again later" (YouTube's
   answer to a throttled session, even when it begins "Video
   unavailable") counts as throttling, not as a missing video.
-- **The playlist listing** treats an HTTP 5xx or 429 as temporary
-  (exit 2) before it looks for the messages that mean the playlist
-  itself cannot be used (exit 6), since "503 Service Unavailable" would
-  otherwise read as an unavailable playlist.
+- **The playlist listing** treats an HTTP 5xx or 429, or a network
+  failure ("Network is unreachable", "Resource temporarily
+  unavailable", a timeout), as temporary (exit 2) before it looks for
+  the messages that mean the playlist itself cannot be used (exit 6),
+  since "503 Service Unavailable" would otherwise read as an unavailable
+  playlist.
 - **A circuit breaker** stops the run after 5 consecutive or 50 total
   failures in a run. That pattern means something systemic (expired
   credentials, lost network, quota), and stopping keeps the manifest

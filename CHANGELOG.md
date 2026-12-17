@@ -16,18 +16,25 @@ What a script reading the exit status sees differently from 1.1.0.
   another folder. All of these exited 1 before.
 - **2** now also covers a temporary failure on the first Drive calls
   (reading the folder, checking the account, listing the folder): a
-  network error, a timeout, an HTTP 5xx or 429, or Drive's rate limit
-  or quota, after retries. These exited 1 before. A permanent error
-  there (such as a missing permission) still exits 1.
-- **2** now also covers an HTTP 5xx from YouTube while listing the
-  playlist. A 503 ("Service Unavailable") exited 6 before.
+  network error (including "Network is unreachable" and "No route to
+  host"), a timeout, an HTTP 5xx or 429, or Drive's rate limit or quota
+  (daily and project quotas included), after retries. These exited 1
+  before. A permanent error there (such as a missing permission) still
+  exits 1.
+- **2** now also covers a rate limit or quota that runs out while files
+  are being renamed. This exited 4 before, after every remaining rename
+  had been retried against it.
+- **2** now also covers an HTTP 5xx from YouTube, or a network failure
+  such as "Resource temporarily unavailable", while listing the
+  playlist. A 503 ("Service Unavailable") or "temporarily unavailable"
+  exited 6 before.
 - **130 (new)**: Ctrl-C, with one line instead of a traceback. Before,
   Python's own handling ended the process by the signal, which a shell
   also reports as 130, but a parent process saw -2.
 - **1** now means only a set-up problem that would fail for any
-  playlist: configuration, a missing `yt-dlp`, the wrong signed-in
-  account, a token file that cannot be read, a sign-in needed outside a
-  terminal, or a permanent Drive refusal.
+  playlist: a bad command line, configuration, a missing `yt-dlp`, the
+  wrong signed-in account, a token file that cannot be read, a sign-in
+  needed outside a terminal, or a permanent Drive refusal.
 - 0, 3, 4 and 5 are unchanged.
 
 `yt2drive queue --apply`:
@@ -40,8 +47,16 @@ What a script reading the exit status sees differently from 1.1.0.
   a systemic failure: a job exited 1, 2 or 5, or ended any other way
   (including a job interrupted on its own, without the queue).
 
-Every other `yt2drive` command also exits 130 on Ctrl-C, with one line
-instead of a traceback.
+Every command:
+- **130 (new)** on Ctrl-C, with one line instead of a traceback, from
+  all 13 `yt2drive` commands however they are started (`yt2drive
+  <command>`, `python -m yt2drive...`, and `python run.py`, `python
+  run_queue.py` and `python -m tools.<tool>` in a checkout). `status
+  --watch` and `watchdog` exited 0 on Ctrl-C before; the others printed
+  a traceback.
+- **1 (was 2)** for a bad command line (an unknown option or a
+  malformed value) and for `yt2drive` with an unknown command. argparse's
+  usual 2 would read as "try again later".
 
 ### Changed
 - **The queue goes on past a job's own failure.** A job whose sync exits
@@ -102,8 +117,24 @@ instead of a traceback.
   YouTube's answer to a throttled session, counts as throttling: it is
   retried with backoff and counted by the circuit breaker, instead of
   recorded as a deleted video.
+- A network failure that the Google client passes on as a plain
+  `OSError` ("Network is unreachable", "No route to host") is retried
+  and then treated as temporary (exit 2), as the token refresh already
+  did; it exited 1 at once. Drive calls and the token refresh now share
+  one rule for network errors.
+- Drive's `dailyLimitExceeded` and `quotaExceeded` errors are retried
+  as rate limits and stop the run with exit 2 when they persist.
+- A rate limit or quota that runs out during the rename step stops the
+  run (exit 2), as it does during uploads, instead of retrying each
+  remaining rename five times and ending with exit 4.
+- "Resource temporarily unavailable" and other network failures while
+  listing the playlist are temporary (exit 2), not a playlist that
+  cannot be used (exit 6).
+- A bad command line exits 1 with the usage message, not 2.
 - Ctrl-C ends `sync`, `queue` and every other command with one line and
-  exit 130 instead of a traceback. The folder lock is still released.
+  exit 130 instead of a traceback, including the `python -m
+  tools.<tool>` forwarders, `status --watch` and `watchdog`. The folder
+  lock is still released.
   The queue gives the job it interrupted a few seconds to finish
   cleanly, and its summary reports that job as interrupted, not as not
   started.
@@ -115,8 +146,9 @@ instead of a traceback.
 - A file adopted from an interrupted run whose header cannot be read is
   recorded under its name in Drive, not the video's current title, so a
   rename made on YouTube in between is still applied.
-- A token file that cannot be read stops with a message to delete it and
-  sign in again, instead of a traceback.
+- A token file that cannot be read (not JSON, not UTF-8, not a JSON
+  object, or missing fields) stops with a message to delete it and sign
+  in again, instead of a traceback.
 - A `.txt` header title wrapped in quotation marks keeps them when read
   back (by `bootstrap`, `rename-to-titles` and adoption).
 - `rename-to-titles` names a file exactly as `sync` does; it no longer
