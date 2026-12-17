@@ -501,6 +501,12 @@ class FailurePaths(SyncFixture):
                 "get": [FakeHttpError(403, "slow down", "userRateLimitExceeded")] * 5
             },
             "429 on the folder read": {"get": [FakeHttpError(429, "too many")] * 5},
+            "daily quota on the folder read": {
+                "get": [FakeHttpError(403, "daily limit", "dailyLimitExceeded")] * 5
+            },
+            "quota on the folder listing": {
+                "list": [FakeHttpError(403, "quota", "quotaExceeded")] * 5
+            },
             "503 on the folder listing": {"list": [FakeHttpError(503, "backend")] * 5},
             "500 on the folder listing": {"list": [FakeHttpError(500, "backend")] * 5},
             "network on the folder listing": {"list": [ConnectionResetError("reset")] * 5},

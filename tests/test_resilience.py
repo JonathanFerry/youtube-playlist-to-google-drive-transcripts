@@ -51,7 +51,12 @@ class Retry(unittest.TestCase):
     def test_403_rate_limits_are_retried(self):
         from yt2drive.pipeline import resilience
 
-        for reason in ("userRateLimitExceeded", "rateLimitExceeded"):
+        for reason in (
+            "userRateLimitExceeded",
+            "rateLimitExceeded",
+            "dailyLimitExceeded",
+            "quotaExceeded",
+        ):
             with self.subTest(reason):
                 n, raised = self.calls(self.http(403, reason))
                 self.assertEqual(n, resilience.MAX_ATTEMPTS)

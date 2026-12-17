@@ -24,9 +24,15 @@ log = plog.get("resilience")
 
 # Worth retrying: rate limits and transient server faults.
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
-# Drive reports its per-user limits as 403 with one of these reasons.
+# Drive reports its rate limits and quotas as 403 (or 429) with one of
+# these reasons: per user, per project, or the project's daily quota.
 # Any other 403 (no permission, for example) is permanent.
-RATE_LIMIT_REASONS = {"ratelimitexceeded", "userratelimitexceeded"}
+RATE_LIMIT_REASONS = {
+    "ratelimitexceeded",
+    "userratelimitexceeded",
+    "dailylimitexceeded",
+    "quotaexceeded",
+}
 
 # Network failures that say nothing about the request itself. Any OSError
 # counts: the Google client passes on a plain OSError (ENETUNREACH,
