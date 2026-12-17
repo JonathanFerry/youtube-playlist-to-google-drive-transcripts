@@ -75,7 +75,7 @@ header, URL, video ID and body agree; anything else is listed for you.
 | Code | Meaning |
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
-| 1 | Could not start: config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
+| 1 | Could not start: a bad command line, config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
 | 2 | Stopped early: circuit breaker, quota or a rate limit, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
 | 3 | Another run holds the folder. |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
@@ -87,12 +87,17 @@ Codes 1 and 6 both mean nothing was done. 1 is about the setup and would
 fail for any playlist; 6 is about this playlist, folder or manifest alone.
 Code 2 is temporary: the same run is expected to work later.
 
+A bad command line (an unknown command or option, or a malformed value)
+exits 1 with a usage message, for `yt2drive` and every command, not
+argparse's usual 2: a scheduler that retries on 2 would otherwise retry
+a typo for ever.
+
 `yt2drive queue --apply`:
 
 | Code | Meaning |
 |---|---|
 | 0 | Every job ran cleanly. |
-| 1 | `config.toml` or `jobs.toml` is invalid, or lists no jobs; no job was started. |
+| 1 | A bad command line, or `config.toml` or `jobs.toml` is invalid or lists no jobs; no job was started. |
 | 2 | The queue stopped on a systemic failure (a job's sync exited 1, 2 or 5, or ended any other way); the jobs after it were not started. |
 | 4 | Every job ran; some finished with failed items, which the next run retries. |
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |

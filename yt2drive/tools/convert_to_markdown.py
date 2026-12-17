@@ -27,11 +27,11 @@ account, as for sync.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import time
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
@@ -162,7 +162,7 @@ def load_jobs() -> list[dict]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
+    ap = args_mod.ArgumentParser(
         description="Convert tracked .txt transcripts to Markdown in place."
     )
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")

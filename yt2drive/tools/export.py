@@ -25,7 +25,6 @@ Exit status: 0 done, 1 something failed or conflicted.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -34,6 +33,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import MD_MIMES, read_text
@@ -120,7 +120,7 @@ def write_atomically(target: Path, text: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
+    ap = args_mod.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")

@@ -24,7 +24,6 @@ skipped quietly elsewhere.
 
 from __future__ import annotations
 
-import argparse
 import shlex
 import subprocess
 import sys
@@ -32,6 +31,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.tools.status import WORKER, can_list_processes, pgrep
 
@@ -109,7 +109,7 @@ def newest_manifest_age() -> float:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = args_mod.ArgumentParser()
     ap.add_argument(
         "--interval", type=int, default=120, help="seconds between checks (default 120)"
     )

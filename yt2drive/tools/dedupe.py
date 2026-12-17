@@ -34,12 +34,12 @@ Exit status: 0 done (or nothing to do), 1 a read or trash failed,
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from collections import defaultdict
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
@@ -163,7 +163,7 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = args_mod.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")

@@ -26,11 +26,11 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import format as fmt
@@ -114,7 +114,7 @@ def norm_title(text: str) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = args_mod.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write manifest.json")
     ap.add_argument("--folder-id", default="", help="override config folder")
     ap.add_argument("--manifest", default="manifest.json")

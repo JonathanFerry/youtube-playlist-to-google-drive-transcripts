@@ -135,7 +135,7 @@ def test_limit_must_not_be_negative(capsys):
     for bad in ("-1", "x"):
         with pytest.raises(SystemExit) as stop:
             sync.parse_args(["--limit", bad])
-        assert stop.value.code == 2
+        assert stop.value.code == 1  # a bad command line, not "try again later"
     assert "must be 0 or more" in capsys.readouterr().err
 
 

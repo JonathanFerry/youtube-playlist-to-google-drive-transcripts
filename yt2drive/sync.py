@@ -13,10 +13,11 @@ video pulled from YouTube makes its transcript the only surviving copy.
 Exit status:
   0    every video was handled (a video with no captions, or a private or
        deleted one, is a handled outcome, not a failure)
-  1    could not start: configuration, a missing yt-dlp, the signed-in
-       account is not the expected one, the saved token cannot be read, a
-       Google sign-in is needed and there is no terminal to do it in, or
-       Drive refused access for a reason that is not temporary
+  1    could not start: a bad command line, configuration, a missing
+       yt-dlp, the signed-in account is not the expected one, the saved
+       token cannot be read, a Google sign-in is needed and there is no
+       terminal to do it in, or Drive refused access for a reason that is
+       not temporary
   2    stopped early: the circuit breaker tripped, quota or a rate limit
        ran out, or a temporary failure (the network, a timeout, an HTTP
        5xx or 429, YouTube throttling) while reading the Drive folder,
@@ -47,6 +48,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth, fetch
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import drive as drive_mod
@@ -216,7 +218,7 @@ def file_format_of(mime: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(
+    ap = args_mod.ArgumentParser(
         description="Archive a playlist's English captions to Drive.",
         epilog=plog.exit_help(__doc__),
         formatter_class=argparse.RawDescriptionHelpFormatter,

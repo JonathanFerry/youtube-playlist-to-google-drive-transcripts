@@ -17,7 +17,6 @@ nothing follows it.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -28,6 +27,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline.paths import STATE_DIR
 
@@ -200,7 +200,7 @@ def snapshot() -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = args_mod.ArgumentParser()
     ap.add_argument("--watch", action="store_true", help="refresh every 60 seconds")
     ap.add_argument("--interval", type=int, default=60)
     args = ap.parse_args()

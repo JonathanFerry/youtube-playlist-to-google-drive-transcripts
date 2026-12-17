@@ -21,10 +21,10 @@ the folder.
 
 from __future__ import annotations
 
-import argparse
 import sys
 import time
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
@@ -101,7 +101,7 @@ def rename(drive, file_id: str, name: str) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Rename files to the titles in their headers.")
+    ap = args_mod.ArgumentParser(description="Rename files to the titles in their headers.")
     ap.add_argument("--folder-id", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--show", type=int, default=10)

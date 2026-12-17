@@ -61,8 +61,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     name, rest = argv[0], argv[1:]
     if name not in COMMANDS:
+        # 1, like any bad command line: 2 means "try again later".
         print(f"yt2drive: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
-        return 2
+        return 1
     saved_argv = sys.argv
     sys.argv = [f"yt2drive {name}", *rest]
     try:

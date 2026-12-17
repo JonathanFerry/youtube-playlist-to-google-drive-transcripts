@@ -19,8 +19,44 @@ def test_help_lists_every_command(capsys):
 
 
 def test_unknown_command(capsys):
-    assert yt2drive.main(["nope"]) == 2
+    # 1, "fix the setup": 2 would tell a scheduler to try again later.
+    assert yt2drive.main(["nope"]) == 1
     assert "unknown command" in capsys.readouterr().err
+    assert yt2drive.main(["--bogus"]) == 1
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sync", "--bogus"],
+        ["sync", "--limit", "-1"],
+        ["sync", "--limit", "x"],
+        ["sync", "--file-format", "docx"],
+        ["queue", "--bogus"],
+        ["queue", "--wait-for-pid", "x"],
+        *[[name, "--bogus"] for name in sorted(yt2drive.COMMANDS) if name not in ("sync", "queue")],
+    ],
+    ids=" ".join,
+)
+def test_a_bad_command_line_exits_1_with_the_usage(argv, capsys):
+    with patch("sys.argv", ["yt2drive"]):
+        assert yt2drive.main(argv) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"usage: yt2drive {argv[0]} ")
+    assert f"yt2drive {argv[0]}: error: " in err
+
+
+def test_a_bad_command_line_exits_1_from_the_modules_too():
+    """python -m yt2drive.sync / .queue, and so run.py and run_queue.py."""
+    import subprocess
+
+    root = Path(__file__).resolve().parent.parent
+    for module in ("yt2drive.sync", "yt2drive.queue", "yt2drive.tools.status"):
+        proc = subprocess.run(
+            [sys.executable, "-m", module, "--bogus"], cwd=root, capture_output=True, text=True
+        )
+        assert proc.returncode == 1, (module, proc.stderr)
+        assert "error: unrecognized arguments: --bogus" in proc.stderr
 
 
 def test_version(capsys):

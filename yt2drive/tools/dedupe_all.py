@@ -15,11 +15,11 @@ tools/dedupe.py), with the same interpreter as this command.
 
 from __future__ import annotations
 
-import argparse
 import subprocess
 import sys
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline.config import read_toml
 from yt2drive.pipeline.paths import CONFIG_DIR
 from yt2drive.queue import validate_jobs
@@ -29,7 +29,7 @@ JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run dedupe for every job in jobs.toml.")
+    ap = args_mod.ArgumentParser(description="Run dedupe for every job in jobs.toml.")
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     apply = ap.parse_args().apply
 

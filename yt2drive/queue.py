@@ -33,8 +33,8 @@ cleanly, and the summary reports it as interrupted.
 
 Exit status:
   0    every job ran cleanly
-  1    config.toml or jobs.toml is invalid, or lists no jobs; no job was
-       started
+  1    a bad command line, or config.toml or jobs.toml is invalid or lists
+       no jobs; no job was started
   2    the queue stopped on a systemic failure (a job exited 1, 2 or 5,
        or ended any other way); the jobs after it were not started
   4    every job ran; some finished with failed items, which the next run
@@ -58,6 +58,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import lock, paths
 from yt2drive.pipeline import log as plog
@@ -332,7 +333,7 @@ def main() -> int:
 
 
 def _main() -> int:
-    ap = argparse.ArgumentParser(
+    ap = args_mod.ArgumentParser(
         description="Process the playlists in jobs.toml in series.",
         epilog=plog.exit_help(__doc__),
         formatter_class=argparse.RawDescriptionHelpFormatter,

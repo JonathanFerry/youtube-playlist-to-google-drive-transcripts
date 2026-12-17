@@ -14,11 +14,11 @@ exit status is 1 if any check failed.
     python -m tools.check_auth
 """
 
-import argparse
 import sys
 
 from googleapiclient.errors import HttpError
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth, fetch, paths
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline.auth import docs_service, drive_service
@@ -30,7 +30,7 @@ DOC_MIME = "application/vnd.google-apps.document"
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__.split("\n\n")[1]).parse_args()
+    args_mod.ArgumentParser(description=__doc__.split("\n\n")[1]).parse_args()
     cfg = config_mod.load()
     auth.set_profile(cfg.account)
     results = []  # (status, check, detail); status is ok | FAIL | skipped
