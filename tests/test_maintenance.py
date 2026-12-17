@@ -73,6 +73,28 @@ class Maintenance(Base):
         self.drive.store.clear()
         self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
 
+    def test_export_rerun_after_a_same_title_video_joins_writes_each_video_once(self):
+        # The manifest rows are all titled "Interview".
+        a = self.drive.add("Interview.txt", txt("Interview", A))
+        out = self.root / "out"
+        m = self.manifest([(A, a)])
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+        self.assertEqual([p.name for p in out.iterdir()], ["Interview.txt"])
+        b = self.drive.add("Interview.txt", txt("Interview", B))
+        m = self.manifest([(A, a), (B, b)])
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+        # A keeps the file it was first written to; B gets its ID.
+        self.assertEqual(
+            sorted(p.name for p in out.iterdir()), [f"Interview [{B}].txt", "Interview.txt"]
+        )
+        self.assertIn("skipped : 1 (already present)", self.out.getvalue())
+
+    def test_export_of_a_corrupt_manifest_is_one_line(self):
+        m = self.root / "broken.json"
+        m.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", self.root / "o"), 1)
+        self.assertIn("is unreadable", self.out.getvalue())
+
     def test_export_never_overwrites_another_file(self):
         a = self.drive.add("Interview.txt", txt("Interview", A))
         m = self.manifest([(A, a)])
@@ -495,6 +517,20 @@ def test_rename_to_titles_names_files_as_sync_does():
     # With no type known, the current name's extension decides.
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"
+
+
+def test_export_titles_one_filesystem_treats_as_the_same_name_get_ids():
+    entries = [
+        {"video_id": A, "title": "ΟΔΟΣ"},
+        {"video_id": B, "title": "οδοσ"},  # lower() keeps the final sigma; casefold() does not
+        {"video_id": C, "title": "Straße"},
+        {"video_id": "d1234567890", "title": "STRASSE"},
+        {"video_id": "e1234567890", "title": "Solo"},
+    ]
+    names = export.plan_names(entries)
+    assert names[A] == f"ΟΔΟΣ [{A}]" and names[B] == f"οδοσ [{B}]"
+    assert names[C] == f"Straße [{C}]"
+    assert names["e1234567890"] == "Solo"
 
 
 def test_export_avoids_names_windows_reserves():
