@@ -132,3 +132,14 @@ def test_title_lookup_ignores_a_failed_or_malformed_listing():
         return_value=NS(returncode=1, stdout=listing, stderr="HTTP Error 429"),
     ):
         assert bootstrap.playlist_titles("p") == {}
+
+
+def test_title_lookup_reads_utf8():
+    listing = f"{A}\tCafé – 日本\n"
+    with patch.object(
+        bootstrap.subprocess, "run", return_value=NS(returncode=0, stdout=listing, stderr="")
+    ) as run:
+        assert bootstrap.playlist_titles("p") == {bootstrap.norm_title("Café – 日本"): A}
+    cmd, kwargs = run.call_args[0][0], run.call_args[1]
+    assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+    assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"

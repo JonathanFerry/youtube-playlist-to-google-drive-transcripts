@@ -27,6 +27,10 @@ YTDLP_MISSING = (
     "or `pipx install yt-dlp`, then re-run."
 )
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+# yt-dlp prints with the locale's encoding unless told otherwise, and on
+# Windows that is a legacy code page that cannot hold most titles. Ask for
+# UTF-8 and read it back as UTF-8, whatever the locale.
+ENCODING_ARGS = ["--encoding", "utf-8"]
 
 
 @dataclass
@@ -85,13 +89,19 @@ def ytdlp_path() -> str | None:
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     """Run yt-dlp; a missing program stops the run with install instructions."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=TIMEOUT,
+        )
     except FileNotFoundError:
         raise SystemExit(YTDLP_MISSING) from None
 
 
 def _base_cmd(cookies_browser: str) -> list[str]:
-    cmd = [YTDLP]
+    cmd = [YTDLP, *ENCODING_ARGS]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     return cmd

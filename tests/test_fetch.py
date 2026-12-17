@@ -257,3 +257,46 @@ def test_track_list_that_is_not_a_dict(tmp_path):
     (tmp_path / fetch.TRACKS_FILE).write_text("[]\n")
     assert fetch._human_langs(tmp_path) == set()
     assert fetch._human_langs(tmp_path / "missing") is None
+
+
+def _decoding_run(raw: bytes):
+    """A subprocess.run stand-in that decodes stdout as Python would.
+
+    Without an explicit encoding, text mode uses the locale's code page,
+    which on Windows is cp1252 rather than UTF-8.
+    """
+
+    def run(cmd, **kwargs):
+        encoding = kwargs.get("encoding") or "cp1252"
+        stdout = raw.decode(encoding, kwargs.get("errors", "strict"))
+        return NS(stdout=stdout, returncode=0, stderr="", cmd=cmd)
+
+    return run
+
+
+def test_titles_are_read_as_utf8_whatever_the_locale():
+    title = "日本語のタイトル – Café"
+    raw = f"{A}\t{title}\n".encode()
+    with patch.object(fetch.subprocess, "run", side_effect=_decoding_run(raw)) as call:
+        videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video(A, title)]
+    cmd = call.call_args[0][0]
+    # yt-dlp is told to print UTF-8, not the locale's code page.
+    assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+
+
+def test_undecodable_output_does_not_crash():
+    raw = f"{A}\tBroken \x81 title\n".encode("latin-1")
+    with patch.object(fetch.subprocess, "run", side_effect=_decoding_run(raw)):
+        videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video(A, "Broken � title")]
+
+
+def test_caption_requests_ask_for_utf8():
+    proc = NS(stdout="", returncode=0, stderr="")
+    with patch.object(fetch.subprocess, "run", return_value=proc) as call:
+        with pytest.raises(fetch.NoCaptions):
+            real_captions(A)
+    cmd, kwargs = call.call_args[0][0], call.call_args[1]
+    assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+    assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"

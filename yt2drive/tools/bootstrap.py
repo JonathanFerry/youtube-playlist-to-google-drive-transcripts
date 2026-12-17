@@ -68,13 +68,15 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     video ID. Titles that appear more than once are dropped, so an
     ambiguous match is never silently resolved.
     """
-    cmd = ["yt-dlp", "--flat-playlist", "--print", "%(id)s\t%(title)s"]
+    cmd = [fetch.YTDLP, *fetch.ENCODING_ARGS, "--flat-playlist", "--print", "%(id)s\t%(title)s"]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     cmd += ["--", playlist_url]
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=300
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"  (playlist lookup unavailable: {exc})")
         return {}
