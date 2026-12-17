@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import random
-import socket
 import ssl
 import time
 
@@ -29,17 +28,21 @@ TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 # Any other 403 (no permission, for example) is permanent.
 RATE_LIMIT_REASONS = {"ratelimitexceeded", "userratelimitexceeded"}
 
-# Network failures that say nothing about the request itself. A
-# certificate error is an ssl.SSLError too, but it will not go away.
-NETWORK_ERRORS = (
-    ConnectionError,
-    TimeoutError,
-    socket.gaierror,
-    ssl.SSLError,
-    httplib2.ServerNotFoundError,
-    TransportError,
+# Network failures that say nothing about the request itself. Any OSError
+# counts: the Google client passes on a plain OSError (ENETUNREACH,
+# EHOSTUNREACH, ENETDOWN) as it is, not as a ConnectionError, and DNS
+# failures (socket.gaierror), timeouts and resets are OSErrors too.
+NETWORK_ERRORS = (OSError, httplib2.ServerNotFoundError, TransportError)
+# OSErrors that will not go away on a retry: a bad certificate (an
+# ssl.SSLError), and local file errors, which are not about the network.
+PERMANENT_NETWORK_ERRORS = (
+    ssl.SSLCertVerificationError,
+    FileNotFoundError,
+    FileExistsError,
+    PermissionError,
+    IsADirectoryError,
+    NotADirectoryError,
 )
-PERMANENT_NETWORK_ERRORS = (ssl.SSLCertVerificationError,)
 
 MAX_ATTEMPTS = 5
 BASE_DELAY = 2.0
@@ -80,7 +83,12 @@ def is_not_found(exc: Exception) -> bool:
     return _status_of(exc) == 404
 
 
-def is_network_error(exc: Exception) -> bool:
+def is_network_error(exc: BaseException) -> bool:
+    """A failure to reach Google that a later attempt may not meet.
+
+    The one rule for Drive and Docs calls (with_retry) and for the token
+    refresh (auth.py), so the two cannot disagree.
+    """
     return isinstance(exc, NETWORK_ERRORS) and not isinstance(exc, PERMANENT_NETWORK_ERRORS)
 
 

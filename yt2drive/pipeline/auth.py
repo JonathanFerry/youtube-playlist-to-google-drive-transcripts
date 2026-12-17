@@ -25,7 +25,7 @@ from googleapiclient.discovery import build
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import is_network_error, with_retry
 
 log = plog.get("auth")
 
@@ -191,7 +191,7 @@ def _transient(exc: Exception) -> bool:
     """A network failure, or a token-endpoint error Google marks as retryable."""
     if isinstance(exc, RefreshError):
         return bool(getattr(exc, "retryable", False))
-    return isinstance(exc, (TransportError, OSError))
+    return is_network_error(exc)
 
 
 def _refresh(creds) -> None:

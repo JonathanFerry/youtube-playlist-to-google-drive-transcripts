@@ -504,6 +504,16 @@ class FailurePaths(SyncFixture):
             "503 on the folder listing": {"list": [FakeHttpError(503, "backend")] * 5},
             "500 on the folder listing": {"list": [FakeHttpError(500, "backend")] * 5},
             "network on the folder listing": {"list": [ConnectionResetError("reset")] * 5},
+            # A plain OSError, as the Google client passes it on.
+            "unreachable network on the folder read": {
+                "get": [OSError(errno.ENETUNREACH, "Network is unreachable")] * 5
+            },
+            "no route on the folder read": {
+                "get": [OSError(errno.EHOSTUNREACH, "No route to host")] * 5
+            },
+            "unreachable network on the folder listing": {
+                "list": [OSError(errno.ENETUNREACH, "Network is unreachable")] * 5
+            },
         }
         for label, faults in cases.items():
             with self.subTest(label):

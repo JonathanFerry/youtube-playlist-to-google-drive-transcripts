@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import socket
+import ssl
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
+
+import pytest
+
+from yt2drive.pipeline import resilience
 
 
 class Retry(unittest.TestCase):
@@ -210,6 +217,53 @@ def test_local_and_certificate_errors_are_not_retried():
     assert not is_transient(PermissionError("x"))
     assert not is_transient(ssl.SSLCertVerificationError("bad certificate"))
     assert not is_transient(ValueError("x"))
+
+
+NETWORK_OS_ERRORS = {
+    # A plain OSError, as httplib2 and googleapiclient pass it on.
+    "ENETUNREACH": OSError(errno.ENETUNREACH, "Network is unreachable"),
+    "EHOSTUNREACH": OSError(errno.EHOSTUNREACH, "No route to host"),
+    "ENETDOWN": OSError(errno.ENETDOWN, "Network is down"),
+    "EADDRNOTAVAIL": OSError(errno.EADDRNOTAVAIL, "Can't assign requested address"),
+    "ECONNRESET": ConnectionResetError(errno.ECONNRESET, "reset"),
+    "ECONNREFUSED": ConnectionRefusedError(errno.ECONNREFUSED, "refused"),
+    "ETIMEDOUT": TimeoutError(errno.ETIMEDOUT, "timed out"),
+    "DNS": socket.gaierror(8, "nodename nor servname provided"),
+    "TLS": ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
+}
+
+
+@pytest.mark.parametrize("exc", NETWORK_OS_ERRORS.values(), ids=NETWORK_OS_ERRORS.keys())
+def test_network_os_errors_are_retried_by_drive_calls_and_token_refresh(exc, monkeypatch):
+    from yt2drive.pipeline import auth
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda s: None)
+
+    assert resilience.is_network_error(exc)
+    assert resilience.is_transient(exc)
+    assert resilience.is_temporary(exc)
+    assert auth._transient(exc)  # the same rule for the token refresh
+    calls = []
+
+    def down():
+        calls.append(1)
+        raise exc
+
+    with pytest.raises(type(exc)):
+        resilience.with_retry(down)
+    assert len(calls) == resilience.MAX_ATTEMPTS
+
+
+def test_drive_and_token_refresh_classify_errors_alike():
+    from yt2drive.pipeline import auth
+
+    for exc in (
+        *NETWORK_OS_ERRORS.values(),
+        FileNotFoundError("x"),
+        PermissionError("x"),
+        ssl.SSLCertVerificationError("bad certificate"),
+    ):
+        assert auth._transient(exc) == resilience.is_network_error(exc), exc
 
 
 def test_list_docs_survives_a_reset(monkeypatch):
