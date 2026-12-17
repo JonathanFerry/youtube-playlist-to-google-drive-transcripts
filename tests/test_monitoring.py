@@ -62,6 +62,7 @@ def test_status_shows_locks_and_the_active_manifest(state):
         patch.object(
             status, "running", side_effect=lambda p: "123" if p == status.WORKER else None
         ),
+        patch.object(status, "can_list_processes", return_value=True),
         patch.object(status, "current_manifest", return_value=""),
         patch.object(status, "manifest_paths", return_value=[state / "alpha.json"]),
         redirect_stdout(io.StringIO()) as out,
@@ -76,6 +77,7 @@ def test_status_shows_locks_and_the_active_manifest(state):
     assert "CURRENT JOB   3/4 (75%)   [queue.log]" in text
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="files have an owner uid only on POSIX")
 def test_status_ignores_tmp_logs_from_other_users(state, tmp_path_factory):
     tmp = tmp_path_factory.mktemp("tmp")
     mine, theirs = tmp / "queue_a.log", tmp / "queue_b.log"
@@ -211,6 +213,7 @@ def test_watchdog_without_pgrep_stops_with_a_message(monkeypatch, capsys):
     assert "needs pgrep" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX user ids")
 def test_process_checks_see_only_this_users_processes():
     from yt2drive.tools import status, watchdog
 
@@ -219,3 +222,59 @@ def test_process_checks_see_only_this_users_processes():
         assert watchdog.alive("x")
     for call in run.call_args_list:
         assert call.args[0][:3] == ["pgrep", "-u", str(os.getuid())]
+
+
+def test_status_and_watchdog_without_user_ids(state, monkeypatch, capsys):
+    # Windows has no os.getuid, and no pgrep unless one was installed.
+    monkeypatch.delattr(os, "getuid", raising=False)
+    assert status.pgrep("x") == ["pgrep", "-f", "x"]
+    monkeypatch.setenv("PATH", str(state / "empty"))
+    assert status.running("x") is None
+    assert status.run_logs() == []
+    with patch.object(status, "manifest_paths", return_value=[]):
+        status.snapshot()
+    out = capsys.readouterr().out
+    assert "not shown: needs pgrep" in out
+    assert "NOT RUNNING" not in out
+    with pytest.raises(SystemExit, match="needs pgrep"):
+        watchdog.alive("x")
+
+
+def test_status_command_runs_without_user_ids(state, monkeypatch, capsys):
+    from yt2drive import cli
+
+    monkeypatch.delattr(os, "getuid", raising=False)
+    with patch.object(status, "manifest_paths", return_value=[]):
+        assert cli.main(["status"]) == 0
+    assert "PROCESSES" in capsys.readouterr().out
+
+
+def test_watchdog_alert_file_is_utf8(state, monkeypatch):
+    from tests.support import legacy_locale
+
+    with (
+        legacy_locale(),
+        patch.object(watchdog.subprocess, "run"),
+        redirect_stdout(io.StringIO()),
+    ):
+        watchdog.alert("Title", "Stopped on 日本語のタイトル", "spoken")
+    assert "日本語のタイトル" in (state / "ALERT.txt").read_text(encoding="utf-8")
+
+
+def test_redirected_output_is_utf8_on_windows():
+    legacy = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    plog.utf8_output([legacy], windows=True)
+    legacy.write("日本語")
+    legacy.flush()
+    assert legacy.buffer.getvalue() == "日本語".encode()
+
+
+def test_other_output_keeps_its_encoding_and_does_not_crash():
+    utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    plog.utf8_output([utf8], windows=False)
+    assert (utf8.encoding, utf8.errors) == ("utf-8", "strict")
+    latin = io.TextIOWrapper(io.BytesIO(), encoding="latin-1")
+    plog.utf8_output([latin], windows=False)
+    latin.write("Café 日本")
+    latin.flush()
+    assert latin.buffer.getvalue() == "Café ??".encode("latin-1")

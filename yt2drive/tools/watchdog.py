@@ -51,7 +51,7 @@ PGREP_MISSING = "The watchdog needs pgrep to see running processes, and it is no
 
 def alive(pattern: str) -> bool:
     try:
-        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True)
+        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True, errors="replace")
     except OSError:
         raise SystemExit(PGREP_MISSING) from None
     return bool(proc.stdout.strip())
