@@ -83,7 +83,10 @@ def plan_names(entries: list[dict]) -> dict[str, str]:
 def export_one(drive, file_id: str) -> tuple[str, str]:
     """(text, extension) for a stored transcript, read by its real type."""
     meta = with_retry(
-        lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(), label="meta"
+        lambda: (
+            drive.files().get(fileId=file_id, fields="mimeType", supportsAllDrives=True).execute()
+        ),
+        label="meta",
     )
     mime = meta.get("mimeType", "")
     # read_text strips the BOM Drive prepends to exports and its CRLFs.

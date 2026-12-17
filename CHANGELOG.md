@@ -24,6 +24,8 @@ All notable changes to this project. Versions follow
 - `sync --limit N` takes new and failed videos before ones already found
   to have no captions or to be unavailable, so those can no longer fill
   the limit on every run.
+- Drive calls name shared drives, so a destination folder in a shared
+  drive works.
 - Windows is supported and tested in CI.
 - `queue --wait-for-pid` works on Windows.
 - The README is shorter and leads with an image of the offline demo.

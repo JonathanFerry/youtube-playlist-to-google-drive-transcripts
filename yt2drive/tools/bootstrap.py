@@ -131,7 +131,10 @@ def main() -> int:
 def _bootstrap(args, cfg, folder_id) -> int:
     drive = drive_service()
     meta = with_retry(
-        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+        lambda: (
+            drive.files().get(fileId=folder_id, fields="name", supportsAllDrives=True).execute()
+        ),
+        label="folder",
     )
 
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} folder: {meta['name']}")

@@ -444,3 +444,54 @@ class Limit(SyncFixture):
     def test_without_a_limit_the_playlist_order_is_kept(self):
         self.limited(0)
         self.assertEqual(self.fetched, [self.D1, self.D2, A])
+
+
+class SharedDrives(SyncFixture):
+    """Every Drive call works in a shared drive, not only in My Drive."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        real = self.drive.files
+
+        class Recording:
+            def __getattr__(inner, method):
+                def call(*args, **kwargs):
+                    self.calls.append((method, kwargs))
+                    return getattr(real(), method)(*args, **kwargs)
+
+                return call
+
+        self.drive.files = Recording
+
+    def test_every_call_names_all_drives(self):
+        from yt2drive.tools import bootstrap, rename_to_titles
+
+        for file_format in ("txt", "gdoc"):
+            self.drive.store.clear()
+            (self.root / "m.json").unlink(missing_ok=True)
+            self.videos[:] = [fetch.Video(A, "Interview")]
+            self.drive.add("Old.txt", txt("Old", B), props={drive_mod.APP_VIDEO_KEY: B})
+            self.videos.append(fetch.Video(B, "Old"))
+            self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+            self.drive.store[self.row()["drive_file_id"]]["trashed"] = True
+            self.videos[:] = [fetch.Video(A, "Renamed"), fetch.Video(B, "Old, renamed")]
+            with patch.object(run.drive_mod, "update_title_line", return_value=True):
+                self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+        with patch.object(rename_to_titles, "drive_service", return_value=self.drive):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        cfg = NS(folder_id="F", playlist_url="p", cookies_from_browser="")
+        with (
+            patch.object(bootstrap, "drive_service", return_value=self.drive),
+            patch.object(bootstrap.config_mod, "load", return_value=cfg),
+            patch.object(bootstrap, "playlist_titles", return_value={}),
+        ):
+            self.assertEqual(self.cli(bootstrap, "--manifest", "b.json"), 0)
+        methods = {m for m, _ in self.calls}
+        self.assertTrue({"get", "get_media", "list", "create", "update", "export"} <= methods)
+        for method, kwargs in self.calls:
+            if method == "export":  # files.export has no such parameter
+                continue
+            self.assertIs(kwargs.get("supportsAllDrives"), True, (method, kwargs))
+            if method == "list":
+                self.assertIs(kwargs.get("includeItemsFromAllDrives"), True, kwargs)

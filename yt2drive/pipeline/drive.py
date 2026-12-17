@@ -29,6 +29,10 @@ APP_VIDEO_KEY = "ytptVideoId"
 RECHECKS = 3  # listings to try before concluding a create did not land
 RECHECK_DELAY = 2.0
 CREATE_ATTEMPTS = 3
+# The destination may be in a shared drive. Without these, Drive answers
+# 404 for its files and leaves them out of listings; in My Drive they
+# change nothing.
+LIST_ALL_DRIVES = {"supportsAllDrives": True, "includeItemsFromAllDrives": True}
 
 
 def q_literal(value: str) -> str:
@@ -74,7 +78,11 @@ def find_uploaded(drive, folder_id: str, video_id: str) -> list[dict]:
         f"{{ key={q_literal(APP_VIDEO_KEY)} and value={q_literal(video_id)} }}"
     )
     resp = with_retry(
-        lambda: drive.files().list(q=q, fields="files(id,name,mimeType)", pageSize=10).execute(),
+        lambda: (
+            drive.files()
+            .list(q=q, fields="files(id,name,mimeType)", pageSize=10, **LIST_ALL_DRIVES)
+            .execute()
+        ),
         label="reconcile",
     )
     return resp.get("files", [])
@@ -125,6 +133,7 @@ def upload_document(
                 body=body,
                 media_body=media,
                 fields="id",
+                supportsAllDrives=True,
             )
             .execute()["id"]
         )
@@ -192,7 +201,10 @@ def apply_typography(docs_api, file_id: str) -> None:
 
 def download_text(drive, file_id: str) -> str:
     """The full text of a plain-text or Markdown file."""
-    raw = with_retry(lambda: drive.files().get_media(fileId=file_id).execute(), label="download")
+    raw = with_retry(
+        lambda: drive.files().get_media(fileId=file_id, supportsAllDrives=True).execute(),
+        label="download",
+    )
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
     return text.lstrip("\ufeff").replace("\r\n", "\n")
 
@@ -210,6 +222,7 @@ def replace_content(drive, file_id: str, text: str, name: str, mime: str) -> Non
                 body={"name": name, "mimeType": mime},
                 media_body=media,
                 fields="id",
+                supportsAllDrives=True,
             )
             .execute()
         )
@@ -237,7 +250,12 @@ def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> Non
             replace_content(drive, file_id, text, name, FORMATS[file_format][1])
             return
     with_retry(
-        lambda: drive.files().update(fileId=file_id, body={"name": name}).execute(), label="rename"
+        lambda: (
+            drive.files()
+            .update(fileId=file_id, body={"name": name}, supportsAllDrives=True)
+            .execute()
+        ),
+        label="rename",
     )
 
 
@@ -307,6 +325,7 @@ def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
                     fields=fields,
                     pageSize=200,
                     pageToken=token,
+                    **LIST_ALL_DRIVES,
                 )
                 .execute()
             ),
@@ -327,7 +346,12 @@ def read_text(drive, file_id: str, mime: str = "") -> str:
     """
     if not mime:
         mime = with_retry(
-            lambda: drive.files().get(fileId=file_id, fields="mimeType").execute(), label="meta"
+            lambda: (
+                drive.files()
+                .get(fileId=file_id, fields="mimeType", supportsAllDrives=True)
+                .execute()
+            ),
+            label="meta",
         )["mimeType"]
 
     if mime != DOC_MIME:

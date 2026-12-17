@@ -142,7 +142,10 @@ def _normalize(args, folder_id) -> int:
     docs_api = docs_service()
 
     name = with_retry(
-        lambda: drive.files().get(fileId=folder_id, fields="name").execute(), label="folder"
+        lambda: (
+            drive.files().get(fileId=folder_id, fields="name", supportsAllDrives=True).execute()
+        ),
+        label="folder",
     )["name"]
     print(f"{'[APPLY]' if args.apply else '[DRY RUN]'} {name}")
     print(

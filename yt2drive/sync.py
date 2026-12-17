@@ -309,7 +309,11 @@ def sync(args, cfg, dry) -> RunResult:
         folder = with_retry(
             lambda: (
                 drive.files()
-                .get(fileId=cfg.folder_id, fields="name,capabilities(canAddChildren)")
+                .get(
+                    fileId=cfg.folder_id,
+                    fields="name,capabilities(canAddChildren)",
+                    supportsAllDrives=True,
+                )
                 .execute()
             ),
             label="folder",

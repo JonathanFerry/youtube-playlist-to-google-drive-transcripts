@@ -58,6 +58,8 @@ def list_txt(drive, folder_id: str) -> list[dict]:
                     fields="nextPageToken, files(id,name)",
                     pageSize=1000,
                     pageToken=token,
+                    supportsAllDrives=True,
+                    includeItemsFromAllDrives=True,
                 )
                 .execute()
             ),

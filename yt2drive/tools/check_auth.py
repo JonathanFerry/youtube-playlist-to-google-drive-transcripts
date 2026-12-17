@@ -76,7 +76,11 @@ def main() -> int:
         "destination is a folder",
         lambda: (
             drive.files()
-            .get(fileId=cfg.folder_id, fields="name,mimeType,capabilities(canAddChildren)")
+            .get(
+                fileId=cfg.folder_id,
+                fields="name,mimeType,capabilities(canAddChildren)",
+                supportsAllDrives=True,
+            )
             .execute()
         ),
         hint=f"check destination.folder_id ({cfg.folder_id}) in config.toml and that "
@@ -123,6 +127,8 @@ def _check_contents(folder_id, drive, results, attempt) -> None:
                 q=f"{q_literal(folder_id)} in parents and trashed = false",
                 fields="files(id,name,mimeType)",
                 pageSize=100,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
             )
             .execute()
         ),
