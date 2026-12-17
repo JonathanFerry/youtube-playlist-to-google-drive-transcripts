@@ -106,3 +106,32 @@ def test_package_main_is_the_command(capsys):
 
     assert package.main(["--version"]) == 0
     assert capsys.readouterr().out.startswith("yt2drive ")
+
+
+def _codes_in_help(module) -> list[int]:
+    import re
+
+    return [int(c) for c in re.findall(r"^  (\d+) ", module.__doc__.split("Exit status:")[1], re.M)]
+
+
+def _codes_in_usage(heading: str) -> list[int]:
+    import re
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "usage.md").read_text(encoding="utf-8")
+    table = text.split(heading, 1)[1].split("\n\n")[1]
+    return [int(c) for c in re.findall(r"^\| (\d+) \|", table, re.M)]
+
+
+def test_exit_codes_in_help_and_docs_agree(capsys):
+    from yt2drive import queue, sync
+
+    assert _codes_in_help(sync) == [0, 1, 2, 3, 4, 5, 6, 130]
+    assert _codes_in_help(queue) == [0, 1, 2, 4, 6, 130]
+    assert _codes_in_usage("`yt2drive sync`:") == _codes_in_help(sync)
+    assert _codes_in_usage("`yt2drive queue --apply`:") == _codes_in_help(queue)
+    for name in ("sync", "queue"):
+        with patch("sys.argv", ["yt2drive"]):
+            assert yt2drive.main([name, "--help"]) == 0
+        out = capsys.readouterr().out
+        assert "exit status:\n  0 " in out
+        assert "\n  130  interrupted (Ctrl-C)" in out

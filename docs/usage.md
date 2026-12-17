@@ -75,36 +75,45 @@ header, URL, video ID and body agree; anything else is listed for you.
 | Code | Meaning |
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
-| 1 | Could not start: config, the account check, a missing `yt-dlp`, or a Google sign-in is needed outside a terminal. |
-| 2 | Stopped early: circuit breaker, quota, or YouTube throttling or a network failure while listing the playlist or refreshing the Google token. |
+| 1 | Could not start: config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
+| 2 | Stopped early: circuit breaker, quota or a rate limit, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
 | 3 | Another run holds the folder. |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
-| 6 | This playlist or folder cannot be used: the playlist does not exist, is private, or could not be listed completely, or the Drive folder was not found or the account cannot add files to it. Nothing was changed. |
+| 6 | This playlist, folder or manifest cannot be used: the playlist does not exist, is private, or could not be listed completely; the Drive folder was not found or the account cannot add files to it; or the manifest cannot be read or belongs to another folder. Nothing was changed. |
+| 130 | Interrupted with Ctrl-C. Finished videos are recorded; the next run resumes. |
 
 Codes 1 and 6 both mean nothing was done. 1 is about the setup and would
-fail for any playlist; 6 is about this playlist or folder alone.
+fail for any playlist; 6 is about this playlist, folder or manifest alone.
+Code 2 is temporary: the same run is expected to work later.
 
 `yt2drive queue --apply`:
 
 | Code | Meaning |
 |---|---|
 | 0 | Every job ran cleanly. |
-| 1 | `config.toml` or `jobs.toml` is invalid; no job was started. |
-| 2 | The queue stopped on a systemic failure, or Ctrl-C; the jobs after it were not started. |
+| 1 | `config.toml` or `jobs.toml` is invalid, or lists no jobs; no job was started. |
+| 2 | The queue stopped on a systemic failure (a job's sync exited 1, 2 or 5, or ended any other way); the jobs after it were not started. |
 | 4 | Every job ran; some finished with failed items, which the next run retries. |
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
+| 130 | Interrupted with Ctrl-C; the jobs after the interrupted one were not started. |
+
+Every other `yt2drive` command also exits 130 on Ctrl-C, with a one-line
+message instead of a traceback. `yt2drive sync --help` and `yt2drive queue
+--help` list these codes too.
 
 The queue's summary lists each job's outcome, names the jobs that failed
-and why, and names any job not started.
+and why, marks a job stopped by Ctrl-C as interrupted, and names any job
+not started.
 
 ## Unattended runs
 
 A command opens a browser to sign in only when it runs in a terminal
 (stdin and stdout both a TTY) and `YT2DRIVE_NO_BROWSER` is not set. In
 cron, launchd, or with output redirected to a log, a token Google has
-revoked stops the run with exit 1 and a message to run `yt2drive
-check-auth` from a terminal. A network failure while refreshing the
+revoked, or a token file that cannot be read, stops the run with exit 1
+and a message saying what to do: sign in with `yt2drive check-auth`
+from a terminal, after deleting an unreadable token file. A network failure while refreshing the
 token is retried four times over about half a minute, then stops the run
 with exit 2; nothing is written, and the next run carries on.
 
@@ -126,14 +135,17 @@ dry run (`yt2drive queue`) too: names, folder IDs, playlist URLs,
 
 When a job fails for a reason of its own, the queue records it and goes
 on to the next job: a deleted or private playlist, a listing that did
-not finish, a folder that is missing or read-only (sync exit 6), or
-another run holding its folder (exit 3). A job that finishes with failed
-items (exit 4) is reported and the queue goes on. Anything systemic
-stops the queue: a sign-in problem, the account check, a missing
-`yt-dlp` or another start-up error (exit 1), throttling, quota or the
-network (exit 2), a manifest that cannot be saved (exit 5), Ctrl-C, or
-any other ending. Carrying on would only repeat the failure for every
-playlist left. Each manifest resumes where it stopped on the next run.
+not finish, a folder that is missing or read-only, a manifest that
+cannot be read or belongs to another folder (sync exit 6), or another
+run holding its folder (exit 3). A job that finishes with failed items
+(exit 4) is reported and the queue goes on. Anything systemic stops the
+queue: a sign-in problem, the account check, a missing `yt-dlp` or
+another start-up error (exit 1), throttling, quota or the network
+(exit 2), a manifest that cannot be saved (exit 5), or any other ending.
+Carrying on would only repeat the failure for every playlist left.
+Ctrl-C stops the queue as well (exit 130): the job it interrupted gets a
+few seconds to release its folder lock, and the summary reports it as
+interrupted. Each manifest resumes where it stopped on the next run.
 
 ## Maintenance
 

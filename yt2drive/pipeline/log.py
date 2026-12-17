@@ -84,6 +84,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("-q", "--quiet", action="store_true", help="show only warnings and errors")
 
 
+def exit_help(doc: str | None) -> str:
+    """The "Exit status:" section at the end of a module docstring, for --help."""
+    return "exit status:\n" + (doc or "").split("Exit status:\n", 1)[-1].rstrip()
+
+
 def configure(verbose: bool = False, quiet: bool = False) -> None:
     get().setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
 

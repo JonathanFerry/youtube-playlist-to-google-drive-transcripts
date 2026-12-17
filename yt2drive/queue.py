@@ -13,26 +13,36 @@ account must be one a single sync would accept.
 
 A job whose failure is its own does not stop the queue: its playlist is
 deleted or private or could not be listed completely, its folder is
-missing or read-only (sync exit 6), or another run holds its folder
-(exit 3). It is recorded, the queue goes on to the next job, and the
-summary lists it. A job that finishes with a few failed items (exit 4)
-is reported too.
+missing or read-only, its manifest cannot be read or belongs to another
+folder (sync exit 6), or another run holds its folder (exit 3). It is
+recorded, the queue goes on to the next job, and the summary lists it. A
+job that finishes with a few failed items (exit 4) is reported too.
 
 A systemic failure stops the QUEUE, not just the job: a sign-in problem,
 the account check, a missing yt-dlp or another start-up error (exit 1),
 throttling, quota or the network (exit 2), a manifest that cannot be
-saved (exit 5), Ctrl-C, or any other ending. Continuing would burn
-through the remaining playlists producing the same failure each time.
-
-Queue exit status: 0 every job ran cleanly; 4 every job ran, some with
-failed items; 6 the queue ran to the end but at least one job failed on
-its own (the summary names it); 2 the queue stopped on a systemic
-failure; 1 config.toml or jobs.toml is invalid.
+saved (exit 5), or any other ending. Continuing would burn through the
+remaining playlists producing the same failure each time. Ctrl-C stops
+the queue too; the job it interrupted is given a few seconds to finish
+cleanly, and the summary reports it as interrupted.
 
     yt2drive queue            # show the plan and current state
     yt2drive queue --apply    # run it
 
 (python run_queue.py from a code checkout is the same.)
+
+Exit status:
+  0    every job ran cleanly
+  1    config.toml or jobs.toml is invalid, or lists no jobs; no job was
+       started
+  2    the queue stopped on a systemic failure (a job exited 1, 2 or 5,
+       or ended any other way); the jobs after it were not started
+  4    every job ran; some finished with failed items, which the next run
+       retries
+  6    the queue ran to the end, but at least one job failed on its own
+       (its sync exited 3 or 6); the summary names it
+  130  interrupted (Ctrl-C); the jobs after the interrupted one were not
+       started
 """
 
 from __future__ import annotations
@@ -75,7 +85,7 @@ EXIT_STOPPED = 2  # stopped early: breaker, quota, throttling, network
 EXIT_LOCKED = 3  # another run holds this job's folder
 EXIT_PARTIAL = 4  # finished, some items failed (retryable)
 EXIT_UNSAVED = 5  # the manifest could not be saved
-EXIT_UNUSABLE = 6  # this job's playlist or folder cannot be used
+EXIT_UNUSABLE = 6  # this job's playlist, folder or manifest cannot be used
 EXIT_INTERRUPTED = plog.EXIT_INTERRUPTED  # 130: Ctrl-C
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
@@ -89,7 +99,7 @@ OUTCOMES = {
     EXIT_LOCKED: "another run holds its folder",
     EXIT_PARTIAL: "finished with failures",
     EXIT_UNSAVED: "manifest could not be saved",
-    EXIT_UNUSABLE: "playlist or folder cannot be used",
+    EXIT_UNUSABLE: "playlist, folder or manifest cannot be used",
     EXIT_INTERRUPTED: "interrupted (Ctrl-C)",
 }
 # After Ctrl-C, how long a job may take to finish on its own (its lock
@@ -322,7 +332,11 @@ def main() -> int:
 
 
 def _main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="Process the playlists in jobs.toml in series.",
+        epilog=plog.exit_help(__doc__),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--apply", action="store_true", help="actually run")
     ap.add_argument(
         "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"

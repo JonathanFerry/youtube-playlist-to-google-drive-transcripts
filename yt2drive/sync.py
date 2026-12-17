@@ -11,24 +11,30 @@ video pulled from YouTube makes its transcript the only surviving copy.
     yt2drive sync --apply    # process and upload
 
 Exit status:
-  0  every video was handled (a video with no captions, or a private or
-     deleted one, is a handled outcome, not a failure)
-  1  could not start: configuration, the account check, a missing
-     yt-dlp, or a Google sign-in is needed and there is no terminal to
-     do it in
-  2  stopped early: the circuit breaker tripped, quota ran out, or the
-     playlist could not be listed or the Google token refreshed because
-     of throttling or the network
-  3  another run holds this folder
-  4  finished, but some videos failed, still need formatting, or could
-     not be renamed; the next run retries them
-  5  the manifest could not be saved; the run stopped before uploading
-     anything else
-  6  this playlist or folder cannot be used: the playlist does not exist,
-     is private, or could not be listed completely, or the Drive folder
-     was not found or the account cannot add files to it. Nothing was
-     changed. Unlike 1, this says nothing about other playlists, so the
-     queue goes on to its next job.
+  0    every video was handled (a video with no captions, or a private or
+       deleted one, is a handled outcome, not a failure)
+  1    could not start: configuration, a missing yt-dlp, the signed-in
+       account is not the expected one, the saved token cannot be read, a
+       Google sign-in is needed and there is no terminal to do it in, or
+       Drive refused access for a reason that is not temporary
+  2    stopped early: the circuit breaker tripped, quota or a rate limit
+       ran out, or a temporary failure (the network, a timeout, an HTTP
+       5xx or 429, YouTube throttling) while reading the Drive folder,
+       checking the account, listing the folder or the playlist, or
+       refreshing the Google token; run again later
+  3    another run holds this folder
+  4    finished, but some videos failed, still need formatting, or could
+       not be renamed; the next run retries them
+  5    the manifest could not be saved; the run stopped before uploading
+       anything else
+  6    this playlist, folder or manifest cannot be used: the playlist does
+       not exist, is private, or could not be listed completely; the Drive
+       folder was not found or the account cannot add files to it; or the
+       manifest cannot be read or belongs to another folder. Nothing was
+       changed. Unlike 1, this says nothing about other playlists, so the
+       queue goes on to its next job.
+  130  interrupted (Ctrl-C); finished videos are recorded and the next run
+       resumes
 """
 
 from __future__ import annotations
@@ -210,7 +216,11 @@ def file_format_of(mime: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Archive a playlist's English captions to Drive.")
+    ap = argparse.ArgumentParser(
+        description="Archive a playlist's English captions to Drive.",
+        epilog=plog.exit_help(__doc__),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
         "--fetch",
