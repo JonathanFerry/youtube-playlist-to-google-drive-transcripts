@@ -6,13 +6,15 @@ status.py - one-glance progress across all runs.
     yt2drive status --watch  # refresh every 60s
 
 Needs pgrep (macOS, Linux) to show running processes. Folder locks held
-by running commands are listed from the lock files. Run logs are read
-from logs/ in the state directory, or /tmp/queue*.log owned by you.
+by running commands are listed from the lock files. The current job's
+position is read from the newest log in logs/ in the state directory, or
+a /tmp/queue*.log owned by you; nothing writes these by itself, so
+redirect a long run's output there (see docs/usage.md).
 
-Checks the supervisor separately from the worker. The log alone will not
-tell you the chain is broken: a dead supervisor still leaves its current
-child running, so everything looks fine until that child finishes and
-nothing follows it.
+Checks a queue's supervisor separately from its worker. The log alone
+will not tell you the chain is broken: a dead supervisor still leaves its
+current child running, so everything looks fine until that child
+finishes and nothing follows it. A sync run on its own has no supervisor.
 """
 
 from __future__ import annotations
@@ -37,6 +39,10 @@ from yt2drive.pipeline.paths import STATE_DIR
 # starts each job).
 WORKER = "yt2drive[. ]sync --apply"
 SUPERVISOR = "yt2drive[. ]queue --apply"
+# A sync the queue started: the queue passes these options first, in this
+# order (see queue.child_command). A sync run on its own has no queue
+# behind it, so a missing supervisor means nothing for it.
+QUEUE_WORKER = "yt2drive[.]sync --apply --manifest [^ ]+ --account "
 
 
 def manifest_paths() -> list[Path]:
@@ -144,6 +150,7 @@ def snapshot() -> None:
 
     worker = running(WORKER)
     supervisor = running(SUPERVISOR)
+    queued = bool(worker) and bool(running(QUEUE_WORKER))
     active = current_manifest()
     locks = lock.held_locks()
     if worker and not active:
@@ -155,8 +162,11 @@ def snapshot() -> None:
         print(f"  {PGREP_MISSING}")
     else:
         print(f"  worker      {'running  ' + (active or '') if worker else 'NOT RUNNING'}")
-        print(f"  supervisor  {'running' if supervisor else 'NOT RUNNING'}")
-        if worker and not supervisor:
+        if supervisor or queued or not worker:
+            print(f"  supervisor  {'running' if supervisor else 'NOT RUNNING'}")
+        else:
+            print("  supervisor  none (a single sync run, not a queue)")
+        if queued and not supervisor:
             print("    ^ the current job will finish, but nothing will start after it")
         if not worker and not supervisor:
             print("    ^ everything has stopped")

@@ -173,6 +173,19 @@ yt2drive export --manifest X.json --out ./export
 yt2drive normalize-typography                   # Google Docs only
 ```
 
-`status` reads the newest queue log from `logs/` in the state directory,
-or `/tmp/queue*.log` if you own it, and lists folder locks held by
-running commands.
+`status` lists the running sync and queue processes, the folder locks
+they hold and each configured manifest's counts. It also shows how far
+the current job has got, from the newest `*.log` file in `logs/` in the
+state directory (or a `/tmp/queue*.log` you own). Nothing writes those
+logs by itself: send a long run's output there to see its position, for
+example on macOS:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts/logs"
+yt2drive queue --apply > "$HOME/Library/Application Support/yt-playlist-transcripts/logs/queue.log" 2>&1
+```
+
+`watchdog` alerts when a queue's supervisor dies while its current job
+runs, when everything has stopped, and when no manifest has been written
+for `--stall` minutes. A `sync --apply` run on its own has no supervisor,
+and is not reported as a broken queue.

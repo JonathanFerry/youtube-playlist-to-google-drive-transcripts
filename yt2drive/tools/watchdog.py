@@ -7,9 +7,11 @@ undetected until you happen to look. This polls and speaks up.
 
 Three conditions, each needing a different response:
 
-  CHAIN BROKEN - worker alive, supervisor dead. The current job finishes
-                 and nothing follows it. Easy to miss: the log keeps
-                 scrolling and everything looks healthy.
+  CHAIN BROKEN - a queue's worker alive, its supervisor dead. The
+                 current job finishes and nothing follows it. Easy to
+                 miss: the log keeps scrolling and everything looks
+                 healthy. A sync run on its own, with no queue, has no
+                 supervisor to lose and is not reported.
   ALL STOPPED  - neither running. Either finished, or crashed.
   STALLED      - worker alive but no manifest write for a long time.
                  Hung rather than dead, which no process check catches.
@@ -34,7 +36,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.tools.status import WORKER, can_list_processes, pgrep
+from yt2drive.tools.status import QUEUE_WORKER, WORKER, can_list_processes, pgrep
 
 # The folder holding the yt2drive package, for the re-arm command.
 BASE = Path(__file__).resolve().parents[2]
@@ -133,10 +135,15 @@ def main() -> int:
     print("Ctrl-C stops watching. The runs are unaffected.\n", flush=True)
 
     warned = set()
+    queue_seen = False  # a supervisor was running at some check
     try:
         while True:
             worker = alive(WORKER)
             supervisor = alive(ANY_SUPERVISOR)
+            queue_seen = queue_seen or supervisor
+            # The worker belongs to a queue if one was seen, or if the
+            # queue started it (the watchdog may start after it died).
+            queued = worker and (queue_seen or alive(QUEUE_WORKER))
             age = newest_manifest_age()
             stamp = datetime.now().strftime("%H:%M:%S")
 
@@ -152,7 +159,7 @@ def main() -> int:
                 time.sleep(args.interval)
                 continue
 
-            if worker and not supervisor:
+            if queued and not supervisor:
                 if "chain" not in warned:
                     alert(
                         "youtube-playlist-to-google-drive-transcripts",
@@ -182,7 +189,7 @@ def main() -> int:
             elif age < args.stall / 2:
                 warned.discard("stall")
 
-            state = "ok" if (worker and supervisor) else "DEGRADED"
+            state = "ok" if worker and (supervisor or not queued) else "DEGRADED"
             print(
                 f"[{stamp}] {state}  worker={'y' if worker else 'n'} "
                 f"supervisor={'y' if supervisor else 'n'} "
