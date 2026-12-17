@@ -663,12 +663,37 @@ class Limit(SyncFixture):
         self.limited(3)
         self.assertEqual(self.fetched, [A, self.D1, self.D2])
 
-    def test_failed_videos_keep_their_place(self):
+    def test_failed_videos_come_after_new_ones(self):
         m = mf.Manifest.load_or_new("F", "m.json")
         m.record(mf.Entry(self.D2, mf.FAILED, "Was throttled"))
         m.save()
         self.limited(2)
-        self.assertEqual(self.fetched, [self.D2, A])
+        self.assertEqual(self.fetched, [A, self.D2])
+
+    def test_videos_that_always_fail_do_not_starve_new_ones(self):
+        X, Y = "x1234567890", "y1234567890"
+        self.videos[:] = [
+            fetch.Video(X, "Always fails"),
+            fetch.Video(self.D1, "No captions"),
+            fetch.Video(Y, "Always fails too"),
+            fetch.Video(A, "Interview"),
+        ]
+        real = run.fetch.captions.side_effect
+
+        def captions(video_id, cookies):
+            if video_id in (X, Y):
+                self.fetched.append(video_id)
+                raise fetch.FetchFailed("Some unrecognised extractor error")
+            return real(video_id, cookies)
+
+        with patch.object(run.fetch, "captions", side_effect=captions):
+            self.assertEqual(self.limited(2).exit_code, run.EXIT_PARTIAL)  # X and Y, new
+            self.assertEqual(self.fetched, [X, Y])
+            self.assertEqual(self.limited(1).exit_code, run.EXIT_OK)  # A, new
+            self.assertEqual(self.fetched[2:], [A])
+            self.assertEqual(self.row(A)["status"], mf.COMPLETED)
+            self.limited(3)  # the failed ones, then the known empty one
+            self.assertEqual(self.fetched[3:], [X, Y, self.D1])
 
     def test_without_a_limit_the_playlist_order_is_kept(self):
         self.limited(0)
