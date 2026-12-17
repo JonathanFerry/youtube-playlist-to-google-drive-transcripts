@@ -38,6 +38,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.manifest import manifest_name
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -253,6 +254,7 @@ def main() -> int:
     ap.add_argument("-o", "--output", default="", help="write the report to this file")
     ap.add_argument(
         "--manifest",
+        type=manifest_name,
         action="append",
         default=[],
         help="manifest file to include (repeatable; default: "

@@ -253,3 +253,26 @@ def test_a_tool_started_as_a_module_exits_130_on_sigint(command, tmp_path):
     assert proc.returncode == 130
     assert "Traceback" not in err
     assert "stopped watching" in out
+
+
+@pytest.mark.parametrize(
+    "command, extra",
+    [
+        ("sync", ["--apply"]),
+        ("bootstrap", ["--apply"]),
+        ("dedupe", ["--folder-id", "FOLDER0001", "--apply"]),
+        ("export", ["--out", "x"]),
+        ("audit", []),
+    ],
+)
+@pytest.mark.parametrize("name", ["credentials.json", "token-home.json", "config.toml"])
+def test_every_manifest_option_refuses_a_reserved_name(command, extra, name, tmp_path, capsys):
+    from yt2drive import cli
+    from yt2drive.pipeline import manifest as mf
+
+    secret = tmp_path / name
+    secret.write_text('{"installed": {"client_id": "x"}}', encoding="utf-8")
+    with patch.object(mf, "BASE_DIR", tmp_path):
+        assert cli.main([command, "--manifest", name, *extra]) == 1
+    assert "choose another name" in capsys.readouterr().err
+    assert secret.read_text(encoding="utf-8") == '{"installed": {"client_id": "x"}}'

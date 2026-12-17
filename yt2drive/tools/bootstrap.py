@@ -52,6 +52,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_name,
     manifest_path,
 )
 from yt2drive.pipeline.resilience import with_retry
@@ -127,7 +128,9 @@ def main() -> int:
     ap = args_mod.command_parser("Record the transcripts already in a Drive folder.", __doc__)
     ap.add_argument("--apply", action="store_true", help="write the manifest")
     ap.add_argument("--folder-id", default="", help="override config folder")
-    ap.add_argument("--manifest", default="manifest.json", help="default: manifest.json")
+    ap.add_argument(
+        "--manifest", type=manifest_name, default="manifest.json", help="default: manifest.json"
+    )
     ap.add_argument(
         "--accept-title-matches",
         action="store_true",

@@ -71,6 +71,7 @@ from yt2drive.pipeline.exits import (
     EXIT_UNSAVED,
     EXIT_UNUSABLE,
 )
+from yt2drive.pipeline.manifest import manifest_name_problem
 
 log = plog.get("queue")
 
@@ -83,10 +84,10 @@ JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_format"}
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-# A manifest is <name>.json in the state directory. These names would
-# collide with the default manifest, an existing manifest, or credential
-# and config files.
-RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
+# A manifest is <name>.json in the state directory, so a job name must not
+# be the default manifest's, nor one the manifest rule refuses (credential
+# and config files; see manifest.manifest_name_problem).
+RESERVED = {"manifest", "production"}
 
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
@@ -154,7 +155,11 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
             if key in job and not isinstance(job[key], str):
                 raise SystemExit(f"{where}: {key} must be a string")
         name = job["name"]
-        if not JOB_NAME.fullmatch(name) or RESERVED.match(name.lower()):
+        if (
+            not JOB_NAME.fullmatch(name)
+            or name.lower() in RESERVED
+            or manifest_name_problem(f"{name}.json")
+        ):
             raise SystemExit(f"{where}: name {name!r} cannot be used as a manifest name")
         if name.lower() in names:
             raise SystemExit(

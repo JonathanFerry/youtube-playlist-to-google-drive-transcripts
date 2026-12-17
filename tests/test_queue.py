@@ -166,6 +166,8 @@ class Queue(Base):
             "shared folder": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
             '[[job]]\nname = "Two"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "token name": '[[job]]\nname = "token-work"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "credentials name": '[[job]]\nname = "Credentials"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
+            "default manifest name": '[[job]]\nname = "manifest"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "path in name": '[[job]]\nname = "../x"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
             "missing folder": '[[job]]\nname = "One"\nplaylist_url = "{P}"\n',
             "unknown key": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'

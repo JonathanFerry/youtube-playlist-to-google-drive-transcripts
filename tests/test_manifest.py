@@ -154,3 +154,33 @@ def test_interrupted_save_leaves_no_temporary_file(tmp_path, monkeypatch):
         m.save()
     assert (tmp_path / "x.json").read_bytes() == before
     assert not list(tmp_path.glob(".x.json.*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "credentials.json",
+        "Credentials.JSON",
+        "token.json",
+        "token-work.json",
+        "client_secret_123.apps.googleusercontent.com.json",
+        "config.toml",
+        "jobs.toml",
+        "jobs",
+        "sub/token.json",
+        "..\\credentials.json",
+        "",
+    ],
+)
+def test_names_kept_beside_the_manifests_are_refused(name):
+    assert mf.manifest_name_problem(name)
+    with pytest.raises(Exception, match="choose another name|not a file name"):
+        mf.manifest_name(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["manifest.json", "talks.json", "sub/talks.json", "configs.json", "jobsite.json"]
+)
+def test_ordinary_manifest_names_are_accepted(name):
+    assert mf.manifest_name_problem(name) == ""
+    assert mf.manifest_name(name) == name

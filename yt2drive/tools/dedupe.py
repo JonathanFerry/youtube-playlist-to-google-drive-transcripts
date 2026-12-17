@@ -51,6 +51,7 @@ from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_text
 from yt2drive.pipeline.lock import run_locked
+from yt2drive.pipeline.manifest import manifest_name
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 
@@ -171,7 +172,12 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 @plog.handles_ctrl_c("yt2drive dedupe")
 def main() -> int:
     ap = args_mod.command_parser("Move verified duplicate transcripts to Trash.", __doc__)
-    ap.add_argument("--manifest", required=True, help="the folder's manifest, e.g. playlist.json")
+    ap.add_argument(
+        "--manifest",
+        type=manifest_name,
+        required=True,
+        help="the folder's manifest, e.g. playlist.json",
+    )
     ap.add_argument("--folder-id", required=True, help="the Drive folder to clean")
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")

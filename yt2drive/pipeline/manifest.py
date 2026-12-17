@@ -24,8 +24,10 @@ failure is raised, never reported as a successful save.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
@@ -71,6 +73,38 @@ class ManifestError(Exception):
 
     A problem of this one manifest and its folder, not of the setup.
     """
+
+
+# Files kept beside the manifests: on macOS and Windows the state directory
+# is the config directory. A manifest saved under one of these names would
+# replace the OAuth client, a sign-in token or a settings file. Matched
+# against the file name without its extension, ignoring case.
+RESERVED_NAMES = re.compile(r"(config|jobs|credentials|token.*|client_secret.*)", re.IGNORECASE)
+
+
+def manifest_name_problem(name: str) -> str:
+    """Why name cannot name a manifest ("" when it can).
+
+    The one rule for --manifest in every command and for job names in
+    jobs.toml.
+    """
+    base = re.split(r"[\\/]", name)[-1]
+    if not base.strip():
+        return f"{name!r} is not a file name"
+    if RESERVED_NAMES.fullmatch(base.split(".", 1)[0]):
+        return (
+            f"{base!r} is kept beside the manifests (config.toml, jobs.toml, "
+            "credentials.json, client_secret*, token*.json); choose another name"
+        )
+    return ""
+
+
+def manifest_name(value: str) -> str:
+    """argparse type for --manifest: refuses names that would replace another file."""
+    problem = manifest_name_problem(value)
+    if problem:
+        raise argparse.ArgumentTypeError(problem)
+    return value
 
 
 def manifest_path(name: str) -> Path:

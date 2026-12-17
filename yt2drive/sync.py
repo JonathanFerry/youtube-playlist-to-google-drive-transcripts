@@ -77,6 +77,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_name,
     manifest_path,
 )
 from yt2drive.pipeline.resilience import (
@@ -256,7 +257,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="dry run only: also download and clean each new video's captions (slow)",
     )
-    ap.add_argument("--manifest", default="manifest.json")
+    ap.add_argument(
+        "--manifest",
+        type=manifest_name,
+        default="manifest.json",
+        help="the manifest's file name in the state directory, one per Drive folder "
+        "(default: manifest.json)",
+    )
     ap.add_argument(
         "--limit",
         type=config_mod.non_negative_int,
