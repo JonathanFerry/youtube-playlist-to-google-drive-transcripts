@@ -33,6 +33,8 @@ All notable changes to this project. Versions follow
   `examples/render_demo_svg.py`, and a test fails when it goes stale.
 
 ### Fixed
+- A `.txt` header title wrapped in quotation marks keeps them when read
+  back (by `bootstrap`, `rename-to-titles` and adoption).
 - Saving the manifest works on Windows. It fsynced a read-only handle,
   which Windows refuses, so every run stopped after one video.
 - Video titles from yt-dlp are read as UTF-8 whatever the locale. On

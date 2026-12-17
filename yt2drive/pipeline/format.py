@@ -125,7 +125,9 @@ def parse_header(text: str) -> dict:
             break
         if ": " in line:
             key, _, value = line.partition(": ")
-            fields[key.strip()] = _unquote(value)
+            # Only Markdown front matter quotes its values; a plain-text
+            # title may itself begin and end with a quotation mark.
+            fields[key.strip()] = _unquote(value) if in_front else value.strip()
     return fields
 
 
