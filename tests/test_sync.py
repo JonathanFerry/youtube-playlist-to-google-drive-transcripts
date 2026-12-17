@@ -406,6 +406,30 @@ class FailurePaths(SyncFixture):
             self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
         self.assertFalse((self.root / "m.json").exists())
 
+    def test_a_manifest_that_cannot_be_used_is_this_jobs_problem(self):
+        # Exit 6, so a queue goes on to its next job; nothing is written.
+        cases = {
+            "corrupt": '{"folder_id": "F", "entr',
+            "another folder": '{"folder_id": "OTHER", "entries": {}}',
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                (self.root / "m.json").write_text(text, encoding="utf-8")
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+                self.assertEqual(self.drive.creates, 0)
+                self.assertEqual((self.root / "m.json").read_text(encoding="utf-8"), text)
+        self.assertIn("m.json is unreadable", self.out.getvalue())
+        self.assertIn("(from config.toml)", self.out.getvalue())
+
+    def test_a_queue_jobs_folder_mismatch_names_jobs_toml(self):
+        (self.root / "m.json").write_text('{"folder_id": "OTHER", "entries": {}}')
+        args = NS(manifest="m.json", limit=0, apply=True, folder_id="F")
+        self.assertEqual(run._run(args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn(
+            "this run writes to folder : F (from jobs.toml or --folder-id)", self.out.getvalue()
+        )
+        self.assertNotIn("config.toml", self.out.getvalue())
+
     def test_the_wrong_account_cannot_start(self):
         rc = run._run(self.args, self.cfg_expecting("someone@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)

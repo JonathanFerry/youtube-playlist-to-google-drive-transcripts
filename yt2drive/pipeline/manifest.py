@@ -66,6 +66,13 @@ class ManifestSaveError(Exception):
     """The manifest could not be written. The previous copy is intact."""
 
 
+class ManifestError(Exception):
+    """The manifest cannot be used: unreadable, or kept for another folder.
+
+    A problem of this one manifest and its folder, not of the setup.
+    """
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -107,7 +114,15 @@ class Manifest:
         self.created_at = _now()
 
     @classmethod
-    def load_or_new(cls, folder_id: str, name: str = "manifest.json") -> "Manifest":
+    def load_or_new(
+        cls, folder_id: str, name: str = "manifest.json", folder_source: str = "config.toml"
+    ) -> "Manifest":
+        """The manifest for folder_id, or a new one if there is none yet.
+
+        Raises ManifestError when the file cannot be read or belongs to
+        another folder. folder_source names where folder_id came from, for
+        that message.
+        """
         path = BASE_DIR / name
         m = cls(path, folder_id)
         if not path.exists():
@@ -119,16 +134,16 @@ class Manifest:
                 raise ValueError("not a JSON object")
             entries = {vid: _entry(raw) for vid, raw in data.get("entries", {}).items()}
         except (OSError, ValueError, TypeError, AttributeError) as exc:
-            raise SystemExit(
+            raise ManifestError(
                 f"Manifest {path} is unreadable: {exc}\n"
                 "Restore it from a backup or move it aside, then re-run."
             ) from None
         stored_folder = data.get("folder_id", "")
         if stored_folder and folder_id and stored_folder != folder_id:
-            raise SystemExit(
+            raise ManifestError(
                 f"Manifest folder mismatch.\n"
-                f"  manifest.json targets : {stored_folder}\n"
-                f"  config.toml targets   : {folder_id}\n"
+                f"  {path.name} is for folder : {stored_folder}\n"
+                f"  this run writes to folder : {folder_id} (from {folder_source})\n"
                 "Refusing to proceed. Use a separate manifest per folder."
             )
         m.folder_id = stored_folder or folder_id

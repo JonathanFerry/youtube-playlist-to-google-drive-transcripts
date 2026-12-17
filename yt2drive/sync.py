@@ -57,6 +57,7 @@ from yt2drive.pipeline.manifest import (
     UNAVAILABLE,
     Entry,
     Manifest,
+    ManifestError,
     ManifestSaveError,
 )
 from yt2drive.pipeline.resilience import (
@@ -320,7 +321,20 @@ def _run(args, cfg, dry) -> int:
 def sync(args, cfg, dry) -> RunResult:
     drive = drive_service()
     docs_api = docs_service()
-    manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
+    try:
+        manifest = Manifest.load_or_new(
+            cfg.folder_id,
+            args.manifest,
+            # A queue job passes its folder from jobs.toml as --folder-id.
+            folder_source=(
+                "jobs.toml or --folder-id" if getattr(args, "folder_id", None) else "config.toml"
+            ),
+        )
+    except ManifestError as exc:
+        # About this manifest and its folder alone: other playlists, with
+        # their own manifests, are unaffected (so a queue goes on).
+        log.error(f"ERROR: {exc}")
+        return RunResult(EXIT_UNUSABLE)
 
     try:
         folder = with_retry(

@@ -37,7 +37,13 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.manifest import COMPLETED, Entry, Manifest, ManifestSaveError
+from yt2drive.pipeline.manifest import (
+    COMPLETED,
+    Entry,
+    Manifest,
+    ManifestError,
+    ManifestSaveError,
+)
 from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -145,7 +151,14 @@ def _bootstrap(args, cfg, folder_id) -> int:
     if not files:
         print("Nothing to bootstrap. An empty manifest is correct for a new folder.")
 
-    manifest = Manifest.load_or_new(folder_id, args.manifest)
+    try:
+        manifest = Manifest.load_or_new(
+            folder_id,
+            args.manifest,
+            folder_source="--folder-id" if args.folder_id else "config.toml",
+        )
+    except ManifestError as exc:
+        raise SystemExit(str(exc)) from None
     matched, duplicates, unparsed, conflicts = 0, [], [], []
     recovered = []
     seen_ids: dict[str, str] = {}
