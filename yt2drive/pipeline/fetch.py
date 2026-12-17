@@ -73,12 +73,24 @@ RATE_LIMIT_MARKERS = (
     "not a bot",  # "Sign in to confirm you're not a bot", either apostrophe
     "rate-limited",
     "rate limited",
+    # A throttled session can be told "Video unavailable. This content
+    # isn't available, try again later." That is not about the video.
+    "try again later",
 )
+
+# A server fault at YouTube: temporary, and says nothing about the
+# playlist or video, although its text ("Service Unavailable") can look
+# as if it does.
+SERVER_ERROR = re.compile(r"http error 5\d\d\b|\b5\d\d service unavailable", re.IGNORECASE)
 
 
 def _is_rate_limited(stderr: str) -> bool:
     low = stderr.lower()
     return any(marker in low for marker in RATE_LIMIT_MARKERS)
+
+
+def _is_server_error(stderr: str) -> bool:
+    return bool(SERVER_ERROR.search(stderr))
 
 
 def ytdlp_path() -> str | None:
@@ -145,7 +157,11 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     if not videos:
         if _is_rate_limited(proc.stderr):
             raise RateLimited("YouTube is throttling the playlist listing; try again later")
-        if proc.returncode != 0 and not _is_about_the_playlist(proc.stderr):
+        # Checked before the playlist's own messages: "HTTP Error 503:
+        # Service Unavailable" is YouTube's fault, not the playlist's.
+        if proc.returncode != 0 and (
+            _is_server_error(proc.stderr) or not _is_about_the_playlist(proc.stderr)
+        ):
             last = proc.stderr.strip().splitlines()
             raise FetchFailed(
                 "could not list the playlist: "

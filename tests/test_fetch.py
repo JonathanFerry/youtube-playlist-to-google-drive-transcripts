@@ -56,6 +56,10 @@ class Captions(unittest.TestCase):
             "ERROR: <urlopen error [Errno 8] nodename nor servname provided>": fetch.FetchFailed,
             "ERROR: connection timed out": fetch.FetchFailed,
             "": fetch.FetchFailed,
+            # YouTube's soft block for a throttled session, not a fact about the video.
+            "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later.": fetch.RateLimited,
+            "ERROR: [youtube] x: Video unavailable. This content isn\u2019t available, try again later.": fetch.RateLimited,
+            "ERROR: unable to download video data: HTTP Error 503: Service Unavailable": fetch.FetchFailed,
         }
         for stderr, kind in cases.items():
             with self.subTest(stderr), self.assertRaises(kind):
@@ -145,6 +149,43 @@ def test_empty_listing_is_classified_by_its_cause():
     assert isinstance(missing, fetch.Unavailable)
     assert "Check the URL" in str(missing)
     assert isinstance(_listing("", code=0), fetch.Unavailable)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "ERROR: [youtube:tab] PLx: Unable to download API page: HTTP Error 503: Service Unavailable",
+        "ERROR: [youtube:tab] PLx: Unable to download webpage: HTTP Error 500: Internal Server Error",
+        "ERROR: [youtube:tab] PLx: Unable to download webpage: HTTP Error 502: Bad Gateway",
+        "ERROR: [youtube:tab] PLx: Unable to download webpage: HTTP Error 504: Gateway Timeout",
+        "ERROR: [youtube:tab] PLx: 503 Service Unavailable",
+    ],
+)
+def test_a_youtube_server_error_is_not_about_the_playlist(stderr):
+    # "Service Unavailable" must not read as "this playlist is unavailable".
+    failed = _listing(stderr)
+    assert isinstance(failed, fetch.FetchFailed)
+    assert "could not list the playlist" in str(failed)
+
+
+def test_a_soft_block_on_the_playlist_is_throttling():
+    blocked = _listing("ERROR: [youtube:tab] PLx: This content isn't available, try again later.")
+    assert isinstance(blocked, fetch.RateLimited)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "ERROR: [youtube:tab] PLx: The playlist does not exist.",
+        "ERROR: [youtube:tab] PLx: This playlist is private",
+        "ERROR: [youtube:tab] PLx: The playlist is unavailable",
+        "ERROR: Unsupported URL: https://example.com/",
+        # A playlist message that happens to contain a number.
+        "ERROR: [youtube:tab] PL503x: The playlist does not exist.",
+    ],
+)
+def test_a_playlist_that_cannot_be_used_is_still_unavailable(stderr):
+    assert isinstance(_listing(stderr), fetch.Unavailable)
 
 
 FAKE_YTDLP = """#!/bin/sh
