@@ -701,6 +701,12 @@ def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult, dry
                     )
                 result.renamed.append((e.title, wanted))
                 e.title = wanted
+            except QuotaExhausted as exc:
+                # As in the upload loop: every further rename would only
+                # retry against the same exhausted quota.
+                result.stopped_early = str(exc)
+                log.warning(f"  STOPPING renames: {exc}")
+                return
             except Exception as exc:
                 result.rename_failures.append(video.video_id)
                 log.warning(f"  rename failed for {video.video_id}: {exc}")

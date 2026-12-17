@@ -19,7 +19,7 @@ from tests.support import (
     txt,
 )
 from yt2drive import sync as run
-from yt2drive.pipeline import config, drive, fetch
+from yt2drive.pipeline import config, drive, fetch, resilience
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
@@ -629,6 +629,43 @@ class FailurePaths(SyncFixture):
         self.assertEqual(self.row()["title"], "Interview")
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
         self.assertEqual(self.row()["title"], "Interview, renamed")
+
+    def test_exhausted_quota_during_renames_stops_the_run(self):
+        ids = [A, B, "c1234567890"]
+        self.videos[:] = [fetch.Video(vid, f"Video {n}") for n, vid in enumerate(ids)]
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[:] = [fetch.Video(vid, f"Renamed {n}") for n, vid in enumerate(ids)]
+        with patch.object(
+            run.drive_mod, "rename", side_effect=run.QuotaExhausted("rate limited")
+        ) as rename:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        # One rename meets the quota; the others are not tried.
+        self.assertEqual(rename.call_count, 1)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(result.rename_failures, [])
+        self.assertIn("STOPPING renames: rate limited", self.out.getvalue())
+        self.assertIn("RUN STOPPED EARLY", self.out.getvalue())
+        # The manifest is saved and keeps the old titles, so the next run renames.
+        self.assertEqual(self.row(A)["title"], "Video 0")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.row(A)["title"], "Renamed 0")
+
+    def test_exhausted_rate_limit_from_drive_during_renames_stops_the_run(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        calls = []
+
+        def limited():
+            calls.append(1)
+            raise FakeHttpError(403, "slow down", "userRateLimitExceeded")
+
+        # Through the real retry code: retried, then QuotaExhausted.
+        with patch.object(
+            run.drive_mod, "download_text", side_effect=lambda *a: drive_mod.with_retry(limited)
+        ):
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(len(calls), resilience.MAX_ATTEMPTS)
 
     def test_a_placeholder_title_never_renames_a_file(self):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
