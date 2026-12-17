@@ -391,6 +391,95 @@ class FailurePaths(SyncFixture):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
 
+    def test_a_file_deleted_in_drive_is_uploaded_again(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        first = self.row()["drive_file_id"]
+        self.drive.store[first]["trashed"] = True
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertIn("no longer in Drive", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 2)
+        self.assertNotEqual(self.row()["drive_file_id"], first)
+        self.assertEqual(self.row()["status"], mf.COMPLETED)
+
+    def test_more_than_ten_missing_files_are_summarised(self):
+        ids = [f"{n:011d}" for n in range(12)]
+        m = mf.Manifest(self.root / "m.json", "F")
+        for vid in ids:
+            m.record(mf.Entry(vid, mf.COMPLETED, "Gone", "gone-" + vid))
+        m.save()
+        self.videos[:] = [fetch.Video(vid, "Gone") for vid in ids]
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertIn("12 manifest entries point at documents", self.out.getvalue())
+        self.assertIn("... and 2 more", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 12)
+
+    def test_throttled_captions_back_off_then_succeed(self):
+        with (
+            patch.object(
+                run.fetch,
+                "captions",
+                side_effect=[fetch.RateLimited("429"), fetch.RateLimited("429"), VTT],
+            ) as captions,
+            patch.object(run.time, "sleep") as sleep,
+        ):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(captions.call_count, 3)
+        delays = [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual(len(delays), 2)
+        self.assertGreaterEqual(delays[0], run.CAPTION_BASE_DELAY)
+        self.assertGreaterEqual(delays[1], 2 * run.CAPTION_BASE_DELAY)
+        self.assertIn("throttled by YouTube", self.out.getvalue())
+        self.assertIn("pacing: 2.2x slower (2 throttles this run)", self.out.getvalue())
+
+    def test_a_sustained_throttle_trips_the_breaker_and_stops_early(self):
+        self.videos[:] = [fetch.Video(f"{n:011d}", f"Video {n}") for n in range(7)]
+        with patch.object(run.fetch, "captions", side_effect=fetch.RateLimited("429")) as captions:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(captions.call_count, 5 * run.CAPTION_ATTEMPTS)
+        self.assertEqual(len(result.failed), 5)
+        self.assertIn("RUN STOPPED EARLY", self.out.getvalue())
+        self.assertIn("Reached 5 of 7.", self.out.getvalue())
+        rows = json.loads((self.root / "m.json").read_text())["entries"]
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(all(r["status"] == mf.FAILED for r in rows.values()))
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_exhausted_quota_stops_before_the_next_video(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        with patch.object(
+            run.drive_mod, "upload_document", side_effect=run.QuotaExhausted("quota")
+        ) as upload:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(upload.call_count, 1)
+        self.assertIn("STOPPING: quota", self.out.getvalue())
+        self.assertIn("Reached 0 of 2.", self.out.getvalue())
+
+    def test_a_failed_checkpoint_save_stops_the_run(self):
+        with patch.object(mf.Manifest, "save", side_effect=mf.ManifestSaveError("disk full")):
+            result = run.sync(self.args, self.cfg("gdoc"), False)
+        self.assertEqual(result.exit_code, run.EXIT_UNSAVED)
+        self.assertIn("MANIFEST NOT SAVED", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 1)
+
+    def test_a_failed_rename_is_retried_next_run(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        with patch.object(run.drive_mod, "rename", side_effect=RuntimeError("500")):
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual((result.exit_code, result.rename_failures), (run.EXIT_PARTIAL, [A]))
+        self.assertIn("Renamed     : 0 (1 failed)", self.out.getvalue())
+        self.assertEqual(self.row()["title"], "Interview")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.row()["title"], "Interview, renamed")
+
+    def test_a_placeholder_title_never_renames_a_file(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "[Private video]")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
+
 
 class Limit(SyncFixture):
     """--limit reaches new videos even behind ones that have nothing to fetch."""
