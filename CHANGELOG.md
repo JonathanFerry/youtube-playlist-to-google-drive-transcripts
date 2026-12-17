@@ -37,6 +37,9 @@ All notable changes to this project. Versions follow
   back (by `bootstrap`, `rename-to-titles` and adoption).
 - `rename-to-titles` names a file exactly as `sync` does; it no longer
   turns `/` in a title into `-`.
+- Log lines with non-ASCII titles are no longer dropped when output is
+  ASCII with `PYTHONUTF8=0`; characters the output cannot hold are
+  replaced.
 - Saving the manifest works on Windows. It fsynced a read-only handle,
   which Windows refuses, so every run stopped after one video.
 - Video titles from yt-dlp are read as UTF-8 whatever the locale. On

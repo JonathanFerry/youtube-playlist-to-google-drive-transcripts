@@ -15,6 +15,8 @@ import os
 import sys
 
 LOGGER_NAME = "yt2drive"
+# Error handlers that never raise on a character the stream cannot encode.
+REPLACING = ("replace", "backslashreplace", "namereplace", "xmlcharrefreplace", "ignore")
 
 
 class _StdoutHandler(logging.Handler):
@@ -22,7 +24,14 @@ class _StdoutHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            sys.stdout.write(self.format(record) + "\n")
+            line = self.format(record) + "\n"
+            try:
+                sys.stdout.write(line)
+            except UnicodeEncodeError:
+                # A stream swapped in after utf8_output ran, that still
+                # cannot hold the title: write what it can.
+                encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+                sys.stdout.write(line.encode(encoding, "replace").decode(encoding))
             sys.stdout.flush()
         except Exception:
             self.handleError(record)
@@ -39,7 +48,8 @@ def utf8_output(streams=None, windows: bool = os.name == "nt") -> None:
     the like), which cannot hold most video titles, so there redirected
     output is switched to UTF-8; the console is UTF-8 already. Elsewhere
     a stream that is not UTF-8 keeps its encoding and only replaces what
-    it cannot write, instead of failing. UTF-8 streams are left alone.
+    it cannot write, instead of failing (whether it was strict or used
+    surrogateescape). UTF-8 streams are left alone.
     """
     for stream in streams or (sys.stdout, sys.stderr):
         encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
@@ -48,7 +58,10 @@ def utf8_output(streams=None, windows: bool = os.name == "nt") -> None:
         try:
             if windows:
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            elif stream.errors == "strict":
+            elif stream.errors not in REPLACING:
+                # strict raises on a character the encoding lacks, and so
+                # does surrogateescape (stdout's default when PYTHONUTF8=0
+                # under the C or POSIX locale) on any real non-ASCII text.
                 stream.reconfigure(errors="replace")
         except (ValueError, OSError):
             pass
