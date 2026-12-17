@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
+import pytest
 from google.auth.exceptions import RefreshError, TransportError
 
 from tests.fakes import FakeHttpError
@@ -262,3 +263,24 @@ class RefreshFailures(unittest.TestCase):
             self.assertFalse(auth.can_prompt())
         with patch.object(auth.sys, "stdin", None), patch.object(auth.sys, "stdout", tty):
             self.assertFalse(auth.can_prompt())
+
+
+@pytest.mark.parametrize("text", ['{"token": "x", ', '{"token": "x"}', "\udcff"])
+def test_an_unreadable_token_says_to_delete_it(text, tmp_path, monkeypatch):
+    token = tmp_path / "token.json"
+    token.write_text(text, encoding="utf-8", errors="surrogateescape")
+    (tmp_path / "credentials.json").write_text("{}")
+    monkeypatch.setattr(auth, "_TOKEN_PATH", token)
+    monkeypatch.setattr(auth, "CREDENTIALS_PATH", tmp_path / "credentials.json")
+    monkeypatch.setattr(auth, "_profile", "default")
+    monkeypatch.setattr(auth, "can_prompt", lambda: True)
+    flow = MagicMock()
+    monkeypatch.setattr(auth.InstalledAppFlow, "from_client_secrets_file", flow)
+    with pytest.raises(SystemExit) as stop:
+        auth.get_credentials()
+    message = str(stop.value.code)
+    assert "The saved Google token for profile 'default' cannot be read" in message
+    assert str(token) in message
+    assert "Delete that file" in message
+    assert "check-auth" in message
+    flow.assert_not_called()  # no sign-in over a token that may be fine once restored

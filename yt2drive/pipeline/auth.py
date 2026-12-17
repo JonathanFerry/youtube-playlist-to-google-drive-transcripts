@@ -228,7 +228,16 @@ def get_credentials() -> Credentials:
     if tp.exists():
         # Scopes come from the token file itself, so a token granted an
         # earlier scope set refreshes exactly as it was granted.
-        creds = Credentials.from_authorized_user_file(str(tp))
+        try:
+            creds = Credentials.from_authorized_user_file(str(tp))
+        except ValueError as exc:  # not JSON, not UTF-8, or fields missing
+            raise SystemExit(
+                f"The saved Google token for profile '{active_profile()}' cannot be read: "
+                f"{exc}\n  {tp}\n"
+                "Delete that file, then sign in again from a terminal: `yt2drive check-auth` "
+                "(`python -m tools.check_auth` in a code checkout) for the configured "
+                "profile, or a `yt2drive sync` run for another."
+            ) from None
 
     if creds and creds.valid:
         return creds
