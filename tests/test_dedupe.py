@@ -36,7 +36,7 @@ class Cleanup(Base):
         self.drive.add("Interview.txt", txt("Interview", A))
         mpath = self.manifest([(A, d1)])
         rc = self.run_dedupe(mpath, "--apply", "--account-email", "Other@Example.com")
-        self.assertEqual(rc, 2)
+        self.assertEqual(rc, 1)  # refused: 1, never 2 ("try again later")
         self.assertIn("signed in as tester@example.com", self.out.getvalue())
         self.assertEqual(self.drive.trashed, [])
         # The right account, given or from config.toml, is let through.
@@ -52,9 +52,9 @@ class Cleanup(Base):
         (self.root / "config.toml").write_text(
             '[auth]\naccount = "home"\nemail = "someone@example.com"\n', encoding="utf-8"
         )
-        self.assertEqual(self.run_dedupe(mpath, "--apply"), 2)
+        self.assertEqual(self.run_dedupe(mpath, "--apply"), 1)
         auth._profile = None
-        self.assertEqual(self.run_dedupe(mpath, "--apply", "--account", "home"), 2)
+        self.assertEqual(self.run_dedupe(mpath, "--apply", "--account", "home"), 1)
         auth._profile = None
         # Another profile does not inherit the configured email.
         self.assertEqual(self.run_dedupe(mpath, "--apply", "--account", "work"), 0)
@@ -104,7 +104,7 @@ class Cleanup(Base):
         self.assertEqual(self.drive.trashed, [])
 
     def test_missing_manifest_refuses(self):
-        self.assertEqual(self.run_dedupe(self.root / "none.json", "--apply"), 2)
+        self.assertEqual(self.run_dedupe(self.root / "none.json", "--apply"), 1)
 
     def test_file_changed_after_preview_is_skipped(self):
         d1 = self.drive.add("Interview.txt", txt("Interview", A))

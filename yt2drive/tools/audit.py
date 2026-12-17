@@ -37,6 +37,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import EXIT_OK
 from yt2drive.pipeline.manifest import NOT_A_MANIFEST, ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
@@ -285,7 +286,7 @@ def main() -> int:
         print(f"wrote {args.output} ({len(text.splitlines())} lines)")
     else:
         print(text)
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":

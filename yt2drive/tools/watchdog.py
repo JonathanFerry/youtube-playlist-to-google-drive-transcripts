@@ -39,6 +39,7 @@ from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import EXIT_INTERRUPTED, EXIT_START
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.tools import status
 from yt2drive.tools.status import ANY_SUPERVISOR, QUEUE_WORKER, WORKER, can_list_processes
@@ -128,7 +129,7 @@ def main() -> int:
     args = ap.parse_args()
     if not can_list_processes():
         print(PGREP_MISSING)
-        return 1
+        return EXIT_START
 
     print(
         f"watchdog started {datetime.now():%H:%M:%S} — checking every "
@@ -203,7 +204,7 @@ def main() -> int:
     except KeyboardInterrupt:
         # 130, as for any command stopped with Ctrl-C.
         print("\nwatchdog stopped (runs are unaffected)")
-        return plog.EXIT_INTERRUPTED
+        return EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

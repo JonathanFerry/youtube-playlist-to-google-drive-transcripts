@@ -367,7 +367,7 @@ def _main() -> int:
     jobs = load_jobs()
     if not jobs:
         log.info("No jobs in jobs.toml")
-        return 1
+        return EXIT_START
     check_accounts(jobs, base)
 
     log.info(f"{len(jobs)} jobs queued:\n")
@@ -380,7 +380,7 @@ def _main() -> int:
 
     if not args.apply:
         log.info("\nDry run. Re-run with --apply to start.")
-        return 0
+        return EXIT_OK
 
     if args.wait_for_pid:
         log.info(f"\nWaiting for pid {args.wait_for_pid} to finish...")

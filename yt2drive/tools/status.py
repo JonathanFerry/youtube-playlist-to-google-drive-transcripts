@@ -39,6 +39,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import EXIT_INTERRUPTED, EXIT_OK
 from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 
@@ -317,7 +318,7 @@ def main() -> int:
 
     if not args.watch:
         snapshot()
-        return 0
+        return EXIT_OK
 
     try:
         while True:
@@ -328,7 +329,7 @@ def main() -> int:
     except KeyboardInterrupt:
         # 130, as for any command stopped with Ctrl-C.
         print("\nstopped watching (runs are unaffected)")
-        return plog.EXIT_INTERRUPTED
+        return EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

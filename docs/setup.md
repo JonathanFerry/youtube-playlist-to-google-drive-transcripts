@@ -149,7 +149,7 @@ Give each account a profile name (`[auth] account`) and its email
 (`[auth] email`). A run, and every tool that changes Drive (`dedupe`,
 `rename-to-titles`, `normalize-typography`, `convert-to-markdown`), then
 refuses to start if the saved token belongs to a different account (exit
-2 for the tools). Each profile keeps its own token, so switching is a
+1, a set-up problem, for the run and the tools alike). Each profile keeps its own token, so switching is a
 config change and switching back does not prompt again.
 
 ## Files kept out of git

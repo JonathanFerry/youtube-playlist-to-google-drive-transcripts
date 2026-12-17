@@ -18,10 +18,12 @@ else in the folder, such as your own notes, is left alone.
 
 Exit status:
   0    done
-  1    a bad command line, a file could not be renamed, or the folder is
-       read-only
-  2    refused to start: the token belongs to another account
+  1    could not start: a bad command line, the token belongs to another
+       account, or the folder is read-only
+  2    the Google token could not be refreshed because of the network;
+       nothing was changed; try again later
   3    another run holds the folder
+  4    finished, but a file could not be renamed; run again to retry
   130  interrupted (Ctrl-C)
 """
 
@@ -36,6 +38,7 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
+from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.resilience import with_retry
 
@@ -128,7 +131,7 @@ def _rename_all(args) -> int:
     refusal = auth.refuse_wrong_account(drive, args.account, args.account_email)
     if refusal:
         print(refusal)
-        return 2
+        return EXIT_START
 
     meta = with_retry(
         lambda: (
@@ -150,7 +153,7 @@ def _rename_all(args) -> int:
         print("\n  This account cannot modify that folder. Either grant it")
         print("  editor access, or set auth.account in config.toml to a")
         print("  profile for an account that has it.")
-        return 1
+        return EXIT_START
 
     files = list_docs(drive, args.folder_id, with_created=True)
     print(f"  files       : {len(files)}\n")
@@ -194,11 +197,11 @@ def _rename_all(args) -> int:
 
     if not args.apply:
         print("\nDry run — nothing renamed. Re-run with --apply.")
-        return 0
+        return EXIT_OK
 
     if not changes:
         print("\n  nothing to do")
-        return 0
+        return EXIT_OK
 
     print()
     delay = 60.0 / max(args.rate, 1)
@@ -217,7 +220,7 @@ def _rename_all(args) -> int:
     print(f"  failed  : {len(failed)}")
     for old, why in failed[:10]:
         print(f"    - {old[:50]} ({why})")
-    return 1 if failed else 0
+    return EXIT_PARTIAL if failed else EXIT_OK
 
 
 if __name__ == "__main__":

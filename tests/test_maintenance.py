@@ -111,7 +111,7 @@ class Maintenance(Base):
         out = self.root / "out"
         out.mkdir()
         (out / "Interview.txt").write_text("my own notes", encoding="utf-8")
-        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 4)
         self.assertEqual((out / "Interview.txt").read_text(encoding="utf-8"), "my own notes")
         self.assertEqual([p.name for p in out.iterdir()], ["Interview.txt"])
 
@@ -120,7 +120,7 @@ class Maintenance(Base):
         m = self.manifest([(A, a)])
         out = self.root / "out"
         with patch.object(export.os, "replace", side_effect=OSError("disk full")):
-            self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 1)
+            self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 4)
         self.assertEqual(list(out.iterdir()), [])
 
     def test_typography_touches_docs_only(self):
@@ -261,7 +261,7 @@ class Maintenance(Base):
                 (convert_to_markdown, ["--apply"]),
             ):
                 with self.subTest(mod.__name__):
-                    self.assertEqual(self.cli(mod, *args), 2)
+                    self.assertEqual(self.cli(mod, *args), 1)  # refused: 1, never 2
                     self.assertIn("expects a@example.com", self.out.getvalue())
             self.assertEqual(sorted(f["name"] for f in self.drive.live()), names)
             self.assertEqual(self.docs.batches, [])
@@ -376,7 +376,7 @@ class Maintenance(Base):
             patch.object(convert_to_markdown.time, "sleep"),
         ):
             rc = self.cli(convert_to_markdown, "--apply")
-        self.assertEqual(rc, 1)  # two files need a person
+        self.assertEqual(rc, 4)  # two files need a person
         self.assertEqual(
             sorted(f["name"] for f in self.drive.live(FID)), ["Extra.txt", "One.md", "Stray.txt"]
         )
@@ -473,7 +473,7 @@ class Maintenance(Base):
                 self.out.truncate()
                 # convert-to-markdown skips the job and says why.
                 with patch.object(config, "load", return_value=cfg):
-                    self.assertEqual(self.cli(convert_to_markdown), 1)
+                    self.assertEqual(self.cli(convert_to_markdown), 4)
                 self.assertIn("manifest: SKIPPED — Manifest", self.out.getvalue())
                 self.assertIn("is unreadable", self.out.getvalue())
                 # export and dedupe stop with one line.

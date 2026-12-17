@@ -108,13 +108,29 @@ a typo for ever.
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
 | 130 | Interrupted with Ctrl-C; the jobs after the interrupted one were not started. |
 
+The other commands use the same numbers for the same meanings, so a
+script can treat every `yt2drive` command alike: 2 never means anything
+but "try again later".
+
+| Code | Meaning for the tools |
+|---|---|
+| 0 | Done. |
+| 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), or `watchdog` without `pgrep`. |
+| 2 | The Google token could not be refreshed because of the network; nothing was changed. Try again later. (`check-auth` also reports it this way.) |
+| 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`). |
+| 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash or converted. They are listed; running again retries them. |
+| 5 | `bootstrap --apply` could not save the manifest. |
+| 130 | Interrupted with Ctrl-C. |
+
+`dedupe-all` stops at the first folder whose `dedupe` does not exit 0 and
+exits with that code. Each command's `--help` ends with its own list.
+
 Ctrl-C exits 130 with a one-line message, not a traceback, from every
 command (all 13 `yt2drive` commands) however it is started:
 `yt2drive <command>`, `python -m yt2drive <command>`, `python -m
 yt2drive.sync`, `python -m yt2drive.queue` and `python -m
 yt2drive.tools.<tool>`. `status --watch` and
-`watchdog` print their usual "stopped" line first. `yt2drive sync --help`
-and `yt2drive queue --help` list these codes too.
+`watchdog` print their usual "stopped" line first.
 
 The queue's summary lists each job's outcome, names the jobs that failed
 and why, marks a job stopped by Ctrl-C as interrupted, and names any job
