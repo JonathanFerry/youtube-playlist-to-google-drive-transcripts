@@ -10,6 +10,7 @@ Neither credentials.json nor token.json should ever enter a git repo.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -229,8 +230,12 @@ def get_credentials() -> Credentials:
         # Scopes come from the token file itself, so a token granted an
         # earlier scope set refreshes exactly as it was granted.
         try:
+            # A token that is JSON but not an object ([], null, "x") would
+            # fail inside google-auth with an AttributeError.
+            if not isinstance(json.loads(tp.read_text(encoding="utf-8")), dict):
+                raise ValueError("not a JSON object")
             creds = Credentials.from_authorized_user_file(str(tp))
-        except ValueError as exc:  # not JSON, not UTF-8, or fields missing
+        except ValueError as exc:  # not JSON, not UTF-8, not an object, or fields missing
             raise SystemExit(
                 f"The saved Google token for profile '{active_profile()}' cannot be read: "
                 f"{exc}\n  {tp}\n"

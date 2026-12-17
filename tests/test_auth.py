@@ -265,7 +265,9 @@ class RefreshFailures(unittest.TestCase):
             self.assertFalse(auth.can_prompt())
 
 
-@pytest.mark.parametrize("text", ['{"token": "x", ', '{"token": "x"}', "\udcff"])
+@pytest.mark.parametrize(
+    "text", ['{"token": "x", ', '{"token": "x"}', "\udcff", "[]", '"x"', "null", "1", ""]
+)
 def test_an_unreadable_token_says_to_delete_it(text, tmp_path, monkeypatch):
     token = tmp_path / "token.json"
     token.write_text(text, encoding="utf-8", errors="surrogateescape")
