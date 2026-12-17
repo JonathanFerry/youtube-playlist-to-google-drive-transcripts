@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import os
+
 import pytest
 
 from yt2drive.pipeline import manifest as mf
@@ -42,6 +45,7 @@ def test_unreadable_manifest_stops_with_its_path(tmp_path, monkeypatch, text):
     assert "x.json is unreadable" in str(stop.value.code)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
 def test_new_state_directory_is_private(tmp_path, monkeypatch):
     import os
     import stat
@@ -54,3 +58,76 @@ def test_new_state_directory_is_private(tmp_path, monkeypatch):
     finally:
         os.umask(old)
     assert stat.S_IMODE(state.stat().st_mode) == 0o700
+
+
+def test_save_fsyncs_a_writable_handle(tmp_path, monkeypatch):
+    # Windows flushes with FlushFileBuffers, which needs a writable handle:
+    # os.fsync on a read-only descriptor fails there with EBADF.
+    real_fsync = os.fsync
+
+    def windows_fsync(fd):
+        if _read_only(fd):
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        return real_fsync(fd)
+
+    monkeypatch.setattr(mf.os, "fsync", windows_fsync)
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    m = mf.Manifest(tmp_path / "x.json", "F")
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED, title="Café – 日本"))
+    m.save()
+    again = mf.Manifest.load_or_new("F", "x.json")
+    assert again.get("v").title == "Café – 日本"
+    assert not list(tmp_path.glob(".x.json.*.tmp"))
+    # The same bytes on every platform: no "\r\n" on Windows.
+    assert b"\r\n" not in (tmp_path / "x.json").read_bytes()
+
+
+def _read_only(fd: int) -> bool:
+    try:
+        os.write(fd, b"")
+    except OSError:
+        return True
+    return False
+
+
+def test_failed_save_keeps_the_old_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    m = mf.Manifest(tmp_path / "x.json", "F")
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.save()
+    before = (tmp_path / "x.json").read_bytes()
+
+    def broken_fsync(fd):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(mf.os, "fsync", broken_fsync)
+    m.record(mf.Entry(video_id="w", status=mf.COMPLETED))
+    with pytest.raises(mf.ManifestSaveError):
+        m.save()
+    assert (tmp_path / "x.json").read_bytes() == before
+    assert not list(tmp_path.glob(".x.json.*.tmp"))
+
+
+def test_save_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
+    # Windows cannot replace a file that another process has open.
+    real_replace = os.replace
+    busy = [PermissionError(13, "Access is denied")] * 2
+
+    def replace(src, dst):
+        if busy:
+            raise busy.pop()
+        real_replace(src, dst)
+
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(mf, "REPLACE_ATTEMPTS", 5)
+    monkeypatch.setattr(mf, "REPLACE_PAUSE", 0)
+    monkeypatch.setattr(mf.os, "replace", replace)
+    m = mf.Manifest(tmp_path / "x.json", "F")
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.save()
+    assert mf.Manifest.load_or_new("F", "x.json").is_done("v")
+
+    busy[:] = [PermissionError(13, "Access is denied")] * 5
+    with pytest.raises(mf.ManifestSaveError):
+        m.save()
+    assert not list(tmp_path.glob(".x.json.*.tmp"))

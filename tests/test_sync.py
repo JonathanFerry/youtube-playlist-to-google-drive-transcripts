@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import errno
 import json
-from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -296,7 +296,8 @@ class SyncWithMockedDrive(MockedServices):
         self.assertNotEqual(rc, 0, self.log.getvalue())
 
     def test_save_error_is_not_success(self):
-        with patch.object(Path, "write_text", side_effect=OSError("mock disk full")):
+        full = OSError(errno.ENOSPC, "mock disk full")
+        with patch.object(mf.os, "fsync", side_effect=full):
             try:
                 rc = run._run(self.args, self.cfg, False)
             except OSError:
