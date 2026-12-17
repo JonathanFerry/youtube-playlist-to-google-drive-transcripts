@@ -3,6 +3,117 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-17
+
+### Exit codes
+What a script reading the exit status sees differently from 1.2.0.
+
+`yt2drive sync`:
+- **2** now also covers a rate limit or quota that outlasts the upload
+  retries. Before, the video was recorded as failed and the run went on
+  to the next one, usually ending with exit 4.
+- **3** now also covers a manifest file that another run is using, even
+  for another folder. Before, both runs went ahead (exit 0) and the one
+  that saved last dropped the other's records.
+- **1** for a `config.toml` that is not UTF-8 (or UTF-16), cannot be
+  read, is a directory, names a table or key the tool does not use, or
+  still holds the example's placeholders. Before, an unknown key was
+  ignored (exit 0, with the default in its place), a bad encoding or a
+  directory ended in a traceback, and the example's placeholders were
+  sent to Google (exit 6 after signing in).
+- **4 instead of 2** when the only failures are videos that fail exactly
+  as they did on the last run. Those no longer count toward the circuit
+  breaker, so the run reaches every other video and ends "partial".
+
+`yt2drive queue`, `dedupe-all`, `convert-to-markdown`: **1** for the same
+`config.toml` problems, and for a `jobs.toml` with an unknown key or
+table or a placeholder left in.
+
+`yt2drive bootstrap`: **3 (new)** when another run is using the manifest.
+
+`yt2drive export`: **1** with one line for a manifest that is not valid
+JSON, instead of a traceback.
+
+### Fixed
+- **New videos are always reached.** A run now takes new videos first,
+  then ones that failed before, then ones found to have no captions or
+  to be unavailable, with or without `--limit`. A video that fails with
+  the same error as on the last run is logged and recorded but not
+  counted by the circuit breaker, so a handful of permanently failing
+  videos can no longer stop every run before it gets to the new ones.
+  Throttling ("rate limited", YouTube's "try again later") always
+  counts, so the breaker still stops a run quickly while YouTube is
+  throttling it.
+- A rate limit or quota that outlasts the upload retries stops the run
+  with exit 2, as it already did during renames, instead of failing each
+  remaining video in turn.
+- A run that has stopped (circuit breaker, quota, Ctrl-C) no longer goes
+  on to the rename step.
+- Two first runs into different folders that share a manifest name no
+  longer lose records: each run also locks its manifest file, and the
+  second is refused with exit 3.
+- `rename-to-titles` renames only files with a whole transcript header
+  (title, a well-formed video ID and the delimiter line or front
+  matter). A notes file with a `Title:` line is left alone.
+- `export` writes each video once. Re-running after a second video with
+  the same title has joined no longer writes the first video again under
+  its new, ID-suffixed name; a video already in the folder under any
+  name is skipped. Titles that differ only in case (including Unicode
+  case, such as "ΟΔΟΣ" and "οδοσ") are treated as shared, as macOS and
+  Windows treat them as one file name.
+- `config.toml` is read as bytes and checked: a UTF-8 or UTF-16
+  byte-order mark is accepted (the UTF-16 that Windows PowerShell 5.1
+  writes with `>`), and any other encoding, an unreadable file or a
+  directory stops with one line naming it. An unknown table or key
+  (`[behavior]`, `file_fromat`) is refused with the nearest real name,
+  as `jobs.toml` already was. The example's placeholder values are
+  refused before signing in.
+- `watchdog` and `status` no longer report "Supervisor died" for a
+  `sync --apply` run on its own, with no queue behind it.
+- `check-auth` without `credentials.json`, or with an unusable
+  `config.toml`, still lists the checks it could make (yt-dlp, the
+  config) before the failed one, and lists the rest as skipped.
+- A bug while reading the destination folder at the start of a run is
+  raised as the bug it is, instead of being reported as "could not list
+  the Drive folder".
+
+### Changed
+- Every command's `--help` has a one-line description and ends with its
+  exit statuses.
+- `docs/setup.md` gives one install route per system (macOS, Linux,
+  Windows), each ending in a working `yt2drive check-auth`. The
+  `pip install -r requirements.txt` route, which installed the
+  dependencies but not the command, is gone; `requirements.txt` stays,
+  checked by a test against `pyproject.toml`.
+- `docs/usage.md` and the `status` help say which log files `status`
+  reads and how to write one.
+- The exit statuses are defined in one module,
+  `yt2drive.pipeline.exits`.
+- CI installs the built wheel in a clean virtual environment and runs
+  `yt2drive --help` and the demo with it, and the coverage floor is 89%.
+- The test Drive pages its listings, so the code that follows
+  `nextPageToken` is tested.
+
+### Removed
+- The forwarders kept in a checkout for 1.1.0 commands: the top-level
+  `tools/` and `pipeline/` packages, `run.py` and `run_queue.py`. Every
+  command is `yt2drive <command>`, or `python -m yt2drive <command>`
+  from a checkout. Configuration, tokens and manifests are found in the
+  same place as before (see `yt2drive check-auth`).
+
+  | Before | Now |
+  |---|---|
+  | `python run.py [options]` | `python -m yt2drive sync [options]` |
+  | `python -u run_queue.py --apply` | `python -u -m yt2drive queue --apply` |
+  | `python -m tools.check_auth` | `python -m yt2drive check-auth` |
+  | `python -m tools.<tool>` (for example `tools.rename_to_titles`) | `python -m yt2drive <tool with dashes>` (`rename-to-titles`) |
+  | `from pipeline.<module> import ...` | `from yt2drive.pipeline.<module> import ...` |
+  | `from tools.<tool> import ...` | `from yt2drive.tools.<tool> import ...` |
+  | `python -m pytest -q` | unchanged |
+
+  With the package installed (`pip install -e .`), `yt2drive <command>`
+  is the same as the `python -m` form.
+
 ## [1.2.0] - 2026-12-17
 
 ### Exit codes
@@ -333,6 +444,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.2.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/releases/tag/v1.0.0
