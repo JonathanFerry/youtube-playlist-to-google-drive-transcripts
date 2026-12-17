@@ -1,8 +1,10 @@
 """
-lock.py - one writer per destination folder.
+lock.py - one writer per destination folder, and per manifest.
 
 An exclusive per-folder lock held for the whole run, so two writers can
-never duplicate every document in a folder. It is an operating-system
+never duplicate every document in a folder. A run that saves a manifest
+also locks that manifest file, so two runs on different folders that
+were given the same manifest name cannot overwrite each other's records. It is an operating-system
 lock on an open file (flock on macOS and Linux, msvcrt on Windows), which
 the OS grants to one holder and releases when that process exits, so a
 crashed run never blocks the next one. The pid and label written into
@@ -14,6 +16,8 @@ lock cannot coordinate two computers.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -103,7 +107,7 @@ def _release(fd: int) -> None:
 
 
 class AlreadyRunning(Exception):
-    """Another instance holds the lock for this folder."""
+    """Another instance holds the lock for this folder or manifest."""
 
 
 def _lock_path(folder_id: str) -> Path:
@@ -149,20 +153,22 @@ class FolderLock:
         self.path = _lock_path(folder_id)
         self._fd: int | None = None
 
+    def _busy(self, pid: int, held: dict) -> str:
+        return (
+            f"Folder {self.folder_id} is already being written by "
+            f"pid {pid or '?'} (started {held.get('started', '?')}, "
+            f"{held.get('label', 'unknown job')}).\n"
+            f"Two writers on one folder duplicate every document. "
+            f"Wait for it to finish, or stop it first."
+        )
+
     def __enter__(self) -> "FolderLock":
         while True:
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT | _O_BINARY, 0o600)
             if not _try_lock(fd):
                 held = _read_owner(fd)
                 os.close(fd)
-                pid = int(held.get("pid", 0) or 0)
-                raise AlreadyRunning(
-                    f"Folder {self.folder_id} is already being written by "
-                    f"pid {pid or '?'} (started {held.get('started', '?')}, "
-                    f"{held.get('label', 'unknown job')}).\n"
-                    f"Two writers on one folder duplicate every document. "
-                    f"Wait for it to finish, or stop it first."
-                )
+                raise AlreadyRunning(self._busy(int(held.get("pid", 0) or 0), held))
             # The holder we raced may have released and removed the file
             # between our open and our lock. If the path now names another
             # file (or none), our lock guards nothing: start again.
@@ -220,6 +226,36 @@ class FolderLock:
             pass
 
 
+class ManifestLock(FolderLock):
+    """Refuse to start if another process is saving this manifest file.
+
+    The folder lock alone cannot see two first runs on different folders
+    that share a manifest name: each would save its own records over the
+    other's. The lock file is named by a hash of the manifest's path
+    (lowercased, so names that differ only in case share it on every
+    system), in a subdirectory that held_locks does not list, since the
+    same run already shows there under its folder lock.
+    """
+
+    def __init__(self, manifest_path: Path, folder_id: str, label: str = ""):
+        self.folder_id = folder_id
+        self.label = label
+        self.manifest = manifest_path
+        key = os.path.normcase(str(manifest_path.resolve())).lower()
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+        paths.ensure_dir(LOCK_DIR, private=True)
+        self.path = paths.ensure_dir(LOCK_DIR / "manifests", private=True) / f"{digest}.lock"
+        self._fd = None
+
+    def _busy(self, pid: int, held: dict) -> str:
+        return (
+            f"Manifest {self.manifest.name} is already in use by pid {pid or '?'} "
+            f"(started {held.get('started', '?')}, folder {held.get('folder_id', '?')}).\n"
+            f"Two runs saving one manifest lose each other's records. Give each "
+            f"folder its own manifest (--manifest), or wait for that run to finish."
+        )
+
+
 def held_locks(lock_dir: Path | None = None) -> list[dict]:
     """The lock files whose writing process is still running. Read only.
 
@@ -240,11 +276,18 @@ def held_locks(lock_dir: Path | None = None) -> list[dict]:
     return held
 
 
-def run_locked(folder_id: str, label: str, fn) -> int:
-    """Run fn() holding the folder's lock. Returns 3 if another writer has it."""
+def run_locked(folder_id: str, label: str, fn, manifest: Path | None = None) -> int:
+    """Run fn() holding the folder's lock, and the manifest's when given.
+
+    Returns 3 if another writer has either.
+    """
     try:
-        with FolderLock(folder_id, label):
+        with FolderLock(folder_id, label), _manifest_lock(manifest, folder_id, label):
             return fn()
     except AlreadyRunning as exc:
         log.error(f"\nREFUSING TO START\n\n{exc}\n")
         return EXIT_LOCKED
+
+
+def _manifest_lock(manifest: Path | None, folder_id: str, label: str):
+    return ManifestLock(manifest, folder_id, label) if manifest else contextlib.nullcontext()

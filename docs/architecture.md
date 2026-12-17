@@ -175,7 +175,11 @@ the header and the name together, so the two never disagree.
 Every command that changes a folder or its manifest takes an exclusive
 per-folder lock: an OS file lock (`flock` on macOS and Linux, `msvcrt` on
 Windows) that the OS releases when the process exits, so a crashed run
-never blocks the next one. A second run on the same folder exits 3.
+never blocks the next one. A second run on the same folder exits 3. A
+run that saves a manifest (`sync --apply`, `bootstrap --apply`) also
+locks that manifest file, so two runs on different folders given the
+same `--manifest` name cannot overwrite each other's records: the second
+exits 3 too.
 Ctrl-C ends a command with exit 130 and one line, not a traceback; the
 lock is released and any half-written manifest file removed as the
 command unwinds. The queue gives the job it interrupted a few seconds to

@@ -65,7 +65,7 @@ from yt2drive.pipeline.exits import (
     EXIT_UNSAVED,
     EXIT_UNUSABLE,
 )
-from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.lock import AlreadyRunning, FolderLock, ManifestLock
 from yt2drive.pipeline.manifest import (
     COMPLETED,
     FAILED,
@@ -76,6 +76,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_path,
 )
 from yt2drive.pipeline.resilience import (
     API_ERRORS,
@@ -299,7 +300,10 @@ def _main() -> int:
         return _run(args, cfg, dry)
 
     try:
-        with FolderLock(cfg.folder_id, args.manifest):
+        with (
+            FolderLock(cfg.folder_id, args.manifest),
+            ManifestLock(manifest_path(args.manifest), cfg.folder_id, args.manifest),
+        ):
             return _run(args, cfg, dry)
     except AlreadyRunning as exc:
         log.error(f"\nREFUSING TO START\n\n{exc}\n")

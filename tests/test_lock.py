@@ -208,3 +208,49 @@ def test_a_leftover_lock_file_is_not_reported_as_held(tmp_path, monkeypatch):
         f'{{"pid": {int(child.stdout)}, "label": "m.json"}}', encoding="utf-8"
     )
     assert lock.held_locks() == []
+
+
+class Manifests(unittest.TestCase):
+    """Two runs on different folders may not save the same manifest file."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(lock, "LOCK_DIR", self.tmp / ".locks"))
+
+    def test_a_manifest_in_use_for_another_folder_is_refused(self):
+        with lock.ManifestLock(self.tmp / "shared.json", "FOLDERA0001", "shared.json"):
+            with self.assertRaises(lock.AlreadyRunning) as refused:
+                with lock.ManifestLock(self.tmp / "shared.json", "FOLDERB0001", "shared.json"):
+                    pass
+        self.assertIn("Manifest shared.json is already in use", str(refused.exception))
+        self.assertIn("folder FOLDERA0001", str(refused.exception))
+        # Released: the next run gets it.
+        with lock.ManifestLock(self.tmp / "shared.json", "FOLDERB0001"):
+            pass
+
+    def test_names_that_differ_only_in_case_are_one_manifest(self):
+        with lock.ManifestLock(self.tmp / "Shared.json", "FOLDERA0001"):
+            with self.assertRaises(lock.AlreadyRunning):
+                with lock.ManifestLock(self.tmp / "shared.json", "FOLDERB0001"):
+                    pass
+
+    def test_other_manifests_and_status_are_unaffected(self):
+        with (
+            lock.FolderLock("FOLDERA0001", "a.json"),
+            lock.ManifestLock(self.tmp / "a.json", "FOLDERA0001", "a.json"),
+            lock.ManifestLock(self.tmp / "b.json", "FOLDERB0001", "b.json"),
+        ):
+            # One line per run in status: the folder lock, not the manifest's.
+            self.assertEqual([h["label"] for h in lock.held_locks()], ["a.json"])
+
+    def test_run_locked_takes_the_manifest_too(self):
+        with (
+            redirect_stdout(io.StringIO()),
+            lock.ManifestLock(self.tmp / "m.json", "FOLDERA0001"),
+        ):
+            ran = []
+            rc = lock.run_locked(
+                "FOLDERB0001", "bootstrap", lambda: ran.append(1) or 0, self.tmp / "m.json"
+            )
+        self.assertEqual((rc, ran), (lock.EXIT_LOCKED, []))
+        self.assertEqual(lock.run_locked("FOLDERB0001", "x", lambda: 0, self.tmp / "m.json"), 0)

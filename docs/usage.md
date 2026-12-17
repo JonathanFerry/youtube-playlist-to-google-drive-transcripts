@@ -82,7 +82,7 @@ header, URL, video ID and body agree; anything else is listed for you.
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
 | 1 | Could not start: a bad command line, config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
 | 2 | Stopped early: circuit breaker, quota or a rate limit that ran out while uploading or renaming, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
-| 3 | Another run holds the folder. |
+| 3 | Another run holds the folder, or is saving the same manifest file (for another folder). |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
 | 6 | This playlist, folder or manifest cannot be used: the playlist does not exist, is private, or could not be listed completely; the Drive folder was not found or the account cannot add files to it; or the manifest cannot be read or belongs to another folder. Nothing was changed. |

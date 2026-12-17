@@ -44,6 +44,7 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_path,
 )
 from yt2drive.pipeline.resilience import with_retry
 
@@ -131,7 +132,10 @@ def main() -> int:
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
         return run_locked(
-            folder_id, f"bootstrap {args.manifest}", lambda: _bootstrap(args, cfg, folder_id)
+            folder_id,
+            f"bootstrap {args.manifest}",
+            lambda: _bootstrap(args, cfg, folder_id),
+            manifest=manifest_path(args.manifest),
         )
     return _bootstrap(args, cfg, folder_id)
 

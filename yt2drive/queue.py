@@ -98,7 +98,7 @@ OUTCOMES = {
     EXIT_OK: "ok",
     EXIT_START: "could not start (configuration, sign-in or account check)",
     EXIT_STOPPED: "stopped early (throttling, quota or network)",
-    EXIT_LOCKED: "another run holds its folder",
+    EXIT_LOCKED: "another run holds its folder or manifest",
     EXIT_PARTIAL: "finished with failures",
     EXIT_UNSAVED: "manifest could not be saved",
     EXIT_UNUSABLE: "playlist, folder or manifest cannot be used",

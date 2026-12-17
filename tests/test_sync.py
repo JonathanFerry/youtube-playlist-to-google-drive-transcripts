@@ -414,6 +414,19 @@ class SyncWithMockedDrive(MockedServices):
         self.assertEqual({vid: r["status"] for vid, r in rows.items()}, {A: "completed"})
         self.assertEqual([p.name for p in self.root.glob(".*.tmp")], [])
 
+    def test_a_manifest_another_folder_is_saving_is_refused(self):
+        from yt2drive.pipeline import lock
+
+        with (
+            patch.object(run, "load_config", return_value=self.cfg),
+            lock.ManifestLock(self.mc, "OTHERFOLDER01", "other.json"),
+        ):
+            rc = self.cli(run, "--apply", "--manifest", self.mc)
+        self.assertEqual(rc, run.EXIT_LOCKED)
+        self.assertIn("is already in use", self.log.getvalue())
+        self.assertFalse(self.mc.exists())
+        self.api.create.assert_not_called()
+
     def test_save_error_is_not_success(self):
         full = OSError(errno.ENOSPC, "mock disk full")
         with patch.object(mf.os, "fsync", side_effect=full):
