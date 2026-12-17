@@ -6,6 +6,8 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Changed
+- Windows is supported and tested in CI.
+- `queue --wait-for-pid` works on Windows.
 - The README is shorter and leads with an image of the offline demo.
   Setup, command reference and design notes moved to `docs/setup.md`,
   `docs/usage.md` and `docs/architecture.md`.
@@ -13,6 +15,21 @@ All notable changes to this project. Versions follow
   `examples/render_demo_svg.py`, and a test fails when it goes stale.
 
 ### Fixed
+- Saving the manifest works on Windows. It fsynced a read-only handle,
+  which Windows refuses, so every run stopped after one video.
+- Video titles from yt-dlp are read as UTF-8 whatever the locale. On
+  Windows a non-ASCII title was garbled.
+- `audit -o`, the watchdog's `ALERT.txt` and the other text files are
+  written and read as UTF-8, and output redirected to a file on Windows
+  is UTF-8, so non-ASCII titles no longer crash them.
+- `status` and `watchdog` no longer crash on Windows. Without `pgrep`,
+  `status` says processes are not shown, and `watchdog` stops with a
+  message.
+- A file adopted from an interrupted run (uploaded, but the manifest
+  was not saved) is renamed when its video is renamed, like any other.
+- On Windows, folder lock files are removed after a run, a lock held by
+  a running command can be read by `status`, and a lock left by a
+  finished process is no longer reported as held.
 - Rolling auto-captions are cleaned by their cue layout (the new line of
   each cue) instead of by matching words, so speech the speaker really
   repeats ("no, no", "in Paris, in Paris") is no longer dropped.

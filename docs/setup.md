@@ -16,7 +16,8 @@ needs none of this.
 
 - Python 3.11 or newer (the config loader uses `tomllib`).
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) on `PATH`.
-- macOS or Linux. The Windows lock code exists but is not tested.
+- macOS, Linux or Windows. `status` and `watchdog` need `pgrep` (macOS,
+  Linux) to show running processes.
 
 `yt-dlp` is invoked as a command, not imported, and needs updating far
 more often than anything else here; YouTube changes break it regularly.
