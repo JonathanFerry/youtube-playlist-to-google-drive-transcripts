@@ -9,18 +9,26 @@ zipped XML would only have to be converted back). Markdown files keep
 
 Names come from titles. Two videos can share a title, so every title
 used by more than one video gets its video ID appended, decided up front
-so the names do not depend on the order of the manifest.
+so the names do not depend on the order of the manifest. Titles that
+differ only in case count as shared, since macOS and Windows treat such
+names as one file.
 
-Resumable: a local file that already holds this video's transcript (its
-header names the same video ID) is skipped. A local file with the same
-name but a different video, or none, is never overwritten: it is listed
-as a conflict. Files are written to a temporary name and renamed into
+Resumable: a video whose transcript is already in the folder, under any
+name (its header names the same video ID), is skipped. So a later export,
+after a second video with the same title has joined, does not write the
+first one again under its new name. A local file with the planned name
+but a different video, or none, is never overwritten: it is listed as a
+conflict. Files are written to a temporary name and renamed into
 place, so an interrupted export never leaves a partial file.
 
-Exit status: 0 done, 1 something failed or conflicted.
+    yt2drive export --manifest playlist.json --out ./export
+    yt2drive export --manifest playlist.json --out ./export --apply
 
-    python -m tools.export --manifest playlist.json --out ./export
-    python -m tools.export --manifest playlist.json --out ./export --apply
+Exit status:
+  0    done
+  1    a bad command line, the manifest is missing or unreadable, or a
+       file failed or conflicted with one already there
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -30,6 +38,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -81,13 +90,18 @@ def plan_names(entries: list[dict]) -> dict[str, str]:
     plain = {
         e["video_id"]: safe_filename(e.get("title", ""), e["video_id"], False, "") for e in entries
     }
-    uses = Counter(name.lower() for name in plain.values())
+    uses = Counter(same_file_key(name) for name in plain.values())
     return {
         e["video_id"]: safe_filename(
-            e.get("title", ""), e["video_id"], uses[plain[e["video_id"]].lower()] > 1, ""
+            e.get("title", ""), e["video_id"], uses[same_file_key(plain[e["video_id"]])] > 1, ""
         )
         for e in entries
     }
+
+
+def same_file_key(name: str) -> str:
+    """name as a case- and normalisation-insensitive filesystem compares it."""
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def export_one(drive, file_id: str) -> tuple[str, str]:
@@ -104,10 +118,26 @@ def export_one(drive, file_id: str) -> tuple[str, str]:
 
 
 def local_video_id(path: Path) -> str:
+    """The video ID in a local transcript's header, or "" for any other file."""
     try:
-        return fmt.parse_header(path.read_text(encoding="utf-8")).get("Video ID", "")
-    except (OSError, UnicodeDecodeError):
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4096)  # far more than any header
+    except OSError:
         return ""
+    return fmt.transcript_header(head).get("Video ID", "")
+
+
+def exported(out_dir: Path) -> dict[str, Path]:
+    """video ID -> the file in out_dir that already holds its transcript."""
+    found: dict[str, Path] = {}
+    if not out_dir.is_dir():
+        return found
+    for path in sorted(out_dir.iterdir()):
+        if path.suffix in (".txt", ".md") and path.is_file():
+            vid = local_video_id(path)
+            if vid:
+                found.setdefault(vid, path)
+    return found
 
 
 def write_atomically(target: Path, text: str) -> None:
@@ -122,7 +152,7 @@ def write_atomically(target: Path, text: str) -> None:
 
 @plog.handles_ctrl_c("yt2drive export")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
+    ap = args_mod.command_parser("Copy transcripts from Drive to a local folder.", __doc__)
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")
@@ -134,7 +164,13 @@ def main() -> int:
         print(f"missing manifest: {manifest_path}")
         return 1
 
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError) as exc:
+        print(f"manifest {manifest_path} is unreadable: {exc}")
+        return 1
     done = [
         e
         for e in data.get("entries", {}).values()
@@ -164,14 +200,15 @@ def main() -> int:
     delay = 60.0 / max(args.rate, 1)
 
     written, skipped, failed = 0, 0, []
+    already = exported(out_dir)
 
     for i, entry in enumerate(done, 1):
         vid = entry["video_id"]
         stem = names[vid]
 
-        # Resume: a file already holding this video's transcript is kept.
-        existing = [out_dir / f"{stem}{ext}" for ext in (".txt", ".md")]
-        if any(p.exists() and local_video_id(p) == vid for p in existing):
+        # Resume: a file already holding this video's transcript is kept,
+        # whatever it is called.
+        if vid in already:
             skipped += 1
             continue
 

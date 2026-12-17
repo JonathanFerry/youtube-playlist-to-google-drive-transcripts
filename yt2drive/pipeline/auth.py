@@ -14,7 +14,6 @@ import json
 import os
 import sys
 import time
-import tomllib
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError, TransportError
@@ -26,6 +25,7 @@ from googleapiclient.discovery import build
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
+from yt2drive.pipeline.exits import EXIT_START, EXIT_STOPPED
 from yt2drive.pipeline.resilience import is_network_error, with_retry
 
 log = plog.get("auth")
@@ -52,8 +52,9 @@ _profile: str | None = None
 def _auth_config() -> dict:
     """The [auth] table of config.toml, or {} when there is no config.toml.
 
-    Read directly rather than through pipeline.config, because tools that
-    never call config.load() must still act as the configured account.
+    Read here rather than through config.load(), because tools that never
+    load the whole configuration must still act as the configured account.
+    The file is read and its keys checked as config.load() does.
     """
     path = BASE_DIR / "config.toml"
     if not path.exists():
@@ -61,15 +62,9 @@ def _auth_config() -> dict:
     # A config file that exists but cannot be read is an error, not an
     # absent setting: falling back to "default" would pick a different
     # account's token without saying so.
-    try:
-        with path.open("rb") as fh:
-            raw = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as exc:
-        raise SystemExit(f"config.toml is not valid TOML: {exc}") from None
-    table = raw.get("auth", {})
-    if not isinstance(table, dict):
-        raise SystemExit(f"config.toml: auth must be a table, got {table!r}")
-    return table
+    raw = config_mod.read_toml(path)
+    config_mod.check_keys(raw)
+    return raw.get("auth", {})
 
 
 def _profile_from_config() -> str:
@@ -174,8 +169,6 @@ def token_path() -> Path:
 REFRESH_ATTEMPTS = 4
 REFRESH_DELAY = 5.0  # seconds, doubled after each failed attempt
 NO_BROWSER_ENV = "YT2DRIVE_NO_BROWSER"
-EXIT_NETWORK = 2  # sync's "stopped early" status: the next run retries
-EXIT_SIGN_IN = 1  # sync's "could not start" status
 
 
 def can_prompt() -> bool:
@@ -212,7 +205,7 @@ def _refresh(creds) -> None:
                     "This looks like a network problem, not a sign-in problem. "
                     "Nothing was changed; run again later."
                 )
-                raise SystemExit(EXIT_NETWORK) from None
+                raise SystemExit(EXIT_STOPPED) from None
             log.warning(
                 f"Token refresh failed ({exc}); retrying in {delay:.0f}s "
                 f"({attempt}/{REFRESH_ATTEMPTS})."
@@ -240,8 +233,7 @@ def get_credentials() -> Credentials:
                 f"The saved Google token for profile '{active_profile()}' cannot be read: "
                 f"{exc}\n  {tp}\n"
                 "Delete that file, then sign in again from a terminal: `yt2drive check-auth` "
-                "(`python -m tools.check_auth` in a code checkout) for the configured "
-                "profile, or a `yt2drive sync` run for another."
+                "for the configured profile, or a `yt2drive sync` run for another."
             ) from None
 
     if creds and creds.valid:
@@ -275,10 +267,9 @@ def get_credentials() -> Credentials:
             f"Profile '{active_profile()}' needs a new Google sign-in: {reason}.\n"
             "Not opening a browser because this is not an interactive terminal"
             + (f" ({NO_BROWSER_ENV} is set)" if os.environ.get(NO_BROWSER_ENV) else "")
-            + ".\nSign in from a terminal with `yt2drive check-auth` "
-            "(`python -m tools.check_auth` in a code checkout), then run again."
+            + ".\nSign in from a terminal with `yt2drive check-auth`, then run again."
         )
-        raise SystemExit(EXIT_SIGN_IN)
+        raise SystemExit(EXIT_START)
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
     log.info(

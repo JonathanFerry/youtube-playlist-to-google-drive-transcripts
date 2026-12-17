@@ -9,14 +9,20 @@ such restriction, so the stripping bought nothing and lost information.
 
 Each file's own header records the title it was made from, so this needs
 no manifest and works on any folder, including ones this tool did not
-create.
+create. Only files with a whole transcript header (a Title, a well-formed
+Video ID and the delimiter line or front matter) are renamed; anything
+else in the folder, such as your own notes, is left alone.
 
-    python -m tools.rename_to_titles --folder-id XXX
-    python -m tools.rename_to_titles --folder-id XXX --apply
+    yt2drive rename-to-titles --folder-id XXX
+    yt2drive rename-to-titles --folder-id XXX --apply
 
-Exit status: 0 done, 1 a file could not be renamed or the folder is
-read-only, 2 the token belongs to another account, 3 another run holds
-the folder.
+Exit status:
+  0    done
+  1    a bad command line, a file could not be renamed, or the folder is
+       read-only
+  2    refused to start: the token belongs to another account
+  3    another run holds the folder
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -40,7 +46,7 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     The extension follows the file's stored type: a Google Doc has none,
     Markdown keeps .md, plain text keeps .txt.
     """
-    title = fmt.parse_header(header).get("Title", "").strip()
+    title = fmt.transcript_header(header).get("Title", "").strip()
     if not title:
         return None
     # The name sync gives a file with this title. Drive file names may
@@ -103,10 +109,10 @@ def rename(drive, file_id: str, name: str) -> None:
 
 @plog.handles_ctrl_c("yt2drive rename-to-titles")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Rename files to the titles in their headers.")
-    ap.add_argument("--folder-id", required=True)
-    ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--show", type=int, default=10)
+    ap = args_mod.command_parser("Rename files to the titles in their headers.", __doc__)
+    ap.add_argument("--folder-id", required=True, help="the Drive folder")
+    ap.add_argument("--apply", action="store_true", help="rename (default: dry run)")
+    ap.add_argument("--show", type=int, default=10, help="examples to list (default 10)")
     ap.add_argument("--rate", type=int, default=60, help="renames per minute")
     auth.add_account_arguments(ap)
     args = ap.parse_args()
@@ -160,7 +166,7 @@ def _rename_all(args) -> int:
             continue
         want = wanted_name(head, f["name"], f.get("mimeType", ""))
         if not want:
-            unreadable.append((f["name"], "no Title line in header"))
+            unreadable.append((f["name"], "not a transcript (no transcript header)"))
             continue
         readable.append((f, head, want))
 

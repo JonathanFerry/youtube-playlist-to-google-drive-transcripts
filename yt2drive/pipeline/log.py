@@ -2,7 +2,7 @@
 log.py - console logging for the pipeline.
 
 Messages go to standard output exactly as they are written, one line
-each, so run logs keep their format (tools.status reads the [n/total]
+each, so run logs keep their format (status reads the [n/total]
 progress lines). The default level is INFO; --verbose adds DEBUG lines
 and --quiet keeps only warnings and errors.
 """
@@ -15,6 +15,8 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+
+from yt2drive.pipeline.exits import EXIT_INTERRUPTED
 
 LOGGER_NAME = "yt2drive"
 # Error handlers that never raise on a character the stream cannot encode.
@@ -86,17 +88,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("-q", "--quiet", action="store_true", help="show only warnings and errors")
 
 
-def exit_help(doc: str | None) -> str:
-    """The "Exit status:" section at the end of a module docstring, for --help."""
-    return "exit status:\n" + (doc or "").split("Exit status:\n", 1)[-1].rstrip()
-
-
 def configure(verbose: bool = False, quiet: bool = False) -> None:
     get().setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
-
-
-# Exit status after Ctrl-C: 128 + SIGINT, as shells report it.
-EXIT_INTERRUPTED = 130
 
 
 def interrupted(command: str, detail: str = "") -> int:
@@ -118,8 +111,8 @@ def interrupted(command: str, detail: str = "") -> int:
 def handles_ctrl_c(command: str) -> Callable[[Callable[[], int]], Callable[[], int]]:
     """Make a command's main() report Ctrl-C in one line and return 130.
 
-    For the tools, so `python -m tools.<tool>` and `python -m
-    yt2drive.tools.<tool>` behave as `yt2drive <tool>` does.
+    For the tools, so `python -m yt2drive.tools.<tool>` behaves as
+    `yt2drive <tool>` does.
     """
 
     def decorate(main: Callable[[], int]) -> Callable[[], int]:

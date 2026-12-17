@@ -73,6 +73,28 @@ class Maintenance(Base):
         self.drive.store.clear()
         self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
 
+    def test_export_rerun_after_a_same_title_video_joins_writes_each_video_once(self):
+        # The manifest rows are all titled "Interview".
+        a = self.drive.add("Interview.txt", txt("Interview", A))
+        out = self.root / "out"
+        m = self.manifest([(A, a)])
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+        self.assertEqual([p.name for p in out.iterdir()], ["Interview.txt"])
+        b = self.drive.add("Interview.txt", txt("Interview", B))
+        m = self.manifest([(A, a), (B, b)])
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", out, "--apply"), 0)
+        # A keeps the file it was first written to; B gets its ID.
+        self.assertEqual(
+            sorted(p.name for p in out.iterdir()), [f"Interview [{B}].txt", "Interview.txt"]
+        )
+        self.assertIn("skipped : 1 (already present)", self.out.getvalue())
+
+    def test_export_of_a_corrupt_manifest_is_one_line(self):
+        m = self.root / "broken.json"
+        m.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.cli(export, "--manifest", m, "--out", self.root / "o"), 1)
+        self.assertIn("is unreadable", self.out.getvalue())
+
     def test_export_never_overwrites_another_file(self):
         a = self.drive.add("Interview.txt", txt("Interview", A))
         m = self.manifest([(A, a)])
@@ -195,6 +217,20 @@ class Maintenance(Base):
         self.assertEqual(
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
+
+    def test_rename_leaves_files_without_a_transcript_header_alone(self):
+        notes = "Agenda for Thursday\nTitle: Budget review\nOwner: me\n"
+        self.drive.add("Q3 planning notes.txt", notes)
+        self.drive.add("Header only.txt", "Title: Something\nVideo ID: " + A + "\n")
+        self.drive.add("Bad id.txt", txt("Real looking", A).replace(A, "not-an-id"))
+        self.drive.add("old one.txt", txt("New One", B))
+        with patch.object(rename_to_titles.time, "sleep"):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        self.assertEqual(
+            sorted(f["name"] for f in self.drive.live()),
+            ["Bad id.txt", "Header only.txt", "New One.txt", "Q3 planning notes.txt"],
+        )
+        self.assertIn("not a transcript", self.out.getvalue())
 
     def test_write_tools_refuse_the_wrong_account(self):
         # The fake Drive is signed in as tester@example.com.
@@ -474,9 +510,27 @@ def test_rename_to_titles_names_files_as_sync_does():
             assert rename_to_titles.wanted_name(header, "x", mime) == drive_mod.file_name(
                 title, file_format
             ), (title, file_format)
+    # A Markdown transcript's header is its front matter.
+    md = txt("AC/DC", A, builder=fmt.build_markdown)
+    assert rename_to_titles.wanted_name(md, "x", "text/markdown") == "AC/DC.md"
+    assert rename_to_titles.wanted_name("Title: AC/DC\nnotes\n", "x.txt") is None
     # With no type known, the current name's extension decides.
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"
+
+
+def test_export_titles_one_filesystem_treats_as_the_same_name_get_ids():
+    entries = [
+        {"video_id": A, "title": "ΟΔΟΣ"},
+        {"video_id": B, "title": "οδοσ"},  # lower() keeps the final sigma; casefold() does not
+        {"video_id": C, "title": "Straße"},
+        {"video_id": "d1234567890", "title": "STRASSE"},
+        {"video_id": "e1234567890", "title": "Solo"},
+    ]
+    names = export.plan_names(entries)
+    assert names[A] == f"ΟΔΟΣ [{A}]" and names[B] == f"οδοσ [{B}]"
+    assert names[C] == f"Straße [{C}]"
+    assert names["e1234567890"] == "Solo"
 
 
 def test_export_avoids_names_windows_reserves():

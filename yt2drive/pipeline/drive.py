@@ -15,7 +15,7 @@ import time
 from googleapiclient.http import MediaIoBaseUpload
 
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.resilience import is_transient, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, is_rate_limit, is_transient, with_retry
 
 log = plog.get("drive")
 
@@ -108,7 +108,10 @@ def upload_document(
     With a video_id, a failed create is never blindly retried: the folder
     is checked for a file already created for that video first. One match
     is the file; several stop for review (AmbiguousUpload); none, after a
-    few rechecks, allows another attempt only for a transient error.
+    few rechecks, allows another attempt only for a transient error. A
+    rate limit or quota that still refuses the last attempt raises
+    QuotaExhausted, as with_retry does, so the run stops instead of
+    failing every video after it against the same limit.
     """
     file_format = file_format or "txt"
     name = file_name(title, file_format)
@@ -164,6 +167,11 @@ def upload_document(
                     ) from exc
                 if check < RECHECKS - 1:
                     time.sleep(RECHECK_DELAY * (check + 1))
+            if attempt == CREATE_ATTEMPTS and is_rate_limit(exc):
+                raise QuotaExhausted(
+                    f"rate limited after {CREATE_ATTEMPTS} upload attempts; stopping so "
+                    "the manifest stays accurate and the run can resume"
+                ) from exc
             if not _maybe_committed(exc) or attempt == CREATE_ATTEMPTS:
                 raise
             time.sleep(RECHECK_DELAY * attempt)
@@ -234,7 +242,7 @@ def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> Non
     """Rename the Drive file and keep the title in its header in step.
 
     A plain-text or Markdown file carries the title in its header (and a
-    Markdown file in its heading too), and tools.rename_to_titles names
+    Markdown file in its heading too), and rename-to-titles names
     files from that header, so the header is rewritten in place in the
     same update as the name. A Google Doc's header is updated separately
     (update_title_line), through the Docs API. A file with no recognisable

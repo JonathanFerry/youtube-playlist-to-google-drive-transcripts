@@ -29,7 +29,7 @@ cleanly, and the summary reports it as interrupted.
     yt2drive queue            # show the plan and current state
     yt2drive queue --apply    # run it
 
-(python run_queue.py from a code checkout is the same.)
+(python -m yt2drive queue from a source checkout is the same.)
 
 Exit status:
   0    every job ran cleanly
@@ -47,7 +47,6 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -62,6 +61,16 @@ from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import lock, paths
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import (
+    EXIT_INTERRUPTED,
+    EXIT_LOCKED,
+    EXIT_OK,
+    EXIT_PARTIAL,
+    EXIT_START,
+    EXIT_STOPPED,
+    EXIT_UNSAVED,
+    EXIT_UNUSABLE,
+)
 
 log = plog.get("queue")
 
@@ -79,15 +88,6 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-# sync's exit codes (see yt2drive/sync.py).
-EXIT_OK = 0
-EXIT_START = 1  # could not start: config, sign-in, account check, no yt-dlp
-EXIT_STOPPED = 2  # stopped early: breaker, quota, throttling, network
-EXIT_LOCKED = 3  # another run holds this job's folder
-EXIT_PARTIAL = 4  # finished, some items failed (retryable)
-EXIT_UNSAVED = 5  # the manifest could not be saved
-EXIT_UNUSABLE = 6  # this job's playlist, folder or manifest cannot be used
-EXIT_INTERRUPTED = plog.EXIT_INTERRUPTED  # 130: Ctrl-C
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
 # the account check, a missing yt-dlp, throttling, quota, the network, a
@@ -97,7 +97,7 @@ OUTCOMES = {
     EXIT_OK: "ok",
     EXIT_START: "could not start (configuration, sign-in or account check)",
     EXIT_STOPPED: "stopped early (throttling, quota or network)",
-    EXIT_LOCKED: "another run holds its folder",
+    EXIT_LOCKED: "another run holds its folder or manifest",
     EXIT_PARTIAL: "finished with failures",
     EXIT_UNSAVED: "manifest could not be saved",
     EXIT_UNUSABLE: "playlist, folder or manifest cannot be used",
@@ -116,7 +116,17 @@ def outcome(code: int) -> str:
 def load_jobs() -> list[dict]:
     if not JOBS_PATH.exists():
         raise SystemExit(f"missing {JOBS_PATH}\nCopy jobs.example.toml to that path and edit it.")
-    return validate_jobs(config_mod.read_toml(JOBS_PATH).get("job", []))
+    return read_jobs(JOBS_PATH)
+
+
+def read_jobs(path: Path) -> list[dict]:
+    """The checked jobs in a jobs.toml file (see validate_jobs)."""
+    raw = config_mod.read_toml(path)
+    for key in raw:
+        if key != "job":
+            problem = config_mod.unknown_problem(key, ["job"], "table ")
+            raise SystemExit(f"jobs.toml: {problem} (each job is a [[job]] table)")
+    return validate_jobs(raw.get("job", []))
 
 
 def validate_jobs(jobs: list[dict]) -> list[dict]:
@@ -133,9 +143,10 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         where = f"jobs.toml job {i}"
         if not isinstance(job, dict):
             raise SystemExit(f"{where}: not a table")
-        unknown = set(job) - JOB_KEYS
+        unknown = sorted(set(job) - JOB_KEYS)
         if unknown:
-            raise SystemExit(f"{where}: unknown keys {sorted(unknown)}")
+            problem = config_mod.unknown_problem(unknown[0], sorted(JOB_KEYS), "key ")
+            raise SystemExit(f"{where}: {problem}")
         for key in ("name", "folder_id", "playlist_url"):
             if not isinstance(job.get(key), str) or not job[key].strip():
                 raise SystemExit(f"{where}: {key} is required")
@@ -163,6 +174,8 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         account = job.get("account", "").strip()
         if not problem and account:
             problem = config_mod.account_problem(account)
+        for key in ("folder_id", "playlist_url"):
+            problem = problem or config_mod.placeholder_problem(key, job[key])
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
@@ -239,7 +252,7 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     # Always passed, empty included, so the child never falls back to the
     # base account's email.
     cmd += ["--account-email", s["account_email"]]
-    # Appended last, so "yt2drive.sync --apply" stays together for tools.status.
+    # Appended last, so "yt2drive.sync --apply" stays together for status.
     return cmd + (extra or [])
 
 
@@ -259,7 +272,7 @@ def manifest_count(job: dict) -> int:
 
 def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | None = None) -> int:
     if base is None:
-        base = config_mod.load(CONFIG_DIR / "config.toml")
+        base = config_mod.load(CONFIG_DIR / "config.toml", allow_placeholders=True)
     settings = job_settings(job, base)
     name = job["name"]
     started = datetime.now()
@@ -333,11 +346,7 @@ def main() -> int:
 
 
 def _main() -> int:
-    ap = args_mod.ArgumentParser(
-        description="Process the playlists in jobs.toml in series.",
-        epilog=plog.exit_help(__doc__),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    ap = args_mod.command_parser("Process the playlists in jobs.toml in series.", __doc__)
     ap.add_argument("--apply", action="store_true", help="actually run")
     ap.add_argument(
         "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"
@@ -346,8 +355,9 @@ def _main() -> int:
     args = ap.parse_args()
     plog.configure(args.verbose, args.quiet)
 
-    # Both files are read and checked once, before anything runs.
-    base = config_mod.load(CONFIG_DIR / "config.toml")
+    # Both files are read and checked once, before anything runs. Every
+    # job names its own playlist and folder, so config.toml's are not used.
+    base = config_mod.load(CONFIG_DIR / "config.toml", allow_placeholders=True)
     jobs = load_jobs()
     if not jobs:
         log.info("No jobs in jobs.toml")

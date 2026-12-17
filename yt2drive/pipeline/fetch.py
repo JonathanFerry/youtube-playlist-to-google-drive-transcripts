@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.format import VIDEO_ID
 
 log = plog.get("fetch")
 
@@ -26,7 +27,6 @@ YTDLP_MISSING = (
     "yt-dlp was not found on PATH. Install it with `brew install yt-dlp` (macOS) "
     "or `pipx install yt-dlp`, then re-run."
 )
-VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 # yt-dlp prints with the locale's encoding unless told otherwise, and on
 # Windows that is a legacy code page that cannot hold most titles. Ask for
 # UTF-8 and read it back as UTF-8, whatever the locale.

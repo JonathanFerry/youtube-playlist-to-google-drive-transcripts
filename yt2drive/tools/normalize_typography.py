@@ -12,12 +12,17 @@ manually reformatted documents end up loosely spaced.
 Only Google Docs have typography. Plain-text and Markdown files in the
 folder are counted and left alone.
 
-    python -m tools.normalize_typography                    # dry run
-    python -m tools.normalize_typography --apply
-    python -m tools.normalize_typography --folder-id XXX
+    yt2drive normalize-typography                    # dry run
+    yt2drive normalize-typography --apply
+    yt2drive normalize-typography --folder-id XXX
 
-Exit status: 0 done, 1 a document could not be checked or styled,
-2 the token belongs to another account, 3 another run holds the folder.
+Exit status:
+  0    done
+  1    a bad command line or config, or a document could not be checked
+       or styled
+  2    refused to start: the token belongs to another account
+  3    another run holds the folder
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -120,9 +125,9 @@ def audit(docs_api, file_id: str) -> list[str]:
 
 @plog.handles_ctrl_c("yt2drive normalize-typography")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Apply the house typography to Google Docs.")
-    ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--folder-id", default="")
+    ap = args_mod.command_parser("Apply the house typography to Google Docs.", __doc__)
+    ap.add_argument("--apply", action="store_true", help="restyle (default: dry run)")
+    ap.add_argument("--folder-id", default="", help="default: destination.folder_id")
     auth.add_account_arguments(ap)
     args = ap.parse_args()
 

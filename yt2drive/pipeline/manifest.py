@@ -73,6 +73,11 @@ class ManifestError(Exception):
     """
 
 
+def manifest_path(name: str) -> Path:
+    """Where the manifest called name (as given to --manifest) is kept."""
+    return BASE_DIR / name
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -123,7 +128,7 @@ class Manifest:
         another folder. folder_source names where folder_id came from, for
         that message.
         """
-        path = BASE_DIR / name
+        path = manifest_path(name)
         m = cls(path, folder_id)
         if not path.exists():
             return m

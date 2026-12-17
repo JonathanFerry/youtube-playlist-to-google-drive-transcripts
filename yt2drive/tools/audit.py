@@ -16,9 +16,14 @@ The distinction that matters is recoverable versus not. A deleted video
 is gone; a rate-limited one is a healthy video that YouTube happened to
 be throttling. Reporting both as "failed" would be useless.
 
-    python -m tools.audit                          # print
-    python -m tools.audit -o report.md             # write markdown
-    python -m tools.audit --manifest one.json      # just one manifest
+    yt2drive audit                          # print
+    yt2drive audit -o report.md             # write markdown
+    yt2drive audit --manifest one.json      # just one manifest
+
+Exit status:
+  0    the report was printed or written
+  1    a bad command line
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -244,8 +249,8 @@ def render(selected: list[str] | None = None):
 
 @plog.handles_ctrl_c("yt2drive audit")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Report what was captured and why not.")
-    ap.add_argument("-o", "--output", default="")
+    ap = args_mod.command_parser("Report what was captured, and why the rest was not.", __doc__)
+    ap.add_argument("-o", "--output", default="", help="write the report to this file")
     ap.add_argument(
         "--manifest",
         action="append",

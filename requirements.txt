@@ -1,3 +1,7 @@
+# The runtime dependencies, as in pyproject.toml, for tools that read a
+# requirements file. To install the tool, use `pip install -e .` instead:
+# this file alone does not provide the yt2drive command.
+#
 # Google API client, for Drive and Docs.
 # Lower bounds rather than pins: this is a small tool with a stable API
 # surface, and pinning would age badly on a repo that gets touched rarely.

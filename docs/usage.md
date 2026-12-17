@@ -28,12 +28,12 @@ yt2drive normalize-typography  restyle Google Docs
 yt2drive convert-to-markdown   turn tracked .txt files into .md
 ```
 
-`yt2drive <command> --help` lists each command's flags. The same code
-runs as modules: `yt2drive sync` is `python -m yt2drive.sync`,
-`yt2drive queue` is `python -m yt2drive.queue`, and `yt2drive <tool>` is
-`python -m yt2drive.tools.<tool>`. In a clone, `python run.py`,
-`python run_queue.py` and `python -m tools.<tool>` are kept as forwarders
-for older scripts; every form takes the same flags.
+`yt2drive <command> --help` lists each command's flags. Without an
+install, from a source checkout, `python -m yt2drive <command>` is the
+same command. The same code also runs as modules: `yt2drive sync` is
+`python -m yt2drive.sync`, `yt2drive queue` is `python -m
+yt2drive.queue`, and `yt2drive <tool>` is `python -m
+yt2drive.tools.<tool>`. Every form takes the same flags.
 
 ## First run
 
@@ -45,6 +45,11 @@ yt2drive sync                  # dry run: which videos are new, what would be re
 yt2drive sync --fetch --limit 2   # dry run that also downloads and cleans captions
 yt2drive sync --apply          # process and upload
 ```
+
+Each run takes videos it has never tried first, then ones that failed
+before, then ones found to have no captions or to be unavailable, so a
+video that fails on every run never holds up new ones. `--limit N`
+processes the first N in that order.
 
 **Run the bootstrap first if the destination folder already contains
 transcripts.** It records each complete transcript by its video ID so
@@ -76,8 +81,8 @@ header, URL, video ID and body agree; anything else is listed for you.
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
 | 1 | Could not start: a bad command line, config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
-| 2 | Stopped early: circuit breaker, quota or a rate limit, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
-| 3 | Another run holds the folder. |
+| 2 | Stopped early: circuit breaker, quota or a rate limit that ran out while uploading or renaming, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
+| 3 | Another run holds the folder, or is saving the same manifest file (for another folder). |
 | 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
 | 6 | This playlist, folder or manifest cannot be used: the playlist does not exist, is private, or could not be listed completely; the Drive folder was not found or the account cannot add files to it; or the manifest cannot be read or belongs to another folder. Nothing was changed. |
@@ -107,8 +112,7 @@ Ctrl-C exits 130 with a one-line message, not a traceback, from every
 command (all 13 `yt2drive` commands) however it is started:
 `yt2drive <command>`, `python -m yt2drive <command>`, `python -m
 yt2drive.sync`, `python -m yt2drive.queue` and `python -m
-yt2drive.tools.<tool>`, and in a code checkout `python run.py`, `python
-run_queue.py` and `python -m tools.<tool>`. `status --watch` and
+yt2drive.tools.<tool>`. `status --watch` and
 `watchdog` print their usual "stopped" line first. `yt2drive sync --help`
 and `yt2drive queue --help` list these codes too.
 
@@ -169,6 +173,19 @@ yt2drive export --manifest X.json --out ./export
 yt2drive normalize-typography                   # Google Docs only
 ```
 
-`status` reads the newest queue log from `logs/` in the state directory,
-or `/tmp/queue*.log` if you own it, and lists folder locks held by
-running commands.
+`status` lists the running sync and queue processes, the folder locks
+they hold and each configured manifest's counts. It also shows how far
+the current job has got, from the newest `*.log` file in `logs/` in the
+state directory (or a `/tmp/queue*.log` you own). Nothing writes those
+logs by itself: send a long run's output there to see its position, for
+example on macOS:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts/logs"
+yt2drive queue --apply > "$HOME/Library/Application Support/yt-playlist-transcripts/logs/queue.log" 2>&1
+```
+
+`watchdog` alerts when a queue's supervisor dies while its current job
+runs, when everything has stopped, and when no manifest has been written
+for `--stall` minutes. A `sync --apply` run on its own has no supervisor,
+and is not reported as a broken queue.

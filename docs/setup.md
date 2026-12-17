@@ -26,26 +26,46 @@ Install it separately (`brew install yt-dlp`, `winget install yt-dlp` or
 
 ## Install
 
+From a checkout of this repository. `pip install -e .` installs the
+dependencies and the `yt2drive` command into the environment; the
+commands below run it by its path, so nothing needs activating.
+
+On macOS:
+
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e .          # or: .venv/bin/pip install -r requirements.txt
-mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"   # macOS
+.venv/bin/pip install -e .
+mkdir -p "$HOME/Library/Application Support/yt-playlist-transcripts"
 cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcripts/config.toml"
-mkdir -p ~/.config/yt-playlist-transcripts                              # Linux
+.venv/bin/yt2drive check-auth
+```
+
+On Linux:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+mkdir -p ~/.config/yt-playlist-transcripts
 cp config.example.toml ~/.config/yt-playlist-transcripts/config.toml
+.venv/bin/yt2drive check-auth
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
 py -m venv .venv
-.venv\Scripts\pip install -e .    # or: .venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install -e .
 New-Item -ItemType Directory -Force "$env:APPDATA\yt-playlist-transcripts"
 Copy-Item config.example.toml "$env:APPDATA\yt-playlist-transcripts\config.toml"
+.venv\Scripts\yt2drive check-auth
 ```
 
-Then run commands as `.venv\Scripts\yt2drive` (or activate the
-environment with `.venv\Scripts\Activate.ps1` and run `yt2drive`).
+Or activate the environment (`source .venv/bin/activate`, or
+`.venv\Scripts\Activate.ps1` on Windows) and run plain `yt2drive`.
+`python -m yt2drive <command>` is the same command, and works from the
+checkout without an install once the dependencies are present.
+`check-auth` will report the config as unusable until you edit it (see
+[Configuration](#configuration)); that is expected at this point.
 
 ## Where files are kept
 
@@ -103,6 +123,19 @@ Optional: `[auth] account` and `email` (see below),
 `[source] cookies_from_browser` for private playlists, `[behaviour]
 sync_renames` and `rate_limit_per_minute`. `delete_removed = true` is
 refused: removal from the playlist is never mirrored.
+
+Every command checks the file before it signs in or changes anything,
+and stops with one line naming the problem (exit 1):
+
+- **Encoding.** Save it as UTF-8. A byte-order mark is fine, and so is
+  the UTF-16 that Windows PowerShell 5.1 writes with `>` or `Out-File`;
+  any other encoding is refused with the line of the first bad byte.
+- **Spelling.** A table or key the tool does not use, such as
+  `[behavior]` or `file_fromat`, is refused with the nearest real name,
+  rather than ignored in favour of a default.
+- **Placeholders.** The example's `YOUR_PLAYLIST_ID` and
+  `YOUR_FOLDER_ID` are refused until you replace them. The same checks
+  apply to `jobs.toml`.
 
 Command-line flags (`--playlist-url`, `--folder-id`, `--file-format`,
 `--account`, `--manifest`) override the file for one run. To process

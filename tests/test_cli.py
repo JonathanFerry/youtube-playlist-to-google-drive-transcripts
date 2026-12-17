@@ -47,7 +47,7 @@ def test_a_bad_command_line_exits_1_with_the_usage(argv, capsys):
 
 
 def test_a_bad_command_line_exits_1_from_the_modules_too():
-    """python -m yt2drive.sync / .queue, and so run.py and run_queue.py."""
+    """python -m yt2drive.sync, python -m yt2drive.queue and a tool module."""
     import subprocess
 
     root = Path(__file__).resolve().parent.parent
@@ -132,7 +132,9 @@ def test_missing_config_is_reported(tmp_path):
             text=True,
         )
         assert proc.returncode == 1
-        assert "config.toml" in proc.stderr
+        # sync stops with the message; check-auth lists it as a failed check.
+        out = proc.stderr if command == "sync" else proc.stdout
+        assert "config.toml" in out and "Missing" in out
 
 
 def test_package_main_is_the_command(capsys):
@@ -158,6 +160,17 @@ def _codes_in_usage(heading: str) -> list[int]:
     return [int(c) for c in re.findall(r"^\| (\d+) \|", table, re.M)]
 
 
+def test_every_command_describes_itself_and_lists_its_exit_statuses(capsys):
+    for name in yt2drive.COMMANDS:
+        with patch("sys.argv", ["yt2drive"]):
+            assert yt2drive.main([name, "--help"]) == 0
+        out = capsys.readouterr().out
+        usage, description = out.split("\n\n")[:2]
+        assert usage.startswith(f"usage: yt2drive {name}"), name
+        assert description[:1].isupper() and ".py" not in description, (name, description)
+        assert "\nexit status:\n" in out, name
+
+
 def test_exit_codes_in_help_and_docs_agree(capsys):
     from yt2drive import queue, sync
 
@@ -178,7 +191,7 @@ TOOLS = sorted(n for n, (m, _) in yt2drive.COMMANDS.items() if m.startswith("yt2
 
 @pytest.mark.parametrize("name", TOOLS)
 def test_every_tool_main_handles_ctrl_c(name, capsys):
-    """So python -m tools.<tool> and python -m yt2drive.tools.<tool> exit 130 too."""
+    """So python -m yt2drive.tools.<tool> exits 130 too."""
     import importlib
 
     from yt2drive.pipeline import args
@@ -206,8 +219,8 @@ def test_status_watch_exits_130_on_ctrl_c(capsys):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
-@pytest.mark.parametrize("module", ["tools.status", "yt2drive.tools.status"])
-def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
+@pytest.mark.parametrize("command", [["yt2drive.tools.status"], ["yt2drive", "status"]])
+def test_a_tool_started_as_a_module_exits_130_on_sigint(command, tmp_path):
     import os
     import signal
     import subprocess
@@ -216,7 +229,7 @@ def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
     root = Path(__file__).resolve().parent.parent
     env = {**os.environ, "YT2DRIVE_HOME": str(tmp_path)}
     proc = subprocess.Popen(
-        [sys.executable, "-u", "-m", module, "--watch", "--interval", "60"],
+        [sys.executable, "-u", "-m", *command, "--watch", "--interval", "60"],
         cwd=root,
         env=env,
         stdout=subprocess.PIPE,

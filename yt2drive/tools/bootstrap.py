@@ -19,9 +19,17 @@ manifest record that points at another file is never replaced.
 
 Read-only against Drive. Writes only manifest.json, and only with --apply.
 
-    python -m tools.bootstrap                    # dry run, current config folder
-    python -m tools.bootstrap --apply            # write the manifest
-    python -m tools.bootstrap --folder-id XXX    # override the config folder
+    yt2drive bootstrap                    # dry run, current config folder
+    yt2drive bootstrap --apply            # write the manifest
+    yt2drive bootstrap --folder-id XXX    # override the config folder
+
+Exit status:
+  0    done (with --apply, the manifest was written)
+  1    could not start (a bad command line, config, sign-in, or a manifest
+       that cannot be read or belongs to another folder), or the manifest
+       could not be saved
+  3    another run holds this folder or this manifest
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -44,11 +52,11 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_path,
 )
 from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
-VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 URL_PREFIX = "https://www.youtube.com/watch?v="
 
 
@@ -56,7 +64,7 @@ def verified_video_id(fields: dict, body: str) -> tuple[str, str]:
     """(video_id, "") for a complete, self-consistent transcript header,
     else ("", reason). The ID, the URL and the body must all agree."""
     vid = fields.get("Video ID", "").strip()
-    if not VALID_ID.fullmatch(vid):
+    if not fmt.VIDEO_ID.fullmatch(vid):
         return "", f"malformed video ID {vid!r}"
     if fields.get("URL", "").strip() != URL_PREFIX + vid:
         return "", "URL does not match the video ID"
@@ -99,7 +107,7 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
         if "\t" not in line:
             continue
         vid, title = line.split("\t", 1)
-        if not fetch.VIDEO_ID.fullmatch(vid):
+        if not fmt.VIDEO_ID.fullmatch(vid):
             continue
         key = norm_title(title)
         if key in seen:
@@ -116,10 +124,10 @@ def norm_title(text: str) -> str:
 
 @plog.handles_ctrl_c("yt2drive bootstrap")
 def main() -> int:
-    ap = args_mod.ArgumentParser()
-    ap.add_argument("--apply", action="store_true", help="write manifest.json")
+    ap = args_mod.command_parser("Record the transcripts already in a Drive folder.", __doc__)
+    ap.add_argument("--apply", action="store_true", help="write the manifest")
     ap.add_argument("--folder-id", default="", help="override config folder")
-    ap.add_argument("--manifest", default="manifest.json")
+    ap.add_argument("--manifest", default="manifest.json", help="default: manifest.json")
     ap.add_argument(
         "--accept-title-matches",
         action="store_true",
@@ -131,7 +139,10 @@ def main() -> int:
     folder_id = args.folder_id or cfg.folder_id
     if args.apply:
         return run_locked(
-            folder_id, f"bootstrap {args.manifest}", lambda: _bootstrap(args, cfg, folder_id)
+            folder_id,
+            f"bootstrap {args.manifest}",
+            lambda: _bootstrap(args, cfg, folder_id),
+            manifest=manifest_path(args.manifest),
         )
     return _bootstrap(args, cfg, folder_id)
 
@@ -184,7 +195,7 @@ def _bootstrap(args, cfg, folder_id) -> int:
         if (
             problem
             and not VIDEO_ID_RE.search(fields.get("URL", ""))
-            and not VALID_ID.fullmatch(fields.get("Video ID", ""))
+            and not fmt.VIDEO_ID.fullmatch(fields.get("Video ID", ""))
         ):
             # Malformed header ID (for example, a stripped leading
             # underscore). A title match can suggest the right ID, but two
@@ -252,7 +263,10 @@ def _bootstrap(args, cfg, folder_id) -> int:
             print(f"  - {name[:55]} -> {vid}")
 
     if unparsed:
-        print("\nNeeds attention — these would be REPROCESSED on the next run:")
+        print(
+            "\nNot recorded — a sync run will upload a new transcript for any of"
+            " these videos still in the playlist, beside the file here:"
+        )
         for name, why in unparsed[:30]:
             print(f"  - {name[:60]} ({why})")
         if len(unparsed) > 30:

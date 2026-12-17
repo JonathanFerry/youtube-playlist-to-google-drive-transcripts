@@ -73,13 +73,7 @@ jobs:
           yt2drive --help > /dev/null
           for c in $(yt2drive --help | awk 'NR > 2 {print $1}'); do
             yt2drive "$c" --help > /dev/null
-          done
-          # The forwarders kept for commands run from a checkout.
-          for m in run run_queue; do python $m.py --help > /dev/null; done
-          for t in tools/*.py; do
-            n=$(basename "$t" .py)
-            [ "$n" = "__init__" ] && continue
-            python -m "tools.$n" --help > /dev/null
+            python -m yt2drive "$c" --help > /dev/null
           done
 
       - name: The wheel installs only the yt2drive package
@@ -93,6 +87,20 @@ jobs:
           print('wheel top level:', top)
           "
 
+      - name: The wheel works in a clean environment
+        # Installs the wheel built above into a new venv and runs the
+        # demo from a folder outside the checkout, so the yt2drive it
+        # imports is the installed one.
+        run: |
+          python -m venv wheel-venv
+          if [ -d wheel-venv/Scripts ]; then bin=wheel-venv/Scripts; else bin=wheel-venv/bin; fi
+          "$bin/python" -m pip install -q dist/*.whl
+          mkdir wheel-demo && cp -r examples tests wheel-demo/
+          cd wheel-demo
+          "../$bin/yt2drive" --help
+          "../$bin/python" -c "import yt2drive, sys; f = yt2drive.__file__; assert 'wheel-venv' in f, f"
+          "../$bin/python" examples/demo.py
+
       - name: Tests run from the source distribution
         run: |
           python -m build --sdist -o sdist .
@@ -100,18 +108,7 @@ jobs:
           cd sdist-x/*/ && python -m pytest -q -p no:cacheprovider
 
       - name: Tests with coverage
-        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=84
+        run: python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=89
 
       - name: Offline demo
         run: python examples/demo.py
-
-      - name: Example config files load
-        run: |
-          python -c "
-          from pathlib import Path
-          from yt2drive.pipeline import config
-          from yt2drive.queue import validate_jobs
-          config.load(Path('config.example.toml'))
-          validate_jobs(config.read_toml(Path('jobs.example.toml'))['job'])
-          print('example configs valid')
-          "

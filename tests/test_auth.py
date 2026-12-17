@@ -23,7 +23,7 @@ from tests.support import (
     txt,
 )
 from yt2drive import sync as run
-from yt2drive.pipeline import auth, config, fetch
+from yt2drive.pipeline import auth, config, exits, fetch
 from yt2drive.tools import (
     check_auth,
 )
@@ -108,12 +108,12 @@ class Identity(Base):
 class AuthCheck(Base):
     """Say what was checked and what was skipped."""
 
-    def run_check(self, email="", ytdlp="/usr/local/bin/yt-dlp"):
+    def run_check(self, email="", ytdlp="/usr/local/bin/yt-dlp", sign_in=None):
         cfg = config.Config("p", "", "F", "txt", "home", False, True, 60, account_email=email)
         with (
             patch.object(fetch.shutil, "which", return_value=ytdlp),
             patch.object(config, "load", return_value=cfg),
-            patch.object(check_auth, "drive_service", return_value=self.drive),
+            patch.object(check_auth, "drive_service", return_value=self.drive, side_effect=sign_in),
             patch.object(check_auth, "docs_service", return_value=self.docs),
             patch.object(sys, "argv", ["check_auth"]),
         ):
@@ -138,7 +138,7 @@ class AuthCheck(Base):
         self.assertIn("FAIL     destination is a folder    HTTP 404: File not found: F;", out)
         self.assertIn("check destination.folder_id (F)", out)
         self.assertIn("skipped  list folder contents       the folder could not be read", out)
-        self.assertIn("2 of 3 checks passed; 4 skipped.", out)
+        self.assertIn("4 of 5 checks passed; 4 skipped.", out)
 
     def test_a_transient_error_is_retried(self):
         self.drive.faults["get"] = [FakeHttpError(503, "Service Unavailable")]
@@ -158,6 +158,39 @@ class AuthCheck(Base):
         self.assertIn(
             "FAIL     Docs API read              OSError: connection refused", self.out.getvalue()
         )
+
+    def test_without_credentials_the_earlier_checks_are_still_shown(self):
+        missing = SystemExit("Missing /cfg/credentials.json\nDownload the Desktop app OAuth client")
+        self.assertEqual(self.run_check(sign_in=missing), 1)
+        out = self.out.getvalue()
+        self.assertIn("ok       yt-dlp installed", out)
+        self.assertIn("ok       config.toml valid", out)
+        self.assertIn(
+            "FAIL     Google sign-in             Missing /cfg/credentials.json Download the", out
+        )
+        self.assertIn("skipped  destination is a folder    no Google sign-in", out)
+        self.assertIn("2 of 3 checks passed; 5 skipped.", out)
+
+    def test_a_token_refresh_lost_to_the_network_exits_2(self):
+        self.assertEqual(self.run_check(sign_in=SystemExit(2)), 2)
+        self.assertIn(
+            "FAIL     Google sign-in             see the message above", self.out.getvalue()
+        )
+
+    def test_an_invalid_config_is_a_failed_check(self):
+        bad = SystemExit("config.toml: unknown section 'behavior'; did you mean \"behaviour\"?")
+        with (
+            patch.object(fetch.shutil, "which", return_value="/usr/local/bin/yt-dlp"),
+            patch.object(config, "load", side_effect=bad),
+            patch.object(check_auth, "drive_service") as sign_in,
+            patch.object(sys, "argv", ["check_auth"]),
+        ):
+            self.assertEqual(check_auth.main(), 1)
+        sign_in.assert_not_called()
+        out = self.out.getvalue()
+        self.assertIn("ok       yt-dlp installed", out)
+        self.assertIn("FAIL     config.toml valid          config.toml: unknown section", out)
+        self.assertIn("skipped  Google sign-in             config.toml is not usable", out)
 
     def test_missing_ytdlp_fails(self):
         self.assertEqual(self.run_check(ytdlp=None), 1)
@@ -206,7 +239,7 @@ class RefreshFailures(unittest.TestCase):
         self.creds.refresh.side_effect = TransportError("Unable to find the server")
         with self.tty(True), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.assertEqual(stop.exception.code, exits.EXIT_STOPPED)
         self.assertEqual(self.creds.refresh.call_count, auth.REFRESH_ATTEMPTS)
         self.assertEqual(self.sleep.call_count, auth.REFRESH_ATTEMPTS - 1)
         self.flow.run_local_server.assert_not_called()
@@ -222,7 +255,7 @@ class RefreshFailures(unittest.TestCase):
         self.creds.refresh.side_effect = RefreshError("server error", retryable=True)
         with self.tty(True), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.assertEqual(stop.exception.code, exits.EXIT_STOPPED)
         self.flow.run_local_server.assert_not_called()
 
     def test_revoked_token_without_a_terminal_exits_with_instructions(self):
@@ -230,7 +263,7 @@ class RefreshFailures(unittest.TestCase):
         out = io.StringIO()
         with self.tty(False), redirect_stdout(out), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.assertEqual(stop.exception.code, exits.EXIT_START)
         self.assertEqual(self.creds.refresh.call_count, 1)
         self.flow.run_local_server.assert_not_called()
         self.assertIn("check-auth", out.getvalue())
@@ -247,7 +280,7 @@ class RefreshFailures(unittest.TestCase):
         self.token.unlink()
         with self.tty(False), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.assertEqual(stop.exception.code, exits.EXIT_START)
         self.flow.run_local_server.assert_not_called()
 
     def test_can_prompt_needs_a_terminal_and_no_opt_out(self):

@@ -1,4 +1,4 @@
-"""run_queue: settings per job, checked up front, never written to disk."""
+"""The queue: settings per job, checked up front, never written to disk."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from tests.support import (
     Base,
     MockedServices,
 )
-from yt2drive import queue as run_queue
+from yt2drive import queue as queue_mod
 from yt2drive import sync as run
 from yt2drive.pipeline import lock
 
@@ -42,7 +42,7 @@ class FakeProc:
             self.interrupt = False
             raise KeyboardInterrupt
         if not self.exits and not self.killed:
-            raise run_queue.subprocess.TimeoutExpired("sync", timeout)
+            raise queue_mod.subprocess.TimeoutExpired("sync", timeout)
         return self.returncode
 
     def poll(self):
@@ -66,10 +66,10 @@ class Queue(Base):
         self.cfgfile = self.root / "config.toml"
         self.cfgfile.write_text(BASE_CFG, encoding="utf-8")
         self.original = self.cfgfile.read_bytes()
-        self.enterContext(patch.object(run_queue, "CONFIG_DIR", self.root))
-        self.enterContext(patch.object(run_queue, "STATE_DIR", self.root))
+        self.enterContext(patch.object(queue_mod, "CONFIG_DIR", self.root))
+        self.enterContext(patch.object(queue_mod, "STATE_DIR", self.root))
         self.jobs = self.root / "jobs.toml"
-        self.enterContext(patch.object(run_queue, "JOBS_PATH", self.jobs))
+        self.enterContext(patch.object(queue_mod, "JOBS_PATH", self.jobs))
 
     def run_children(self, jobs_text, returncodes=None, extra=()):
         self.jobs.write_text(jobs_text.replace("{P}", PLAYLIST), encoding="utf-8")
@@ -91,8 +91,8 @@ class Queue(Base):
             seen.append(ns)
             return FakeProc(codes.pop(0) if codes else 0)
 
-        with patch.object(run_queue.subprocess, "Popen", side_effect=child):
-            rc = self.cli(run_queue, "--apply", *extra)
+        with patch.object(queue_mod.subprocess, "Popen", side_effect=child):
+            rc = self.cli(queue_mod, "--apply", *extra)
         return rc, seen
 
     def test_work_home_work(self):
@@ -116,8 +116,8 @@ class Queue(Base):
     def child_config(self, job: dict):
         """The config a queue child ends up with, through sync's own parser."""
         base = run.config_mod.load(self.cfgfile)
-        cmd = run_queue.child_command(job, base)
-        self.assertEqual(cmd[2:4], ["-m", run_queue.SYNC_MODULE])
+        cmd = queue_mod.child_command(job, base)
+        self.assertEqual(cmd[2:4], ["-m", queue_mod.SYNC_MODULE])
         return run.load_config(run.parse_args(cmd[4:]), self.cfgfile)
 
     def test_child_settings_for_each_kind_of_job(self):
@@ -186,7 +186,7 @@ class Queue(Base):
                 self.assertNotIn(rc, (0, None))
                 self.assertEqual(seen, [])
                 # The dry run refuses the same jobs.
-                self.assertNotIn(self.cli(run_queue), (0, None))
+                self.assertNotIn(self.cli(queue_mod), (0, None))
 
     def test_bad_base_account_is_refused_before_any_run(self):
         self.cfgfile.write_text(BASE_CFG.replace('"home"', '"home account"'), encoding="utf-8")
@@ -197,7 +197,7 @@ class Queue(Base):
         rc, seen = self.run_children(text)
         self.assertEqual(seen, [])
         self.assertIn("job 1 (One)", str(rc))
-        self.assertIn("home account", str(self.cli(run_queue)))
+        self.assertIn("home account", str(self.cli(queue_mod)))
 
     def test_file_format_is_read_as_config_toml_reads_it(self):
         rc, seen = self.run_children(
@@ -209,10 +209,10 @@ class Queue(Base):
         for code in (run.EXIT_UNUSABLE, run.EXIT_LOCKED):
             with self.subTest(code):
                 rc, seen = self.run_children(THREE_JOBS, [code, 4, 0])
-                self.assertEqual((rc, len(seen)), (run_queue.EXIT_UNUSABLE, 3))
+                self.assertEqual((rc, len(seen)), (queue_mod.EXIT_UNUSABLE, 3))
                 summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
                 self.assertIn(f"One               0 entries   FAILED (exit {code}): ", summary)
-                self.assertIn(run_queue.outcome(code), summary)
+                self.assertIn(queue_mod.outcome(code), summary)
                 self.assertIn("Two               0 entries   finished with failures", summary)
                 self.assertIn("Three             0 entries   ok", summary)
                 self.assertIn("failed: One\n", summary)
@@ -225,7 +225,7 @@ class Queue(Base):
         for code in (1, 2, 5, -2, 0xC000013A):
             with self.subTest(code):
                 rc, seen = self.run_children(THREE_JOBS, [0, code, 0])
-                self.assertEqual((rc, len(seen)), (run_queue.EXIT_STOPPED, 2))
+                self.assertEqual((rc, len(seen)), (queue_mod.EXIT_STOPPED, 2))
                 summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
                 self.assertIn(f"Two               0 entries   FAILED (exit {code}): ", summary)
                 self.assertIn("not started: Three", summary)
@@ -234,13 +234,13 @@ class Queue(Base):
 
     def test_ctrl_c_stops_the_queue_with_a_summary(self):
         self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
-        interrupted = FakeProc(run_queue.EXIT_INTERRUPTED, interrupt=True)
+        interrupted = FakeProc(queue_mod.EXIT_INTERRUPTED, interrupt=True)
         with (
-            patch.object(run_queue.subprocess, "Popen", side_effect=[FakeProc(0), interrupted]),
+            patch.object(queue_mod.subprocess, "Popen", side_effect=[FakeProc(0), interrupted]),
             patch("sys.stderr", new_callable=io.StringIO) as err,
         ):
-            rc = self.cli(run_queue, "--apply")
-        self.assertEqual(rc, run_queue.EXIT_INTERRUPTED)
+            rc = self.cli(queue_mod, "--apply")
+        self.assertEqual(rc, queue_mod.EXIT_INTERRUPTED)
         summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
         # The interrupted job started, and may have written to Drive.
         self.assertIn("Two               0 entries   INTERRUPTED (Ctrl-C)", summary)
@@ -249,17 +249,17 @@ class Queue(Base):
         self.assertIn("queue stopped: interrupted (Ctrl-C)", summary)
         self.assertIn("QUEUE STOPPED at job 2/3: Two was interrupted.", self.out.getvalue())
         # The job was waited for, so it could release its lock; it exited by itself.
-        self.assertEqual(interrupted.waits, [None, run_queue.CHILD_GRACE])
+        self.assertEqual(interrupted.waits, [None, queue_mod.CHILD_GRACE])
         self.assertEqual((interrupted.signals, interrupted.killed), ([], False))
         self.assertNotIn("Traceback", err.getvalue())
 
     def test_ctrl_c_on_the_first_job(self):
         self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
         with patch.object(
-            run_queue.subprocess, "Popen", side_effect=[FakeProc(130, interrupt=True)]
+            queue_mod.subprocess, "Popen", side_effect=[FakeProc(130, interrupt=True)]
         ):
-            rc = self.cli(run_queue, "--apply")
-        self.assertEqual(rc, run_queue.EXIT_INTERRUPTED)
+            rc = self.cli(queue_mod, "--apply")
+        self.assertEqual(rc, queue_mod.EXIT_INTERRUPTED)
         summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
         self.assertIn("One               0 entries   INTERRUPTED (Ctrl-C)", summary)
         self.assertIn("not started: Two, Three\n", summary)
@@ -270,33 +270,33 @@ class Queue(Base):
             patch.object(lock, "_pid_alive", side_effect=KeyboardInterrupt),
             patch("sys.stderr", new_callable=io.StringIO) as err,
         ):
-            rc = self.cli(run_queue, "--apply", "--wait-for-pid", "4242")
+            rc = self.cli(queue_mod, "--apply", "--wait-for-pid", "4242")
         self.assertEqual(rc, 130)
         self.assertEqual(err.getvalue().strip(), "yt2drive queue: interrupted (Ctrl-C).")
 
     def test_a_job_that_does_not_stop_is_signalled_then_ended(self):
         stuck = FakeProc(exits=False)
-        with patch.object(run_queue.os, "name", "posix"):
-            run_queue.stop_child(stuck)
-        self.assertEqual(stuck.signals, [run_queue.signal.SIGINT])
+        with patch.object(queue_mod.os, "name", "posix"):
+            queue_mod.stop_child(stuck)
+        self.assertEqual(stuck.signals, [queue_mod.signal.SIGINT])
         stuck = FakeProc(exits=False, interrupt=True)
         with (
-            patch.object(run_queue.subprocess, "Popen", return_value=stuck),
-            patch.object(run_queue.os, "name", "nt"),
+            patch.object(queue_mod.subprocess, "Popen", return_value=stuck),
+            patch.object(queue_mod.os, "name", "nt"),
             self.assertRaises(KeyboardInterrupt),
         ):
-            run_queue.run_child(["sync"])
+            queue_mod.run_child(["sync"])
         self.assertEqual(stuck.signals, ["terminate"])
         self.assertTrue(stuck.killed)
 
     def test_the_queue_knows_syncs_exit_codes(self):
         for name in ("OK", "START", "STOPPED", "LOCKED", "PARTIAL", "UNSAVED", "UNUSABLE"):
-            self.assertEqual(getattr(run_queue, "EXIT_" + name), getattr(run, "EXIT_" + name))
+            self.assertEqual(getattr(queue_mod, "EXIT_" + name), getattr(run, "EXIT_" + name))
 
     def test_wait_for_pid_waits_until_the_process_is_gone(self):
         with (
             patch.object(lock, "_pid_alive", side_effect=[True, True, False]) as alive,
-            patch.object(run_queue.time, "sleep") as sleep,
+            patch.object(queue_mod.time, "sleep") as sleep,
         ):
             rc, seen = self.run_children(
                 '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
@@ -311,7 +311,7 @@ class Queue(Base):
         probes = [PermissionError(), PermissionError(), ProcessLookupError()]
         with (
             patch.object(lock.os, "kill", side_effect=probes) as kill,
-            patch.object(run_queue.time, "sleep") as sleep,
+            patch.object(queue_mod.time, "sleep") as sleep,
         ):
             rc, seen = self.run_children(
                 '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n',
@@ -335,8 +335,8 @@ class QueueSettings(MockedServices):
 
     def test_job_settings_stay_local(self):
         job = {"name": "A", "account": "work", "playlist_url": "one", "folder_id": "F1"}
-        with patch.object(run_queue.subprocess, "Popen", return_value=FakeProc(0)):
-            run_queue.run_job(job, 1, 1)
+        with patch.object(queue_mod.subprocess, "Popen", return_value=FakeProc(0)):
+            queue_mod.run_job(job, 1, 1)
         self.assertEqual(self.cfgfile.read_text(), MOCK_CFG)
 
     def test_queue_profile_does_not_carry_over(self):
@@ -348,9 +348,9 @@ class QueueSettings(MockedServices):
             seen.append(cmd[cmd.index("--account") + 1])
             return FakeProc(0)
 
-        with patch.object(run_queue.subprocess, "Popen", side_effect=child):
-            run_queue.run_job(
+        with patch.object(queue_mod.subprocess, "Popen", side_effect=child):
+            queue_mod.run_job(
                 dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2
             )
-            run_queue.run_job(dict(name="B", playlist_url="two", folder_id="F2"), 2, 2)
+            queue_mod.run_job(dict(name="B", playlist_url="two", folder_id="F2"), 2, 2)
         self.assertEqual(seen, ["work", "home"])

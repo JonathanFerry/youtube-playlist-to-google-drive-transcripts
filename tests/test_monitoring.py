@@ -1,4 +1,4 @@
-"""tools.status, tools.watchdog, folder-lock discovery and log verbosity."""
+"""status, watchdog, folder-lock discovery and log verbosity."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from yt2drive import queue as run_queue
+from yt2drive import queue as queue_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
 from yt2drive.tools import status, watchdog
@@ -60,7 +60,9 @@ def test_status_shows_locks_and_the_active_manifest(state):
     (logs / "queue.log").write_text("[1/4] One\n[3/4] Three\n")
     with (
         patch.object(
-            status, "running", side_effect=lambda p: "123" if p == status.WORKER else None
+            status,
+            "running",
+            side_effect=lambda p: "123" if p in (status.WORKER, status.QUEUE_WORKER) else None,
         ),
         patch.object(status, "can_list_processes", return_value=True),
         patch.object(status, "current_manifest", return_value=""),
@@ -130,7 +132,9 @@ def test_watchdog_reports_a_broken_chain_once(state):
 
     with (
         patch.object(watchdog, "can_list_processes", return_value=True),
-        patch.object(watchdog, "alive", side_effect=lambda p: p == status.WORKER),
+        patch.object(
+            watchdog, "alive", side_effect=lambda p: p in (status.WORKER, status.QUEUE_WORKER)
+        ),
         patch.object(watchdog, "newest_manifest_age", return_value=1.0),
         patch.object(watchdog.time, "sleep", sleep),
         patch.object(watchdog, "alert") as alert,
@@ -145,6 +149,76 @@ def test_watchdog_reports_a_broken_chain_once(state):
     rearm = next(line for line in out.getvalue().splitlines() if "re-arm:" in line)
     assert "-m yt2drive.queue --apply --wait-for-pid" in rearm
     assert str(state / "logs" / "queue_next.log") in rearm
+
+
+def _watch(states, state_dir):
+    """Run the watchdog over one check per item of states: the set of
+    patterns alive at that check. Returns (alerts, output)."""
+    checks = iter(states)
+    current: set = next(checks)
+
+    def sleep(_):
+        nonlocal current
+        current = next(checks, None)
+        if current is None:
+            raise KeyboardInterrupt
+
+    with (
+        patch.object(watchdog, "can_list_processes", return_value=True),
+        patch.object(watchdog, "alive", side_effect=lambda p: p in current),
+        patch.object(watchdog, "newest_manifest_age", return_value=1.0),
+        patch.object(watchdog.time, "sleep", sleep),
+        patch.object(watchdog, "alert") as alert,
+        patch.object(watchdog, "LOG_DIR", state_dir / "logs"),
+        patch("sys.argv", ["watchdog", "--interval", "1"]),
+        redirect_stdout(io.StringIO()) as out,
+    ):
+        assert watchdog.main() == 130
+    return [c.args[1] for c in alert.call_args_list], out.getvalue()
+
+
+def test_watchdog_is_quiet_about_a_sync_run_on_its_own(state):
+    alerts, out = _watch([{status.WORKER}] * 3, state)
+    assert alerts == []
+    assert "] ok  worker=y supervisor=n" in out
+    assert "re-arm" not in out
+
+
+def test_watchdog_reports_a_queue_whose_supervisor_dies(state):
+    supervisor = watchdog.ANY_SUPERVISOR
+    # A queue's job that does not look like one (an older queue, say): the
+    # supervisor seen at the first check is what makes it a queue.
+    alerts, _ = _watch([{status.WORKER, supervisor}, {status.WORKER}, {status.WORKER}], state)
+    assert [a for a in alerts if "Supervisor died" in a] == [
+        "Supervisor died — nothing will run after this job"
+    ]
+
+
+def test_status_does_not_warn_about_a_sync_run_on_its_own(state):
+    with (
+        patch.object(
+            status, "running", side_effect=lambda p: "123" if p == status.WORKER else None
+        ),
+        patch.object(status, "can_list_processes", return_value=True),
+        patch.object(status, "current_manifest", return_value="m.json"),
+        patch.object(status, "manifest_paths", return_value=[]),
+        redirect_stdout(io.StringIO()) as out,
+    ):
+        status.snapshot()
+    assert "supervisor  none (a single sync run, not a queue)" in out.getvalue()
+    assert "nothing will start after it" not in out.getvalue()
+
+
+def test_the_queue_worker_pattern_matches_the_queues_command_line():
+    import re
+
+    base = NS(account="home", account_email="", file_format="txt")
+    job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
+    line = " ".join(queue_mod.child_command(job, base))
+    assert re.search(status.QUEUE_WORKER, line) and re.search(status.WORKER, line)
+    assert not re.search(status.QUEUE_WORKER, "/venv/bin/yt2drive sync --apply")
+    assert re.search(status.WORKER, "/venv/bin/yt2drive sync --apply --limit 3")
+    assert re.search(status.WORKER, "python -m yt2drive sync --apply")
 
 
 def test_watchdog_alerts_when_everything_stops(state):
@@ -192,9 +266,9 @@ def test_default_level_is_info():
 def test_queue_passes_verbosity_to_each_job():
     base = NS(account="home", account_email="", file_format="txt")
     job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
-    cmd = run_queue.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
+    cmd = queue_mod.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
     assert cmd[2:5] == ["-m", "yt2drive.sync", "--apply"] and cmd[-1] == "--quiet"
-    assert run_queue.child_command(job, base)[-1] != "--quiet"
+    assert queue_mod.child_command(job, base)[-1] != "--quiet"
 
 
 def test_newest_manifest_age(state):

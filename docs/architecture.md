@@ -43,8 +43,6 @@ yt2drive/               the package (the only thing pip installs)
     normalize_typography  restyle Google Docs
     convert_to_markdown   turn tracked .txt files into .md in place
 
-run.py  run_queue.py    forwarders, so commands run from a clone keep
-pipeline/  tools/       working (python run.py, python -m tools.status)
 examples/demo.py        the offline demonstration
 tests/                  offline tests and the in-memory Drive they use
 ```
@@ -69,11 +67,13 @@ flowchart LR
 3. For each video ID not recorded as `completed`: download its English
    captions, clean them, build the header and body, and upload. The
    manifest is saved after every video, atomically, so an interrupted
-   run resumes where it stopped. With `--limit N`, new videos are taken
-   first, then ones to retry after a failure, then ones already found to
-   have no captions or to be unavailable; without it, playlist order.
+   run resumes where it stopped. Videos never tried before come first,
+   then ones to retry after a failure, then ones already found to have no
+   captions or to be unavailable; within each group, playlist order.
+   `--limit N` takes the first N in that order. Videos that fail on every
+   run therefore never keep a run from reaching new ones.
 4. For videos renamed on YouTube, rename the Drive file and update its
-   header `Title:` line.
+   header `Title:` line. Skipped when the run has already stopped early.
 5. Report what was added, skipped, renamed, and what left the playlist.
    Nothing is ever deleted.
 
@@ -131,14 +131,15 @@ the header and the name together, so the two never disagree.
   attempts with exponential backoff (2 s doubling to a 64 s cap) plus
   jitter. The token refresh uses the same rule for network errors.
   Other errors, such as a 403 for missing permission, a bad certificate
-  or a local file error, are raised at once. Exhausted retries on a rate
-  limit or quota while renaming stop the run with exit 2. While
-  uploading, each video whose upload still fails counts as a failed item
-  (exit 4, retried next run), and a run of such failures trips the
-  safety cut-off, which stops the run with exit 2. Exhausted retries of
-  any temporary failure on the calls made before the first write (reading the folder,
-  checking the account, listing the folder): the next run is expected to
-  work. A permanent error there is exit 1.
+  or a local file error, are raised at once. A rate limit or quota that
+  outlasts the retries, while uploading or renaming, stops the run with
+  exit 2 before the next video. Any other upload that still fails counts
+  as a failed item (exit 4, retried next run), and a run of such
+  failures trips the circuit breaker (exit 2). Exhausted retries of any
+  temporary failure on the calls made before the first write (reading
+  the folder, checking the account, listing the folder) are exit 2 as
+  well: the next run is expected to work. A permanent error there is
+  exit 1.
 - **Uploads are not blindly retried.** Every file the tool creates
   carries its video ID as a private Drive app property. If a create call
   fails, the folder is searched for a file with that property before any
@@ -162,15 +163,23 @@ the header and the name together, so the two never disagree.
   playlist.
 - **A circuit breaker** stops the run after 5 consecutive or 50 total
   failures in a run. That pattern means something systemic (expired
-  credentials, lost network, quota), and stopping keeps the manifest
-  accurate instead of filling it with failed entries.
+  credentials, lost network, quota, YouTube throttling), and stopping
+  keeps the manifest accurate instead of filling it with failed entries.
+  A video that fails with exactly the message it failed with on the last
+  run (a premiere not yet out, a yt-dlp message the tool does not
+  classify) is recorded as failed but not counted: that failure belongs
+  to the video, not to this run. A throttle always counts.
 
 ## Locking
 
 Every command that changes a folder or its manifest takes an exclusive
 per-folder lock: an OS file lock (`flock` on macOS and Linux, `msvcrt` on
 Windows) that the OS releases when the process exits, so a crashed run
-never blocks the next one. A second run on the same folder exits 3.
+never blocks the next one. A second run on the same folder exits 3. A
+run that saves a manifest (`sync --apply`, `bootstrap --apply`) also
+locks that manifest file, so two runs on different folders given the
+same `--manifest` name cannot overwrite each other's records: the second
+exits 3 too.
 Ctrl-C ends a command with exit 130 and one line, not a traceback; the
 lock is released and any half-written manifest file removed as the
 command unwinds. The queue gives the job it interrupted a few seconds to
@@ -198,7 +207,7 @@ opens a browser and caches a refresh token per profile. After that:
 
 ## Caption track choice
 
-`pipeline/fetch.py` asks yt-dlp for the English tracks
+`yt2drive/pipeline/fetch.py` asks yt-dlp for the English tracks
 `en-orig,en-US,en-GB,en-.*,en` (`en-.*` is a regex for any other
 regional English, such as `en-CA`). The automatic `en` track is asked
 for last because YouTube often refuses it with 429, and a refused track
@@ -218,16 +227,16 @@ If yt-dlp wrote no track list, every file is ranked as in step 2.
 YouTube's automatic captions roll: each cue shows the line already
 shown and then the new line, and a ~10 ms cue between them shows the
 finished line again, so naive concatenation repeats most sentences two
-or three times. `pipeline/clean.py` parses the WebVTT into timed cues
-and reads that layout rather than comparing text: it keeps the last line
-of each rolling cue and skips the ~10 ms snapshots. Because no words are
+or three times. `yt2drive/pipeline/clean.py` parses the WebVTT into
+timed cues and reads that layout rather than comparing text: it keeps
+the last line of each rolling cue and skips the ~10 ms snapshots. Because no words are
 matched against other words, speech the speaker really repeats ("no,
 no") is kept. Rolling auto-captions are recognised by their inline word
 timings; other tracks keep every line of every cue.
 
 ## Output format
 
-Every write path builds its text in `pipeline/format.py`:
+Every write path builds its text in `yt2drive/pipeline/format.py`:
 
 ```text
 Title: How Rivers Carve Canyons

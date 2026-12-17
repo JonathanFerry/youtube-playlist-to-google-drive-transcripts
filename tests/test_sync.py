@@ -414,6 +414,19 @@ class SyncWithMockedDrive(MockedServices):
         self.assertEqual({vid: r["status"] for vid, r in rows.items()}, {A: "completed"})
         self.assertEqual([p.name for p in self.root.glob(".*.tmp")], [])
 
+    def test_a_manifest_another_folder_is_saving_is_refused(self):
+        from yt2drive.pipeline import lock
+
+        with (
+            patch.object(run, "load_config", return_value=self.cfg),
+            lock.ManifestLock(self.mc, "OTHERFOLDER01", "other.json"),
+        ):
+            rc = self.cli(run, "--apply", "--manifest", self.mc)
+        self.assertEqual(rc, run.EXIT_LOCKED)
+        self.assertIn("is already in use", self.log.getvalue())
+        self.assertFalse(self.mc.exists())
+        self.api.create.assert_not_called()
+
     def test_save_error_is_not_success(self):
         full = OSError(errno.ENOSPC, "mock disk full")
         with patch.object(mf.os, "fsync", side_effect=full):
@@ -488,9 +501,18 @@ class FailurePaths(SyncFixture):
         self.assertEqual(run._run(self.args, self.cfg_expecting("tester@example.com"), False), 0)
 
     def test_an_account_that_cannot_be_checked_cannot_start(self):
-        with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
+        unauthorised = FakeHttpError(401, "Invalid Credentials")
+        with patch.object(run.auth, "signed_in_email", side_effect=unauthorised):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
+
+    def test_a_bug_while_listing_the_folder_is_not_reported_as_a_drive_failure(self):
+        with (
+            patch.object(run, "reconcile", side_effect=NameError("name '_Req' is not defined")),
+            self.assertRaises(NameError),
+        ):
+            run._run(self.args, self.cfg("txt"), False)
+        self.assertNotIn("could not list the Drive folder", self.out.getvalue())
 
     def test_a_temporary_drive_failure_at_the_start_stops_the_run(self):
         # Retried, then exit 2 ("try again later"), not 1 ("configuration").
@@ -611,6 +633,18 @@ class FailurePaths(SyncFixture):
         self.assertEqual(upload.call_count, 1)
         self.assertIn("STOPPING: quota", self.out.getvalue())
         self.assertIn("Reached 0 of 2.", self.out.getvalue())
+
+    def test_a_rate_limit_that_outlasts_the_upload_retries_stops_the_run(self):
+        self.videos.append(fetch.Video(B, "Second"))
+        limited = FakeHttpError(403, "User rate limit exceeded", "userRateLimitExceeded")
+        self.drive.faults = {"create": [limited] * drive_mod.CREATE_ATTEMPTS}
+        result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertIn("STOPPING: rate limited after 3 upload attempts", self.out.getvalue())
+        self.assertIn("Reached 0 of 2.", self.out.getvalue())
+        self.assertEqual(self.drive.creates, 0)
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_OK)
+        self.assertEqual(self.drive.creates, 2)
 
     def test_a_failed_checkpoint_save_stops_the_run(self):
         with patch.object(mf.Manifest, "save", side_effect=mf.ManifestSaveError("disk full")):
@@ -748,9 +782,112 @@ class Limit(SyncFixture):
             self.limited(3)  # the failed ones, then the known empty one
             self.assertEqual(self.fetched[3:], [X, Y, self.D1])
 
-    def test_without_a_limit_the_playlist_order_is_kept(self):
+    def test_without_a_limit_new_videos_still_come_first(self):
         self.limited(0)
-        self.assertEqual(self.fetched, [self.D1, self.D2, A])
+        self.assertEqual(self.fetched, [A, self.D1, self.D2])
+
+
+class PagedListing(SyncFixture):
+    """A folder listed over several pages is read in full."""
+
+    def test_every_page_of_the_folder_is_read(self):
+        ids = [f"p{n:010d}" for n in range(7)]
+        self.videos[:] = [fetch.Video(v, f"Video {n}") for n, v in enumerate(ids)]
+        self.drive.max_page_size = 2
+        self.drive.add("notes.pdf", "not a transcript", mime="application/pdf")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_OK)
+        self.assertEqual(self.drive.creates, 7)
+
+        # A file on the last page is trashed: only it is uploaded again.
+        last = drive_mod.list_docs(self.drive, "F")[-1]
+        self.drive.store[last["id"]]["trashed"] = True
+        calls = self.drive.list_calls
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_OK)
+        self.assertEqual(self.drive.creates, 8)
+        self.assertGreaterEqual(self.drive.list_calls - calls, 3)  # 6 live files, 2 a page
+
+    def test_list_docs_keeps_only_transcript_types(self):
+        self.drive.max_page_size = 1
+        for n, mime in enumerate(["text/plain", "application/pdf", DOC_MIME, "text/markdown"]):
+            self.drive.add(f"file {n}", "x", mime=mime)
+        names = [f["name"] for f in drive_mod.list_docs(self.drive, "F")]
+        self.assertEqual(names, ["file 0", "file 2", "file 3"])
+
+
+class RepeatFailures(SyncFixture):
+    """Videos that fail on every run never stop the run before new ones."""
+
+    STUCK = [f"s{n:010d}" for n in range(6)]
+    PREMIERE = "ERROR: [youtube] xyz: Premieres in 3 days"
+
+    def setUp(self):
+        super().setUp()
+        self.fetched: list[str] = []
+        self.failing = self.premiere
+
+        def captions(video_id, cookies):
+            self.fetched.append(video_id)
+            if video_id in self.STUCK:
+                raise self.failing()
+            return VTT
+
+        self.enterContext(patch.object(run.fetch, "captions", side_effect=captions))
+        self.videos[:] = [fetch.Video(v, f"Stuck {v}") for v in self.STUCK]
+
+    def premiere(self):
+        return fetch.FetchFailed(self.PREMIERE)
+
+    def run_once(self):
+        return run.sync(self.args, self.cfg("txt"), False)
+
+    def test_a_new_video_behind_repeat_failures_is_processed(self):
+        # The first run fails all six, as a systemic problem would: the
+        # breaker stops it after five.
+        first = self.run_once()
+        self.assertEqual((first.exit_code, len(first.failed)), (run.EXIT_STOPPED, 5))
+        self.videos.append(fetch.Video(A, "New upload"))
+        self.fetched.clear()
+        second = self.run_once()
+        # New first: the sixth, never reached before, then the new upload.
+        self.assertEqual(self.fetched[:2], [self.STUCK[5], A])
+        self.assertEqual(self.row(A)["status"], mf.COMPLETED)
+        # The five fail as before and are not counted; the sixth is new.
+        self.assertEqual((second.exit_code, len(second.failed)), (run.EXIT_PARTIAL, 6))
+        self.assertIn("the same as last run", self.out.getvalue())
+        self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
+
+    def test_a_different_failure_still_counts(self):
+        self.run_once()
+        self.failing = lambda: fetch.FetchFailed("ERROR: Unable to download webpage")
+        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+
+    def test_throttling_now_still_trips_the_breaker_on_retries(self):
+        self.failing = lambda: fetch.RateLimited("HTTP Error 429")
+        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+        result = self.run_once()  # the same throttle message as last run
+        self.assertEqual((result.exit_code, len(result.failed)), (run.EXIT_STOPPED, 5))
+
+    def test_new_videos_failing_now_trip_the_breaker_first(self):
+        self.run_once()
+        fresh = [f"n{n:010d}" for n in range(5)]
+        self.videos += [fetch.Video(v, "New") for v in fresh]
+        self.STUCK = self.STUCK + fresh
+        self.fetched.clear()
+        result = self.run_once()
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(self.fetched, [self.STUCK[5], *fresh[:4]])
+
+    def test_no_renames_once_the_run_has_stopped(self):
+        self.videos[:] = [fetch.Video(A, "Interview")]
+        self.assertEqual(self.run_once().exit_code, run.EXIT_OK)
+        self.videos[:] = [fetch.Video(A, "Interview, renamed")] + [
+            fetch.Video(v, "Stuck") for v in self.STUCK
+        ]
+        with patch.object(run.drive_mod, "rename") as rename:
+            result = self.run_once()
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        rename.assert_not_called()
+        self.assertEqual(self.row(A)["title"], "Interview")
 
 
 class SharedDrives(SyncFixture):

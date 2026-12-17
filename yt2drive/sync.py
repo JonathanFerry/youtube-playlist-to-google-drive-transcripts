@@ -1,5 +1,5 @@
 """
-sync.py - the pipeline (yt2drive sync; python run.py in a checkout).
+sync.py - the pipeline (yt2drive sync).
 
 Append-and-report. New videos are processed; everything already in the
 manifest is skipped; videos removed from the playlist keep their
@@ -19,11 +19,11 @@ Exit status:
        terminal to do it in, or Drive refused access for a reason that is
        not temporary
   2    stopped early: the circuit breaker tripped, quota or a rate limit
-       ran out, or a temporary failure (the network, a timeout, an HTTP
-       5xx or 429, YouTube throttling) while reading the Drive folder,
-       checking the account, listing the folder or the playlist, or
-       refreshing the Google token; run again later
-  3    another run holds this folder
+       ran out while uploading or renaming, or a temporary failure (the
+       network, a timeout, an HTTP 5xx or 429, YouTube throttling) while
+       reading the Drive folder, checking the account, listing the folder
+       or the playlist, or refreshing the Google token; run again later
+  3    another run holds this folder or this manifest
   4    finished, but some videos failed, still need formatting, or could
        not be renamed; the next run retries them
   5    the manifest could not be saved; the run stopped before uploading
@@ -46,7 +46,7 @@ import re
 import sys
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth, fetch
@@ -56,7 +56,16 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.clean import vtt_to_text
-from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.exits import (
+    EXIT_LOCKED,
+    EXIT_OK,
+    EXIT_PARTIAL,
+    EXIT_START,
+    EXIT_STOPPED,
+    EXIT_UNSAVED,
+    EXIT_UNUSABLE,
+)
+from yt2drive.pipeline.lock import AlreadyRunning, FolderLock, ManifestLock
 from yt2drive.pipeline.manifest import (
     COMPLETED,
     FAILED,
@@ -67,8 +76,10 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestError,
     ManifestSaveError,
+    manifest_path,
 )
 from yt2drive.pipeline.resilience import (
+    API_ERRORS,
     CircuitBreaker,
     QuotaExhausted,
     is_not_found,
@@ -79,11 +90,9 @@ from yt2drive.pipeline.resilience import (
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
 PLACEHOLDER_TITLE = re.compile(r"^\[(Deleted|Private|Unavailable) video\]$")
+RATE_LIMITED = "rate limited"  # how a throttled caption fetch's note begins
 
 log = plog.get("run")
-
-EXIT_OK, EXIT_START, EXIT_STOPPED, EXIT_LOCKED, EXIT_PARTIAL, EXIT_UNSAVED = 0, 1, 2, 3, 4, 5
-EXIT_UNUSABLE = 6  # this playlist or folder, not the setup: see the docstring
 
 
 def fetch_captions_with_backoff(video_id, cookies_browser, on_throttle=None):
@@ -141,7 +150,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
     except fetch.RateLimited as exc:
         # Counts as a failure so the circuit breaker can see a sustained
         # throttle. Retryable on a later run.
-        base.status, base.note = FAILED, f"rate limited: {exc}"
+        base.status, base.note = FAILED, f"{RATE_LIMITED}: {exc}"
         return base, None
     except fetch.NoCaptions as exc:
         base.status, base.note = NO_CAPTIONS, str(exc)
@@ -218,11 +227,7 @@ def file_format_of(mime: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = args_mod.ArgumentParser(
-        description="Archive a playlist's English captions to Drive.",
-        epilog=plog.exit_help(__doc__),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    ap = args_mod.command_parser("Archive a playlist's English captions to Drive.", __doc__)
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
         "--fetch",
@@ -234,8 +239,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--limit",
         type=config_mod.non_negative_int,
         default=0,
-        help="process at most N videos (0: no limit); new videos come first, then "
-        "failed ones, then ones already found to have no captions or to be unavailable",
+        help="process at most N videos (0: no limit). Every run takes new videos "
+        "first, then failed ones, then ones already found to have no captions or "
+        "to be unavailable",
     )
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
@@ -290,7 +296,10 @@ def _main() -> int:
         return _run(args, cfg, dry)
 
     try:
-        with FolderLock(cfg.folder_id, args.manifest):
+        with (
+            FolderLock(cfg.folder_id, args.manifest),
+            ManifestLock(manifest_path(args.manifest), cfg.folder_id, args.manifest),
+        ):
             return _run(args, cfg, dry)
     except AlreadyRunning as exc:
         log.error(f"\nREFUSING TO START\n\n{exc}\n")
@@ -369,7 +378,7 @@ def sync(args, cfg, dry) -> RunResult:
             ),
             label="folder",
         )
-    except Exception as exc:
+    except API_ERRORS as exc:
         log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
         # Drive answers 404 for a folder that does not exist or is not
         # shared with this account. A network failure, a 5xx or exhausted
@@ -386,7 +395,7 @@ def sync(args, cfg, dry) -> RunResult:
     if cfg.account_email:
         try:
             who = auth.signed_in_email(drive)
-        except Exception as exc:
+        except API_ERRORS as exc:
             log.error(f"ERROR: could not check the signed-in account: {exc}")
             return drive_unreachable(exc)
         if who != cfg.account_email:
@@ -427,13 +436,13 @@ def sync(args, cfg, dry) -> RunResult:
 
     try:
         state = reconcile(manifest, drive, cfg.folder_id)
-    except Exception as exc:
+    except API_ERRORS as exc:
         log.error(f"ERROR: could not list the Drive folder: {exc}")
         return drive_unreachable(exc)
 
-    todo = [v for v in videos if not manifest.is_done(v.video_id)]
+    todo = work_order([v for v in videos if not manifest.is_done(v.video_id)], manifest)
     if args.limit > 0:
-        todo = within_limit(todo, manifest, args.limit)
+        todo = todo[: args.limit]
 
     log.info(f"To process : {len(todo)}")
     log.info(
@@ -446,8 +455,10 @@ def sync(args, cfg, dry) -> RunResult:
     else:
         process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result)
 
-    # Only when the manifest is being saved; a dry run lists them.
-    if cfg.sync_renames and not result.unsaved:
+    # Only when the manifest is being saved (a dry run lists them), and not
+    # once the run has stopped: every rename would meet the same quota,
+    # throttle or outage.
+    if cfg.sync_renames and not result.unsaved and not result.stopped_early:
         sync_titles(videos, manifest, state, drive, docs_api, result, dry)
 
     # Recorded only now, so new entries get their stamp too.
@@ -478,14 +489,14 @@ def drive_unreachable(exc: Exception) -> RunResult:
     return RunResult(EXIT_START)
 
 
-def within_limit(todo: list, manifest: Manifest, limit: int) -> list:
-    """The first limit videos of todo: new ones, then failed, then known empty.
+def work_order(todo: list, manifest: Manifest) -> list:
+    """todo in the order a run takes it: new videos, then failed, then known empty.
 
     New videos (never tried) come first, then ones to retry after a
     failure, then ones already found to have no captions or to be
-    unavailable. Otherwise videos that fail or are empty on every run
-    would fill the limit each time, and the videos after them would never
-    be reached. Within each group the playlist order is kept.
+    unavailable; within each group the playlist order is kept. Otherwise
+    videos that fail on every run would come first each time and stop the
+    run, or fill a --limit, before the videos after them were reached.
     """
 
     def rank(video) -> int:
@@ -494,7 +505,25 @@ def within_limit(todo: list, manifest: Manifest, limit: int) -> list:
             return 0
         return 2 if entry.status in (NO_CAPTIONS, UNAVAILABLE) else 1
 
-    return sorted(todo, key=rank)[:limit]
+    return sorted(todo, key=rank)
+
+
+def failed_as_before(before: Entry | None, entry: Entry) -> bool:
+    """Whether entry failed exactly as the same video did on the last run.
+
+    Such a failure belongs to the video (a premiere not yet out, a
+    message yt-dlp does not classify), not to this run, so it is not
+    counted by the circuit breaker: a few such videos must not stop every
+    run before it reaches the rest. A throttle always counts, because it
+    says YouTube is limiting this run now.
+    """
+    return (
+        before is not None
+        and before.status == FAILED
+        and bool(entry.note)
+        and before.note == entry.note
+        and not entry.note.startswith(RATE_LIMITED)
+    )
 
 
 def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:
@@ -582,6 +611,7 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
         log.info(f"[{i}/{len(todo)}] {video.title[:56]}{eta}")
 
         existing = manifest.get(video.video_id)
+        before = replace(existing) if existing else None  # as the last run left it
         stats = None
         try:
             if (
@@ -643,6 +673,9 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
             log.warning(f"        uploaded, {entry.note}")
             result.pending.append(entry)
             breaker.record_failure(entry.note)
+        elif failed_as_before(before, entry):
+            log.warning(f"        FAIL ({entry.note}); the same as last run")
+            result.failed.append(entry)
         else:
             log.warning(f"        FAIL ({entry.note})")
             result.failed.append(entry)
