@@ -390,3 +390,57 @@ class FailurePaths(SyncFixture):
         with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
+
+
+class Limit(SyncFixture):
+    """--limit reaches new videos even behind ones that have nothing to fetch."""
+
+    D1, D2 = "d1234567890", "e1234567890"
+
+    def setUp(self):
+        super().setUp()
+        m = mf.Manifest(self.root / "m.json", "F")
+        m.record(mf.Entry(self.D1, mf.NO_CAPTIONS, "No captions"))
+        m.record(mf.Entry(self.D2, mf.UNAVAILABLE, "[Private video]"))
+        m.save()
+        self.videos[:] = [
+            fetch.Video(self.D1, "No captions"),
+            fetch.Video(self.D2, "[Private video]"),
+            fetch.Video(A, "Interview"),
+        ]
+        self.fetched = []
+
+        def captions(video_id, cookies):
+            self.fetched.append(video_id)
+            if video_id == self.D1:
+                raise fetch.NoCaptions("none")
+            if video_id == self.D2:
+                raise fetch.Unavailable("private video")
+            return VTT
+
+        self.enterContext(patch.object(run.fetch, "captions", side_effect=captions))
+
+    def limited(self, n):
+        return run.sync(NS(manifest="m.json", limit=n, apply=True), self.cfg("txt"), False)
+
+    def test_new_videos_come_before_known_empty_ones(self):
+        for _ in range(3):
+            self.limited(2)
+        self.assertEqual(self.fetched[:2], [A, self.D1])
+        self.assertEqual(len(self.drive.live()), 1)
+        self.assertEqual(self.row()["status"], mf.COMPLETED)
+
+    def test_known_empty_videos_are_still_retried_within_the_limit(self):
+        self.limited(3)
+        self.assertEqual(self.fetched, [A, self.D1, self.D2])
+
+    def test_failed_videos_keep_their_place(self):
+        m = mf.Manifest.load_or_new("F", "m.json")
+        m.record(mf.Entry(self.D2, mf.FAILED, "Was throttled"))
+        m.save()
+        self.limited(2)
+        self.assertEqual(self.fetched, [self.D2, A])
+
+    def test_without_a_limit_the_playlist_order_is_kept(self):
+        self.limited(0)
+        self.assertEqual(self.fetched, [self.D1, self.D2, A])

@@ -207,7 +207,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--limit",
         type=config_mod.non_negative_int,
         default=0,
-        help="stop after N new videos (0: no limit)",
+        help="process at most N videos (0: no limit); new and failed videos come "
+        "before ones already found to have no captions or to be unavailable",
     )
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
@@ -377,7 +378,7 @@ def sync(args, cfg, dry) -> RunResult:
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
     if args.limit > 0:
-        todo = todo[: args.limit]
+        todo = within_limit(todo, manifest, args.limit)
 
     log.info(f"To process : {len(todo)}")
     log.info(
@@ -407,6 +408,22 @@ def sync(args, cfg, dry) -> RunResult:
 
     report(result, manifest, dry)
     return result
+
+
+def within_limit(todo: list, manifest: Manifest, limit: int) -> list:
+    """The first limit videos of todo, putting videos that still need work first.
+
+    A video already found to have no captions or to be unavailable is
+    retried only after new and failed videos; otherwise a run of them at
+    the head of the playlist would fill the limit on every run and the
+    videos after them would never be reached. Order is otherwise kept.
+    """
+
+    def known_empty(video) -> bool:
+        entry = manifest.get(video.video_id)
+        return entry is not None and entry.status in (NO_CAPTIONS, UNAVAILABLE)
+
+    return sorted(todo, key=known_empty)[:limit]
 
 
 def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:

@@ -21,6 +21,9 @@ All notable changes to this project. Versions follow
 - `queue`, and its dry run, check every job's `file_format` and `account`
   before the first job starts. `file_format` is read case-insensitively,
   as in `config.toml`.
+- `sync --limit N` takes new and failed videos before ones already found
+  to have no captions or to be unavailable, so those can no longer fill
+  the limit on every run.
 - Windows is supported and tested in CI.
 - `queue --wait-for-pid` works on Windows.
 - The README is shorter and leads with an image of the offline demo.
