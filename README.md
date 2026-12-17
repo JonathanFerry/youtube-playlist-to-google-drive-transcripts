@@ -82,9 +82,10 @@ yt2drive sync --apply     # fetch, clean and upload
 - **Never deletes.** Videos that leave the playlist keep their
   transcripts; renamed videos keep their file.
 - **Dry run by default.** Nothing changes until `--apply`.
-- **Unattended-safe.** Distinct exit codes for scripts and cron, a
-  folder lock against overlapping runs, and no browser prompts outside a
-  terminal.
+- **Unattended-safe.** Distinct exit codes for scripts and cron (2 means
+  try again later, 1 means fix the setup; see
+  [usage](docs/usage.md#exit-status)), a folder lock against overlapping
+  runs, and no browser prompts outside a terminal.
 - **Maintenance tools** for importing an existing folder, auditing gaps,
   exporting, de-duplicating and monitoring long runs
   ([usage](docs/usage.md)).
@@ -147,9 +148,10 @@ Details: [docs/architecture.md](docs/architecture.md).
   (`bootstrap`, `rename-to-titles`) read it, and a sync rename updates
   the header and the file name together so they cannot disagree.
 - **No browser on token refresh.** A network failure while refreshing
-  is retried and then ends the run with exit 2; a revoked token ends it
-  with exit 1. Only an interactive terminal may open a sign-in, so a
-  scheduled run fails fast with a clear message instead of hanging.
+  is retried and then ends the run with exit 2; a revoked or unreadable
+  token ends it with exit 1. Only an interactive terminal may open a
+  sign-in, so a scheduled run fails fast with a clear message instead of
+  hanging.
 - **Append-only by design.** A video pulled from YouTube leaves its
   transcript as the only copy, so removal is never mirrored and the
   config option to do so is refused. The one cleanup command only moves
@@ -191,7 +193,7 @@ mypy
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs on
 Python 3.11 to 3.14 on Ubuntu, 3.13 on macOS and 3.12 on Windows: lint,
-type check, the test suite (about 380 tests) with an 84% branch-coverage
+type check, the test suite (about 460 tests) with an 84% branch-coverage
 floor, `--help` for every command, the offline demo, a check that the
 wheel ships only the `yt2drive` package, and the tests again from the
 source distribution.

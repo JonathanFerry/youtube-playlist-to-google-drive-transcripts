@@ -26,18 +26,25 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.manifest import COMPLETED, Entry, Manifest, ManifestSaveError
+from yt2drive.pipeline.manifest import (
+    COMPLETED,
+    Entry,
+    Manifest,
+    ManifestError,
+    ManifestSaveError,
+)
 from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -107,8 +114,9 @@ def norm_title(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+@plog.handles_ctrl_c("yt2drive bootstrap")
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = args_mod.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write manifest.json")
     ap.add_argument("--folder-id", default="", help="override config folder")
     ap.add_argument("--manifest", default="manifest.json")
@@ -145,7 +153,14 @@ def _bootstrap(args, cfg, folder_id) -> int:
     if not files:
         print("Nothing to bootstrap. An empty manifest is correct for a new folder.")
 
-    manifest = Manifest.load_or_new(folder_id, args.manifest)
+    try:
+        manifest = Manifest.load_or_new(
+            folder_id,
+            args.manifest,
+            folder_source="--folder-id" if args.folder_id else "config.toml",
+        )
+    except ManifestError as exc:
+        raise SystemExit(str(exc)) from None
     matched, duplicates, unparsed, conflicts = 0, [], [], []
     recovered = []
     seen_ids: dict[str, str] = {}

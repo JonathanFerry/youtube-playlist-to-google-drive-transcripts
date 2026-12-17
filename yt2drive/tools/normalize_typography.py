@@ -22,13 +22,14 @@ Exit status: 0 done, 1 a document could not be checked or styled,
 
 from __future__ import annotations
 
-import argparse
 import sys
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.lock import run_locked
@@ -117,8 +118,9 @@ def audit(docs_api, file_id: str) -> list[str]:
     return sorted(issues)
 
 
+@plog.handles_ctrl_c("yt2drive normalize-typography")
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Apply the house typography to Google Docs.")
+    ap = args_mod.ArgumentParser(description="Apply the house typography to Google Docs.")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--folder-id", default="")
     auth.add_account_arguments(ap)

@@ -10,9 +10,11 @@ and --quiet keeps only warnings and errors.
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import os
 import sys
+from collections.abc import Callable
 
 LOGGER_NAME = "yt2drive"
 # Error handlers that never raise on a character the stream cannot encode.
@@ -84,8 +86,53 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("-q", "--quiet", action="store_true", help="show only warnings and errors")
 
 
+def exit_help(doc: str | None) -> str:
+    """The "Exit status:" section at the end of a module docstring, for --help."""
+    return "exit status:\n" + (doc or "").split("Exit status:\n", 1)[-1].rstrip()
+
+
 def configure(verbose: bool = False, quiet: bool = False) -> None:
     get().setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
+
+
+# Exit status after Ctrl-C: 128 + SIGINT, as shells report it.
+EXIT_INTERRUPTED = 130
+
+
+def interrupted(command: str, detail: str = "") -> int:
+    """Report Ctrl-C in one line, with no traceback; returns EXIT_INTERRUPTED.
+
+    Called once the interrupted work has unwound, so locks are released
+    and temporary files removed by then.
+    """
+    try:
+        print(
+            f"\n{command}: interrupted (Ctrl-C).{' ' + detail if detail else ''}", file=sys.stderr
+        )
+        sys.stderr.flush()
+    except (OSError, ValueError):  # stderr closed or gone
+        pass
+    return EXIT_INTERRUPTED
+
+
+def handles_ctrl_c(command: str) -> Callable[[Callable[[], int]], Callable[[], int]]:
+    """Make a command's main() report Ctrl-C in one line and return 130.
+
+    For the tools, so `python -m tools.<tool>` and `python -m
+    yt2drive.tools.<tool>` behave as `yt2drive <tool>` does.
+    """
+
+    def decorate(main: Callable[[], int]) -> Callable[[], int]:
+        @functools.wraps(main)
+        def run() -> int:
+            try:
+                return main()
+            except KeyboardInterrupt:
+                return interrupted(command)
+
+        return run
+
+    return decorate
 
 
 def child_flags(args: argparse.Namespace) -> list[str]:

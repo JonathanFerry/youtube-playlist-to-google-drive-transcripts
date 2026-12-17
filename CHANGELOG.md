@@ -3,27 +3,74 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-17
+
+### Exit codes
+What a script reading the exit status sees differently from 1.1.0.
+
+`yt2drive sync`:
+- **6 (new)**: this playlist, folder or manifest cannot be used, and
+  nothing was changed. That is a playlist that does not exist, is
+  private or could not be listed completely; a folder that was not found
+  or is read-only; or a manifest that cannot be read or belongs to
+  another folder. All of these exited 1 before.
+- **2** now also covers a temporary failure on the first Drive calls
+  (reading the folder, checking the account, listing the folder): a
+  network error (including "Network is unreachable" and "No route to
+  host"), a timeout, an HTTP 5xx or 429, or Drive's rate limit or quota
+  (daily and project quotas included), after retries. These exited 1
+  before. A permanent error there (such as a missing permission) still
+  exits 1.
+- **2** now also covers a rate limit or quota that runs out while files
+  are being renamed. This exited 4 before, after every remaining rename
+  had been retried against it.
+- **2** now also covers an HTTP 5xx from YouTube, or a network failure
+  such as "Resource temporarily unavailable", while listing the
+  playlist. A 503 ("Service Unavailable") or "temporarily unavailable"
+  exited 6 before.
+- **130 (new)**: Ctrl-C, with one line instead of a traceback. Before,
+  Python's own handling ended the process by the signal, which a shell
+  also reports as 130, but a parent process saw -2.
+- **1** now means only a set-up problem that would fail for any
+  playlist: a bad command line, configuration, a missing `yt-dlp`, the
+  wrong signed-in account, a token file that cannot be read, a sign-in
+  needed outside a terminal, or a permanent Drive refusal.
+- 0, 3, 4 and 5 are unchanged.
+
+`yt2drive queue --apply`:
+- **6 (new)**: the queue ran to the end, but at least one job failed on
+  its own (its sync exited 3 or 6). Before, such a job stopped the queue
+  (exit 2), and so did a job whose manifest could not be read or
+  belonged to another folder.
+- **130 (new)**: Ctrl-C. This exited 2 before.
+- 0, 1, 2 and 4 keep their meanings. 2 still means the queue stopped on
+  a systemic failure: a job exited 1, 2 or 5, or ended any other way
+  (including a job interrupted on its own, without the queue).
+
+Every command:
+- **130 (new)** on Ctrl-C, with one line instead of a traceback, from
+  all 13 `yt2drive` commands however they are started (`yt2drive
+  <command>`, `python -m yt2drive...`, and `python run.py`, `python
+  run_queue.py` and `python -m tools.<tool>` in a checkout). `status
+  --watch` and `watchdog` exited 0 on Ctrl-C before; the others printed
+  a traceback.
+- **1 (was 2)** for a bad command line (an unknown option or a
+  malformed value) and for `yt2drive` with an unknown command. argparse's
+  usual 2 would read as "try again later".
 
 ### Changed
-- **Exit codes.** `sync` exits 6 (new) when this playlist or folder cannot
-  be used: the playlist does not exist, is private or could not be
-  listed completely, or the folder was not found or is read-only. These
-  exited 1 before; 1 now means only a start-up problem that would fail
-  for any playlist (configuration, sign-in, the account check, a missing
-  `yt-dlp`).
 - **The queue goes on past a job's own failure.** A job whose sync exits
   3 or 6 is recorded and the next job starts; before, any exit other
-  than 0 or 4 stopped the queue. Exits 1, 2 and 5, Ctrl-C and anything
-  else still stop it. The queue exits 6 (new) when it ran to the end but
-  a job failed; 0, 1, 2 and 4 keep their meanings. The summary names the
-  failed jobs and why.
+  than 0 or 4 stopped the queue. Exits 1, 2 and 5 and anything else
+  still stop it, and so does Ctrl-C. The summary names the failed jobs
+  and why.
 - `queue`, and its dry run, check every job's `file_format` and `account`
   before the first job starts. `file_format` is read case-insensitively,
   as in `config.toml`.
-- `sync --limit N` takes new and failed videos before ones already found
-  to have no captions or to be unavailable, so those can no longer fill
-  the limit on every run.
+- `sync --limit N` takes new videos first, then failed ones, then ones
+  already found to have no captions or to be unavailable, so videos that
+  fail or are empty on every run can no longer fill the limit each time.
+  Without `--limit`, videos are processed in playlist order as before.
 - Drive calls name shared drives, so a destination folder in a shared
   drive works.
 - Windows is supported and tested in CI.
@@ -33,8 +80,75 @@ All notable changes to this project. Versions follow
   `docs/usage.md` and `docs/architecture.md`.
 - `docs/demo.svg` is rendered from the demo's output by
   `examples/render_demo_svg.py`, and a test fails when it goes stale.
+- The code is one package, `yt2drive` (`yt2drive.sync`, `yt2drive.queue`,
+  `yt2drive.pipeline`, `yt2drive.tools`), and the wheel installs only that
+  name instead of the generic top-level `pipeline`, `tools`, `run`,
+  `run_queue` and `yt2drive` modules. In a clone, `python run.py`,
+  `python run_queue.py`, `python -m tools.<tool>` and imports such as
+  `from pipeline.lock import FolderLock` still work through thin
+  forwarders. The queue starts each job as `python -m yt2drive.sync`;
+  `tools.status` and `tools.watchdog` recognise both forms.
+- A dry run (`run.py` without `--apply`) lists the new videos and the
+  renames it would make without downloading any captions or pausing
+  between videos, so it finishes in seconds. `--fetch` keeps the old
+  behaviour (download and clean each new video's captions). A run no
+  longer pauses after its last video.
+- `run.py`, `run_queue.py` and the pipeline modules log through Python's
+  `logging` module. Default output is unchanged.
+- Tests run under pytest and are organised by behaviour; the fakes raise
+  real `HttpError`s, so the retry code runs in the tests.
+- CI adds ruff (lint and format), a coverage floor, Python 3.14, a macOS
+  job, a timeout and Dependabot.
+- `.gitignore` is regrouped and covers standard Python build and coverage
+  files.
+- Shorter code comments; unused code removed (`drive.get_name`,
+  `format.SOURCE_ASR`, the `as_doc` parameters and the unused `docs_api`
+  argument of `drive.read_header`).
 
 ### Fixed
+- A temporary Drive failure at the start of a run (network, 5xx, rate
+  limit or quota) stops it with exit 2, "try again later", instead of
+  exit 1, which reads as a configuration problem.
+- "HTTP Error 503: Service Unavailable" from YouTube while listing the
+  playlist is temporary (exit 2), not a playlist that cannot be used
+  (exit 6). In a queue it now stops the queue instead of every job
+  failing in turn against the same outage.
+- "Video unavailable. This content isn't available, try again later",
+  YouTube's answer to a throttled session, counts as throttling: it is
+  retried with backoff and counted by the circuit breaker, instead of
+  recorded as a deleted video.
+- A network failure that the Google client passes on as a plain
+  `OSError` ("Network is unreachable", "No route to host") is retried
+  and then treated as temporary (exit 2), as the token refresh already
+  did; it exited 1 at once. Drive calls and the token refresh now share
+  one rule for network errors.
+- Drive's `dailyLimitExceeded` and `quotaExceeded` errors are retried
+  as rate limits and stop the run with exit 2 when they persist.
+- A rate limit or quota that runs out during the rename step stops the
+  run (exit 2), as it does during uploads, instead of retrying each
+  remaining rename five times and ending with exit 4.
+- "Resource temporarily unavailable" and other network failures while
+  listing the playlist are temporary (exit 2), not a playlist that
+  cannot be used (exit 6).
+- A bad command line exits 1 with the usage message, not 2.
+- Ctrl-C ends `sync`, `queue` and every other command with one line and
+  exit 130 instead of a traceback, including the `python -m
+  tools.<tool>` forwarders, `status --watch` and `watchdog`. The folder
+  lock is still released.
+  The queue gives the job it interrupted a few seconds to finish
+  cleanly, and its summary reports that job as interrupted, not as not
+  started.
+- One queue job's unreadable manifest, or a manifest that belongs to
+  another folder, no longer stops the whole queue: the job exits 6 and
+  the queue goes on. The mismatch message names where the folder ID came
+  from (`config.toml`, or `jobs.toml` / `--folder-id`) instead of always
+  saying `config.toml`.
+- A file adopted from an interrupted run whose header cannot be read is
+  recorded under its name in Drive, not the video's current title, so a
+  rename made on YouTube in between is still applied.
+- A token file that cannot be read (not JSON, not UTF-8, not a JSON
+  object, or missing fields) stops with a message to delete it and sign
+  in again, instead of a traceback.
 - A `.txt` header title wrapped in quotation marks keeps them when read
   back (by `bootstrap`, `rename-to-titles` and adoption).
 - `rename-to-titles` names a file exactly as `sync` does; it no longer
@@ -167,32 +281,6 @@ All notable changes to this project. Versions follow
   reads run logs from `logs/` in the state directory.
 - `run.sync()` returns a `RunResult` with the counts and exit code.
 
-### Changed
-- The code is one package, `yt2drive` (`yt2drive.sync`, `yt2drive.queue`,
-  `yt2drive.pipeline`, `yt2drive.tools`), and the wheel installs only that
-  name instead of the generic top-level `pipeline`, `tools`, `run`,
-  `run_queue` and `yt2drive` modules. In a clone, `python run.py`,
-  `python run_queue.py`, `python -m tools.<tool>` and imports such as
-  `from pipeline.lock import FolderLock` still work through thin
-  forwarders. The queue starts each job as `python -m yt2drive.sync`;
-  `tools.status` and `tools.watchdog` recognise both forms.
-- A dry run (`run.py` without `--apply`) lists the new videos and the
-  renames it would make without downloading any captions or pausing
-  between videos, so it finishes in seconds. `--fetch` keeps the old
-  behaviour (download and clean each new video's captions). A run no
-  longer pauses after its last video.
-- `run.py`, `run_queue.py` and the pipeline modules log through Python's
-  `logging` module. Default output is unchanged.
-- Tests run under pytest and are organised by behaviour; the fakes raise
-  real `HttpError`s, so the retry code runs in the tests.
-- CI adds ruff (lint and format), a coverage floor, Python 3.14, a macOS
-  job, a timeout and Dependabot.
-- `.gitignore` is regrouped and covers standard Python build and coverage
-  files.
-- Shorter code comments; unused code removed (`drive.get_name`,
-  `format.SOURCE_ASR`, the `as_doc` parameters and the unused `docs_api`
-  argument of `drive.read_header`).
-
 ## [1.1.0] - 2026-12-16
 
 ### Fixed
@@ -245,6 +333,6 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
-[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...HEAD
+[1.2.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/releases/tag/v1.0.0

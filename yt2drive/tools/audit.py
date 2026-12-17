@@ -23,7 +23,6 @@ be throttling. Reporting both as "failed" would be useless.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -31,7 +30,9 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import fetch
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -241,8 +242,9 @@ def render(selected: list[str] | None = None):
     return out, per_playlist
 
 
+@plog.handles_ctrl_c("yt2drive audit")
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Report what was captured and why not.")
+    ap = args_mod.ArgumentParser(description="Report what was captured and why not.")
     ap.add_argument("-o", "--output", default="")
     ap.add_argument(
         "--manifest",

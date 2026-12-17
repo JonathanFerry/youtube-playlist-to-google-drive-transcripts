@@ -10,6 +10,7 @@ Neither credentials.json nor token.json should ever enter a git repo.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -25,7 +26,7 @@ from googleapiclient.discovery import build
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import is_network_error, with_retry
 
 log = plog.get("auth")
 
@@ -191,7 +192,7 @@ def _transient(exc: Exception) -> bool:
     """A network failure, or a token-endpoint error Google marks as retryable."""
     if isinstance(exc, RefreshError):
         return bool(getattr(exc, "retryable", False))
-    return isinstance(exc, (TransportError, OSError))
+    return is_network_error(exc)
 
 
 def _refresh(creds) -> None:
@@ -228,7 +229,20 @@ def get_credentials() -> Credentials:
     if tp.exists():
         # Scopes come from the token file itself, so a token granted an
         # earlier scope set refreshes exactly as it was granted.
-        creds = Credentials.from_authorized_user_file(str(tp))
+        try:
+            # A token that is JSON but not an object ([], null, "x") would
+            # fail inside google-auth with an AttributeError.
+            if not isinstance(json.loads(tp.read_text(encoding="utf-8")), dict):
+                raise ValueError("not a JSON object")
+            creds = Credentials.from_authorized_user_file(str(tp))
+        except ValueError as exc:  # not JSON, not UTF-8, not an object, or fields missing
+            raise SystemExit(
+                f"The saved Google token for profile '{active_profile()}' cannot be read: "
+                f"{exc}\n  {tp}\n"
+                "Delete that file, then sign in again from a terminal: `yt2drive check-auth` "
+                "(`python -m tools.check_auth` in a code checkout) for the configured "
+                "profile, or a `yt2drive sync` run for another."
+            ) from None
 
     if creds and creds.valid:
         return creds

@@ -15,8 +15,13 @@ def test_folder_mismatch_refuses_to_run(tmp_path, monkeypatch):
     m = mf.Manifest(tmp_path / "x.json", "FOLDER_A")
     m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
     m.save()
-    with pytest.raises(SystemExit):
+    with pytest.raises(mf.ManifestError) as stop:
         mf.Manifest.load_or_new("FOLDER_B", "x.json")
+    assert "x.json is for folder : FOLDER_A" in str(stop.value)
+    assert "this run writes to folder : FOLDER_B (from config.toml)" in str(stop.value)
+    with pytest.raises(mf.ManifestError) as stop:
+        mf.Manifest.load_or_new("FOLDER_B", "x.json", folder_source="jobs.toml or --folder-id")
+    assert "(from jobs.toml or --folder-id)" in str(stop.value)
 
 
 def test_unknown_entry_keys_are_ignored(tmp_path, monkeypatch):
@@ -40,9 +45,9 @@ def test_unknown_entry_keys_are_ignored(tmp_path, monkeypatch):
 def test_unreadable_manifest_stops_with_its_path(tmp_path, monkeypatch, text):
     monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
     (tmp_path / "x.json").write_text(text, encoding="utf-8", errors="surrogateescape")
-    with pytest.raises(SystemExit) as stop:
+    with pytest.raises(mf.ManifestError) as stop:
         mf.Manifest.load_or_new("F", "x.json")
-    assert "x.json is unreadable" in str(stop.value.code)
+    assert "x.json is unreadable" in str(stop.value)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")

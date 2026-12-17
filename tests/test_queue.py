@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import sys
 import unittest
-from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 from tests.support import (
@@ -24,6 +24,38 @@ THREE_JOBS = (
     + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n'
     + '[[job]]\nname = "Three"\nfolder_id = "FOLDER0003"\nplaylist_url = "{P}3"\n'
 )
+
+
+class FakeProc:
+    """A job's process for subprocess.Popen: exits with returncode, or is
+    interrupted by Ctrl-C while the queue waits for it."""
+
+    def __init__(self, returncode=0, interrupt=False, exits=True):
+        self.returncode, self.interrupt, self.exits = returncode, interrupt, exits
+        self.signals: list = []
+        self.waits: list = []
+        self.killed = False
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if self.interrupt:
+            self.interrupt = False
+            raise KeyboardInterrupt
+        if not self.exits and not self.killed:
+            raise run_queue.subprocess.TimeoutExpired("sync", timeout)
+        return self.returncode
+
+    def poll(self):
+        return None if not self.exits and not self.killed else self.returncode
+
+    def send_signal(self, sig):
+        self.signals.append(sig)
+
+    def terminate(self):
+        self.signals.append("terminate")
+
+    def kill(self):
+        self.killed = True
 
 
 class Queue(Base):
@@ -57,9 +89,9 @@ class Queue(Base):
             args.add_argument("--apply", action="store_true")
             ns, _ = args.parse_known_args(cmd[3:])
             seen.append(ns)
-            return NS(returncode=codes.pop(0) if codes else 0)
+            return FakeProc(codes.pop(0) if codes else 0)
 
-        with patch.object(run_queue.subprocess, "run", side_effect=child):
+        with patch.object(run_queue.subprocess, "Popen", side_effect=child):
             rc = self.cli(run_queue, "--apply", *extra)
         return rc, seen
 
@@ -202,13 +234,60 @@ class Queue(Base):
 
     def test_ctrl_c_stops_the_queue_with_a_summary(self):
         self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
-        runs = [NS(returncode=0), KeyboardInterrupt()]
-        with patch.object(run_queue.subprocess, "run", side_effect=runs):
+        interrupted = FakeProc(run_queue.EXIT_INTERRUPTED, interrupt=True)
+        with (
+            patch.object(run_queue.subprocess, "Popen", side_effect=[FakeProc(0), interrupted]),
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
             rc = self.cli(run_queue, "--apply")
-        self.assertEqual(rc, run_queue.EXIT_STOPPED)
+        self.assertEqual(rc, run_queue.EXIT_INTERRUPTED)
         summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
-        self.assertIn("not started: Two, Three", summary)
+        # The interrupted job started, and may have written to Drive.
+        self.assertIn("Two               0 entries   INTERRUPTED (Ctrl-C)", summary)
+        self.assertIn("not started: Three\n", summary)
+        self.assertNotIn("failed:", summary)
         self.assertIn("queue stopped: interrupted (Ctrl-C)", summary)
+        self.assertIn("QUEUE STOPPED at job 2/3: Two was interrupted.", self.out.getvalue())
+        # The job was waited for, so it could release its lock; it exited by itself.
+        self.assertEqual(interrupted.waits, [None, run_queue.CHILD_GRACE])
+        self.assertEqual((interrupted.signals, interrupted.killed), ([], False))
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_ctrl_c_on_the_first_job(self):
+        self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
+        with patch.object(
+            run_queue.subprocess, "Popen", side_effect=[FakeProc(130, interrupt=True)]
+        ):
+            rc = self.cli(run_queue, "--apply")
+        self.assertEqual(rc, run_queue.EXIT_INTERRUPTED)
+        summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
+        self.assertIn("One               0 entries   INTERRUPTED (Ctrl-C)", summary)
+        self.assertIn("not started: Two, Three\n", summary)
+
+    def test_ctrl_c_outside_a_job_is_one_line(self):
+        self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")
+        with (
+            patch.object(lock, "_pid_alive", side_effect=KeyboardInterrupt),
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
+            rc = self.cli(run_queue, "--apply", "--wait-for-pid", "4242")
+        self.assertEqual(rc, 130)
+        self.assertEqual(err.getvalue().strip(), "yt2drive queue: interrupted (Ctrl-C).")
+
+    def test_a_job_that_does_not_stop_is_signalled_then_ended(self):
+        stuck = FakeProc(exits=False)
+        with patch.object(run_queue.os, "name", "posix"):
+            run_queue.stop_child(stuck)
+        self.assertEqual(stuck.signals, [run_queue.signal.SIGINT])
+        stuck = FakeProc(exits=False, interrupt=True)
+        with (
+            patch.object(run_queue.subprocess, "Popen", return_value=stuck),
+            patch.object(run_queue.os, "name", "nt"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_queue.run_child(["sync"])
+        self.assertEqual(stuck.signals, ["terminate"])
+        self.assertTrue(stuck.killed)
 
     def test_the_queue_knows_syncs_exit_codes(self):
         for name in ("OK", "START", "STOPPED", "LOCKED", "PARTIAL", "UNSAVED", "UNUSABLE"):
@@ -256,7 +335,7 @@ class QueueSettings(MockedServices):
 
     def test_job_settings_stay_local(self):
         job = {"name": "A", "account": "work", "playlist_url": "one", "folder_id": "F1"}
-        with patch.object(run_queue.subprocess, "run", return_value=NS(returncode=0)):
+        with patch.object(run_queue.subprocess, "Popen", return_value=FakeProc(0)):
             run_queue.run_job(job, 1, 1)
         self.assertEqual(self.cfgfile.read_text(), MOCK_CFG)
 
@@ -267,9 +346,9 @@ class QueueSettings(MockedServices):
             # Settings travel on the child's command line; config.toml is
             # never rewritten.
             seen.append(cmd[cmd.index("--account") + 1])
-            return NS(returncode=0)
+            return FakeProc(0)
 
-        with patch.object(run_queue.subprocess, "run", side_effect=child):
+        with patch.object(run_queue.subprocess, "Popen", side_effect=child):
             run_queue.run_job(
                 dict(name="A", account="work", playlist_url="one", folder_id="F1"), 1, 2
             )

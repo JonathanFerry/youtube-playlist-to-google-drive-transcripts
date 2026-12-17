@@ -11,24 +11,31 @@ video pulled from YouTube makes its transcript the only surviving copy.
     yt2drive sync --apply    # process and upload
 
 Exit status:
-  0  every video was handled (a video with no captions, or a private or
-     deleted one, is a handled outcome, not a failure)
-  1  could not start: configuration, the account check, a missing
-     yt-dlp, or a Google sign-in is needed and there is no terminal to
-     do it in
-  2  stopped early: the circuit breaker tripped, quota ran out, or the
-     playlist could not be listed or the Google token refreshed because
-     of throttling or the network
-  3  another run holds this folder
-  4  finished, but some videos failed, still need formatting, or could
-     not be renamed; the next run retries them
-  5  the manifest could not be saved; the run stopped before uploading
-     anything else
-  6  this playlist or folder cannot be used: the playlist does not exist,
-     is private, or could not be listed completely, or the Drive folder
-     was not found or the account cannot add files to it. Nothing was
-     changed. Unlike 1, this says nothing about other playlists, so the
-     queue goes on to its next job.
+  0    every video was handled (a video with no captions, or a private or
+       deleted one, is a handled outcome, not a failure)
+  1    could not start: a bad command line, configuration, a missing
+       yt-dlp, the signed-in account is not the expected one, the saved
+       token cannot be read, a Google sign-in is needed and there is no
+       terminal to do it in, or Drive refused access for a reason that is
+       not temporary
+  2    stopped early: the circuit breaker tripped, quota or a rate limit
+       ran out, or a temporary failure (the network, a timeout, an HTTP
+       5xx or 429, YouTube throttling) while reading the Drive folder,
+       checking the account, listing the folder or the playlist, or
+       refreshing the Google token; run again later
+  3    another run holds this folder
+  4    finished, but some videos failed, still need formatting, or could
+       not be renamed; the next run retries them
+  5    the manifest could not be saved; the run stopped before uploading
+       anything else
+  6    this playlist, folder or manifest cannot be used: the playlist does
+       not exist, is private, or could not be listed completely; the Drive
+       folder was not found or the account cannot add files to it; or the
+       manifest cannot be read or belongs to another folder. Nothing was
+       changed. Unlike 1, this says nothing about other playlists, so the
+       queue goes on to its next job.
+  130  interrupted (Ctrl-C); finished videos are recorded and the next run
+       resumes
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth, fetch
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import drive as drive_mod
@@ -57,9 +65,16 @@ from yt2drive.pipeline.manifest import (
     UNAVAILABLE,
     Entry,
     Manifest,
+    ManifestError,
     ManifestSaveError,
 )
-from yt2drive.pipeline.resilience import CircuitBreaker, QuotaExhausted, is_not_found, with_retry
+from yt2drive.pipeline.resilience import (
+    CircuitBreaker,
+    QuotaExhausted,
+    is_not_found,
+    is_temporary,
+    with_retry,
+)
 
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
@@ -165,25 +180,33 @@ def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry
     """Record a file an earlier, interrupted run created for this video.
 
     The entry keeps the title the file was written with, read from its
-    header, so a video renamed since then is renamed like any other.
+    header, so a video renamed since then is renamed like any other. When
+    the header cannot be read, the title is taken from the file's name:
+    the video's current title would hide a rename that the file has not
+    had, and the file would keep its old name for good.
     """
+    mime = found.get("mimeType", "")
     entry = Entry(
         video_id=video.video_id,
         status=FAILED,
-        title=fmt.normalize_title(video.title),
+        title=title_from_name(found.get("name", ""), mime),
         drive_file_id=found["id"],
         source="captions",
     )
     try:
-        header, body = fmt.split_document(
-            drive_mod.read_text(drive, found["id"], found.get("mimeType", ""))
-        )
+        header, body = fmt.split_document(drive_mod.read_text(drive, found["id"], mime))
         entry.word_count = len(body.split())
         entry.title = header.get("Title", "").strip() or entry.title
     except Exception:
         pass  # the file itself is what matters; title and count are best effort
     log.info(f"        found the file an earlier run created ({found['id']}); not uploading again")
     return finish_upload(entry, found.get("mimeType") == drive_mod.DOC_MIME, docs_api, checkpoint)
+
+
+def title_from_name(name: str, mime: str) -> str:
+    """The title a transcript file's name stands for: its name without the extension."""
+    ext = drive_mod.FORMATS[file_format_of(mime)][0]
+    return name[: -len(ext)] if ext and name.endswith(ext) else name
 
 
 def file_format_of(mime: str) -> str:
@@ -195,7 +218,11 @@ def file_format_of(mime: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Archive a playlist's English captions to Drive.")
+    ap = args_mod.ArgumentParser(
+        description="Archive a playlist's English captions to Drive.",
+        epilog=plog.exit_help(__doc__),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
         "--fetch",
@@ -207,8 +234,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--limit",
         type=config_mod.non_negative_int,
         default=0,
-        help="process at most N videos (0: no limit); new and failed videos come "
-        "before ones already found to have no captions or to be unavailable",
+        help="process at most N videos (0: no limit); new videos come first, then "
+        "failed ones, then ones already found to have no captions or to be unavailable",
     )
     # Explicit settings for one run, used by the queue. They override
     # config.toml for this process only; the file is never changed.
@@ -238,6 +265,17 @@ def load_config(args: argparse.Namespace, path=None) -> config_mod.Config:
 
 
 def main() -> int:
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        # The folder lock was released as the stack unwound, and the
+        # manifest was saved after each finished video.
+        return plog.interrupted(
+            "yt2drive sync", "Finished videos are recorded; the next run resumes from here."
+        )
+
+
+def _main() -> int:
     args = parse_args()
     plog.configure(args.verbose, args.quiet)
 
@@ -303,7 +341,20 @@ def _run(args, cfg, dry) -> int:
 def sync(args, cfg, dry) -> RunResult:
     drive = drive_service()
     docs_api = docs_service()
-    manifest = Manifest.load_or_new(cfg.folder_id, args.manifest)
+    try:
+        manifest = Manifest.load_or_new(
+            cfg.folder_id,
+            args.manifest,
+            # A queue job passes its folder from jobs.toml as --folder-id.
+            folder_source=(
+                "jobs.toml or --folder-id" if getattr(args, "folder_id", None) else "config.toml"
+            ),
+        )
+    except ManifestError as exc:
+        # About this manifest and its folder alone: other playlists, with
+        # their own manifests, are unaffected (so a queue goes on).
+        log.error(f"ERROR: {exc}")
+        return RunResult(EXIT_UNUSABLE)
 
     try:
         folder = with_retry(
@@ -321,9 +372,12 @@ def sync(args, cfg, dry) -> RunResult:
     except Exception as exc:
         log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
         # Drive answers 404 for a folder that does not exist or is not
-        # shared with this account. Anything else (sign-in, network) is
-        # not about this folder.
-        return RunResult(EXIT_UNUSABLE if is_not_found(exc) else EXIT_START)
+        # shared with this account. A network failure, a 5xx or exhausted
+        # quota stops this run only. Anything else (sign-in, permission)
+        # is not about this folder.
+        if is_not_found(exc):
+            return RunResult(EXIT_UNUSABLE)
+        return drive_unreachable(exc)
     folder_name = folder["name"]
 
     # Check who is signed in and whether they can write here before any
@@ -334,7 +388,7 @@ def sync(args, cfg, dry) -> RunResult:
             who = auth.signed_in_email(drive)
         except Exception as exc:
             log.error(f"ERROR: could not check the signed-in account: {exc}")
-            return RunResult(EXIT_START)
+            return drive_unreachable(exc)
         if who != cfg.account_email:
             log.error(
                 f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
@@ -373,12 +427,9 @@ def sync(args, cfg, dry) -> RunResult:
 
     try:
         state = reconcile(manifest, drive, cfg.folder_id)
-    except QuotaExhausted as exc:
-        log.error(f"ERROR: could not list the Drive folder: {exc}")
-        return RunResult(EXIT_STOPPED)
     except Exception as exc:
         log.error(f"ERROR: could not list the Drive folder: {exc}")
-        return RunResult(EXIT_START)
+        return drive_unreachable(exc)
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
     if args.limit > 0:
@@ -414,20 +465,36 @@ def sync(args, cfg, dry) -> RunResult:
     return result
 
 
-def within_limit(todo: list, manifest: Manifest, limit: int) -> list:
-    """The first limit videos of todo, putting videos that still need work first.
+def drive_unreachable(exc: Exception) -> RunResult:
+    """The result when a Drive call before any write fails.
 
-    A video already found to have no captions or to be unavailable is
-    retried only after new and failed videos; otherwise a run of them at
-    the head of the playlist would fill the limit on every run and the
-    videos after them would never be reached. Order is otherwise kept.
+    A temporary failure (network, 5xx, rate limit or quota) stops the run
+    with exit 2, for a later run to retry. Anything else, such as a
+    rejected sign-in or a missing permission, is a set-up problem (exit 1).
+    """
+    if is_temporary(exc):
+        log.error("This looks temporary (network, quota or a Drive outage); run again later.")
+        return RunResult(EXIT_STOPPED)
+    return RunResult(EXIT_START)
+
+
+def within_limit(todo: list, manifest: Manifest, limit: int) -> list:
+    """The first limit videos of todo: new ones, then failed, then known empty.
+
+    New videos (never tried) come first, then ones to retry after a
+    failure, then ones already found to have no captions or to be
+    unavailable. Otherwise videos that fail or are empty on every run
+    would fill the limit each time, and the videos after them would never
+    be reached. Within each group the playlist order is kept.
     """
 
-    def known_empty(video) -> bool:
+    def rank(video) -> int:
         entry = manifest.get(video.video_id)
-        return entry is not None and entry.status in (NO_CAPTIONS, UNAVAILABLE)
+        if entry is None:
+            return 0
+        return 2 if entry.status in (NO_CAPTIONS, UNAVAILABLE) else 1
 
-    return sorted(todo, key=known_empty)[:limit]
+    return sorted(todo, key=rank)[:limit]
 
 
 def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:
@@ -636,6 +703,12 @@ def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult, dry
                     )
                 result.renamed.append((e.title, wanted))
                 e.title = wanted
+            except QuotaExhausted as exc:
+                # As in the upload loop: every further rename would only
+                # retry against the same exhausted quota.
+                result.stopped_early = str(exc)
+                log.warning(f"  STOPPING renames: {exc}")
+                return
             except Exception as exc:
                 result.rename_failures.append(video.video_id)
                 log.warning(f"  rename failed for {video.video_id}: {exc}")

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import random
-import socket
 import ssl
 import time
 
@@ -25,21 +24,31 @@ log = plog.get("resilience")
 
 # Worth retrying: rate limits and transient server faults.
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
-# Drive reports its per-user limits as 403 with one of these reasons.
+# Drive reports its rate limits and quotas as 403 (or 429) with one of
+# these reasons: per user, per project, or the project's daily quota.
 # Any other 403 (no permission, for example) is permanent.
-RATE_LIMIT_REASONS = {"ratelimitexceeded", "userratelimitexceeded"}
+RATE_LIMIT_REASONS = {
+    "ratelimitexceeded",
+    "userratelimitexceeded",
+    "dailylimitexceeded",
+    "quotaexceeded",
+}
 
-# Network failures that say nothing about the request itself. A
-# certificate error is an ssl.SSLError too, but it will not go away.
-NETWORK_ERRORS = (
-    ConnectionError,
-    TimeoutError,
-    socket.gaierror,
-    ssl.SSLError,
-    httplib2.ServerNotFoundError,
-    TransportError,
+# Network failures that say nothing about the request itself. Any OSError
+# counts: the Google client passes on a plain OSError (ENETUNREACH,
+# EHOSTUNREACH, ENETDOWN) as it is, not as a ConnectionError, and DNS
+# failures (socket.gaierror), timeouts and resets are OSErrors too.
+NETWORK_ERRORS = (OSError, httplib2.ServerNotFoundError, TransportError)
+# OSErrors that will not go away on a retry: a bad certificate (an
+# ssl.SSLError), and local file errors, which are not about the network.
+PERMANENT_NETWORK_ERRORS = (
+    ssl.SSLCertVerificationError,
+    FileNotFoundError,
+    FileExistsError,
+    PermissionError,
+    IsADirectoryError,
+    NotADirectoryError,
 )
-PERMANENT_NETWORK_ERRORS = (ssl.SSLCertVerificationError,)
 
 MAX_ATTEMPTS = 5
 BASE_DELAY = 2.0
@@ -80,12 +89,29 @@ def is_not_found(exc: Exception) -> bool:
     return _status_of(exc) == 404
 
 
-def is_network_error(exc: Exception) -> bool:
+def is_network_error(exc: BaseException) -> bool:
+    """A failure to reach Google that a later attempt may not meet.
+
+    The one rule for Drive and Docs calls (with_retry) and for the token
+    refresh (auth.py), so the two cannot disagree.
+    """
     return isinstance(exc, NETWORK_ERRORS) and not isinstance(exc, PERMANENT_NETWORK_ERRORS)
 
 
 def is_transient(exc: Exception) -> bool:
     return _status_of(exc) in TRANSIENT_STATUS or is_rate_limit(exc) or is_network_error(exc)
+
+
+def is_temporary(exc: BaseException) -> bool:
+    """A failure that retrying later may fix: what with_retry gives up on.
+
+    Exhausted quota or rate limits, a 5xx, a dropped connection or a
+    timeout. A 404, a 403 for missing permission or a bad certificate is
+    not temporary.
+    """
+    if isinstance(exc, QuotaExhausted):
+        return True
+    return isinstance(exc, Exception) and is_transient(exc)
 
 
 def with_retry(fn, *args, label: str = "", **kwargs):

@@ -103,6 +103,14 @@ class Bootstrap(Base):
         self.cli(bootstrap, "--apply")
         self.assertEqual(self.entries()[A]["drive_file_id"], "orig")
 
+    def test_a_manifest_for_another_folder_stops_with_a_message(self):
+        self.manifest([(A, "orig")], folder="OTHER", name="manifest.json")
+        self.drive.add("One.txt", txt("One", A))
+        stop = self.cli(bootstrap, "--apply")
+        self.assertIn("Manifest folder mismatch", stop)
+        self.assertIn("this run writes to folder : F (from config.toml)", stop)
+        self.assertEqual(self.entries()[A]["drive_file_id"], "orig")
+
 
 class BootstrapWithMockedDrive(MockedServices):
     """Bootstrap against a mocked Drive."""

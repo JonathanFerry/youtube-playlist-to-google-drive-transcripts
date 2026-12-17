@@ -61,15 +61,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     name, rest = argv[0], argv[1:]
     if name not in COMMANDS:
+        # 1, like any bad command line: 2 means "try again later".
         print(f"yt2drive: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
-        return 2
-    module = importlib.import_module(COMMANDS[name][0])
+        return 1
     saved_argv = sys.argv
     sys.argv = [f"yt2drive {name}", *rest]
     try:
+        module = importlib.import_module(COMMANDS[name][0])
         result = module.main()
     except SystemExit as exc:
         return exit_status(exc.code)
+    except KeyboardInterrupt:
+        # Cleanup (folder locks, temporary files) ran as the stack unwound.
+        from yt2drive.pipeline.log import interrupted
+
+        return interrupted(f"yt2drive {name}")
     finally:
         sys.argv = saved_argv
     return int(result or 0)

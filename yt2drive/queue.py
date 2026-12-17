@@ -13,39 +13,52 @@ account must be one a single sync would accept.
 
 A job whose failure is its own does not stop the queue: its playlist is
 deleted or private or could not be listed completely, its folder is
-missing or read-only (sync exit 6), or another run holds its folder
-(exit 3). It is recorded, the queue goes on to the next job, and the
-summary lists it. A job that finishes with a few failed items (exit 4)
-is reported too.
+missing or read-only, its manifest cannot be read or belongs to another
+folder (sync exit 6), or another run holds its folder (exit 3). It is
+recorded, the queue goes on to the next job, and the summary lists it. A
+job that finishes with a few failed items (exit 4) is reported too.
 
 A systemic failure stops the QUEUE, not just the job: a sign-in problem,
 the account check, a missing yt-dlp or another start-up error (exit 1),
 throttling, quota or the network (exit 2), a manifest that cannot be
-saved (exit 5), Ctrl-C, or any other ending. Continuing would burn
-through the remaining playlists producing the same failure each time.
-
-Queue exit status: 0 every job ran cleanly; 4 every job ran, some with
-failed items; 6 the queue ran to the end but at least one job failed on
-its own (the summary names it); 2 the queue stopped on a systemic
-failure; 1 config.toml or jobs.toml is invalid.
+saved (exit 5), or any other ending. Continuing would burn through the
+remaining playlists producing the same failure each time. Ctrl-C stops
+the queue too; the job it interrupted is given a few seconds to finish
+cleanly, and the summary reports it as interrupted.
 
     yt2drive queue            # show the plan and current state
     yt2drive queue --apply    # run it
 
 (python run_queue.py from a code checkout is the same.)
+
+Exit status:
+  0    every job ran cleanly
+  1    a bad command line, or config.toml or jobs.toml is invalid or lists
+       no jobs; no job was started
+  2    the queue stopped on a systemic failure (a job exited 1, 2 or 5,
+       or ended any other way); the jobs after it were not started
+  4    every job ran; some finished with failed items, which the next run
+       retries
+  6    the queue ran to the end, but at least one job failed on its own
+       (its sync exited 3 or 6); the summary names it
+  130  interrupted (Ctrl-C); the jobs after the interrupted one were not
+       started
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
+from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import lock, paths
 from yt2drive.pipeline import log as plog
@@ -73,7 +86,8 @@ EXIT_STOPPED = 2  # stopped early: breaker, quota, throttling, network
 EXIT_LOCKED = 3  # another run holds this job's folder
 EXIT_PARTIAL = 4  # finished, some items failed (retryable)
 EXIT_UNSAVED = 5  # the manifest could not be saved
-EXIT_UNUSABLE = 6  # this job's playlist or folder cannot be used
+EXIT_UNUSABLE = 6  # this job's playlist, folder or manifest cannot be used
+EXIT_INTERRUPTED = plog.EXIT_INTERRUPTED  # 130: Ctrl-C
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
 # the account check, a missing yt-dlp, throttling, quota, the network, a
@@ -86,8 +100,12 @@ OUTCOMES = {
     EXIT_LOCKED: "another run holds its folder",
     EXIT_PARTIAL: "finished with failures",
     EXIT_UNSAVED: "manifest could not be saved",
-    EXIT_UNUSABLE: "playlist or folder cannot be used",
+    EXIT_UNUSABLE: "playlist, folder or manifest cannot be used",
+    EXIT_INTERRUPTED: "interrupted (Ctrl-C)",
 }
+# After Ctrl-C, how long a job may take to finish on its own (its lock
+# released, its manifest saved) before it is told to stop, then ended.
+CHILD_GRACE = 5.0
 
 
 def outcome(code: int) -> str:
@@ -257,18 +275,69 @@ def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | Non
     log.info(f"  started  : {started:%H:%M:%S}")
     log.info("=" * 70)
 
-    proc = subprocess.run(child_command(job, base, extra), cwd=BASE)
+    code = run_child(child_command(job, base, extra))
 
     took = datetime.now() - started
     log.info(
         f"\n--- {name} finished in {str(took).split('.')[0]} "
-        f"(exit {proc.returncode}, {manifest_count(job)} entries) ---",
+        f"(exit {code}, {manifest_count(job)} entries) ---",
     )
-    return proc.returncode
+    return code
+
+
+def run_child(cmd: list[str]) -> int:
+    """Run one job and return its exit status.
+
+    On Ctrl-C the job is given time to clean up (Ctrl-C in a terminal
+    reaches it too) before KeyboardInterrupt goes on up. It is never left
+    running behind the queue.
+    """
+    proc = subprocess.Popen(cmd, cwd=BASE)
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        try:
+            stop_child(proc)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        raise
+
+
+def stop_child(proc: subprocess.Popen) -> None:
+    """Let an interrupted job exit by itself; if it does not, stop it."""
+    try:
+        proc.wait(timeout=CHILD_GRACE)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    # Only the queue was interrupted. A POSIX job is sent Ctrl-C's signal,
+    # so it unwinds as it would from a terminal; Windows has no such signal
+    # for one process.
+    if os.name == "nt":
+        proc.terminate()
+    else:
+        proc.send_signal(signal.SIGINT)
+    try:
+        proc.wait(timeout=CHILD_GRACE)
+    except subprocess.TimeoutExpired:
+        pass  # run_child ends it
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        return plog.interrupted("yt2drive queue")
+
+
+def _main() -> int:
+    ap = args_mod.ArgumentParser(
+        description="Process the playlists in jobs.toml in series.",
+        epilog=plog.exit_help(__doc__),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("--apply", action="store_true", help="actually run")
     ap.add_argument(
         "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"
@@ -307,12 +376,17 @@ def main() -> int:
     queue_started = datetime.now()
     results: list[tuple[str, int, int]] = []
     stopped = ""
+    interrupted = False
 
     for i, job in enumerate(jobs, 1):
         try:
             code = run_job(job, i, len(jobs), base, plog.child_flags(args))
         except KeyboardInterrupt:
+            # The job did start: it is reported as interrupted, not as
+            # not started, since it may have written to Drive.
+            interrupted = True
             stopped = "interrupted (Ctrl-C)"
+            results.append((job["name"], EXIT_INTERRUPTED, manifest_count(job)))
             log.error(f"\nQUEUE STOPPED at job {i}/{len(jobs)}: {job['name']} was interrupted.")
             break
         results.append((job["name"], code, manifest_count(job)))
@@ -343,21 +417,27 @@ def main() -> int:
 
     log.info("\n" + "=" * 70)
     log.info(f"QUEUE SUMMARY  (total {str(datetime.now() - queue_started).split('.')[0]})")
-    for name, code, count in results:
+    last = len(results) - 1
+    for n, (name, code, count) in enumerate(results):
         status = outcome(code)
-        if code not in (EXIT_OK, EXIT_PARTIAL):
+        if interrupted and n == last:
+            status = "INTERRUPTED (Ctrl-C)"
+        elif code not in (EXIT_OK, EXIT_PARTIAL):
             status = f"FAILED (exit {code}): {status}"
         log.info(f"  {name:12s} {count:6d} entries   {status}")
     remaining = [j["name"] for j in jobs[len(results) :]]
     if remaining:
         log.info(f"  not started: {', '.join(remaining)}")
-    failed = [name for name, code, _ in results if code not in (EXIT_OK, EXIT_PARTIAL)]
+    ran = results[:last] if interrupted else results
+    failed = [name for name, code, _ in ran if code not in (EXIT_OK, EXIT_PARTIAL)]
     if failed:
         log.info(f"  failed: {', '.join(failed)}")
     if stopped:
         log.info(f"  queue stopped: {stopped}")
     log.info("=" * 70)
 
+    if interrupted:
+        return EXIT_INTERRUPTED
     if stopped:
         return EXIT_STOPPED
     if failed:

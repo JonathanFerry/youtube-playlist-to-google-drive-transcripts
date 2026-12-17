@@ -61,13 +61,17 @@ flowchart LR
     S -->|renamed on YouTube| D
 ```
 
-1. Take the folder lock and load the manifest for that folder.
+1. Take the folder lock and load the manifest for that folder. A
+   manifest that cannot be read, or that belongs to another folder,
+   stops the run (exit 6) with nothing changed.
 2. List the playlist with yt-dlp. An incomplete listing stops the run
    (exit 6) rather than reporting most videos as removed.
 3. For each video ID not recorded as `completed`: download its English
    captions, clean them, build the header and body, and upload. The
    manifest is saved after every video, atomically, so an interrupted
-   run resumes where it stopped.
+   run resumes where it stopped. With `--limit N`, new videos are taken
+   first, then ones to retry after a failure, then ones already found to
+   have no captions or to be unavailable; without it, playlist order.
 4. For videos renamed on YouTube, rename the Drive file and update its
    header `Title:` line.
 5. Report what was added, skipped, renamed, and what left the playlist.
@@ -101,7 +105,9 @@ creator can rename a video at any time. So:
 - Everything is keyed by the 11-character YouTube video ID.
 - A video listed twice in a playlist is processed once.
 - A renamed video keeps its file; only the name (and the header line)
-  changes.
+  changes. A file adopted from an interrupted run is recorded under the
+  title it has in Drive (its header, or its name if the header cannot
+  be read), so a rename made in between is still applied.
 - A video that leaves the playlist keeps its transcript. A video pulled
   from YouTube makes its transcript the only surviving copy, so removal
   is never mirrored; `delete_removed = true` is refused.
@@ -118,12 +124,21 @@ the header and the name together, so the two never disagree.
 
 ## Retries and idempotent writes
 
-- **Google API calls** are retried on 429, 5xx, Drive's per-user rate
-  limit reasons, and network errors (dropped connections, timeouts, DNS,
-  TLS), up to five attempts with exponential backoff (2 s doubling to a
-  64 s cap) plus jitter. Other errors, such as a 403 for missing
-  permission or a bad certificate, are raised at once. Exhausted retries
-  on a rate limit stop the run with exit 2.
+- **Google API calls** are retried on 429, 5xx, Drive's rate-limit and
+  quota reasons (per user, per project and daily), and network errors
+  (any `OSError` from the request: an unreachable network or host, a
+  dropped, refused or timed-out connection, DNS, TLS), up to five
+  attempts with exponential backoff (2 s doubling to a 64 s cap) plus
+  jitter. The token refresh uses the same rule for network errors.
+  Other errors, such as a 403 for missing permission, a bad certificate
+  or a local file error, are raised at once. Exhausted retries on a rate
+  limit or quota while renaming stop the run with exit 2. While
+  uploading, each video whose upload still fails counts as a failed item
+  (exit 4, retried next run), and a run of such failures trips the
+  safety cut-off, which stops the run with exit 2. Exhausted retries of
+  any temporary failure on the calls made before the first write (reading the folder,
+  checking the account, listing the folder): the next run is expected to
+  work. A permanent error there is exit 1.
 - **Uploads are not blindly retried.** Every file the tool creates
   carries its video ID as a private Drive app property. If a create call
   fails, the folder is searched for a file with that property before any
@@ -136,7 +151,15 @@ the header and the name together, so the two never disagree.
   the document changed in between. A retry after a lost reply finds the
   line already updated and sends nothing.
 - **Caption downloads** back off longer (from 15 s) because YouTube
-  throttles for longer than an API does.
+  throttles for longer than an API does. "Try again later" (YouTube's
+  answer to a throttled session, even when it begins "Video
+  unavailable") counts as throttling, not as a missing video.
+- **The playlist listing** treats an HTTP 5xx or 429, or a network
+  failure ("Network is unreachable", "Resource temporarily
+  unavailable", a timeout), as temporary (exit 2) before it looks for
+  the messages that mean the playlist itself cannot be used (exit 6),
+  since "503 Service Unavailable" would otherwise read as an unavailable
+  playlist.
 - **A circuit breaker** stops the run after 5 consecutive or 50 total
   failures in a run. That pattern means something systemic (expired
   credentials, lost network, quota), and stopping keeps the manifest
@@ -147,7 +170,11 @@ the header and the name together, so the two never disagree.
 Every command that changes a folder or its manifest takes an exclusive
 per-folder lock: an OS file lock (`flock` on macOS and Linux, `msvcrt` on
 Windows) that the OS releases when the process exits, so a crashed run
-never blocks the next one. A second run on the same folder exits 3. The
+never blocks the next one. A second run on the same folder exits 3.
+Ctrl-C ends a command with exit 130 and one line, not a traceback; the
+lock is released and any half-written manifest file removed as the
+command unwinds. The queue gives the job it interrupted a few seconds to
+do the same before it ends it. The
 lock is local: it cannot see a run on another computer, or one using a
 different `YT2DRIVE_HOME`.
 
@@ -164,7 +191,8 @@ opens a browser and caches a refresh token per profile. After that:
   stdout are TTYs) and when `YT2DRIVE_NO_BROWSER` is unset. A scheduled
   run with a revoked token stops with exit 1 and says to run `yt2drive
   check-auth` from a terminal, instead of hanging on a browser nobody
-  will see.
+  will see. A token file that cannot be read stops with exit 1 and says
+  to delete it and sign in again.
 - With `[auth] email` set, every command that writes checks the token's
   account first and refuses to write as anyone else.
 

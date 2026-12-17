@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -18,7 +19,7 @@ from tests.support import (
     txt,
 )
 from yt2drive import sync as run
-from yt2drive.pipeline import config, drive, fetch
+from yt2drive.pipeline import config, drive, fetch, resilience
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
@@ -103,13 +104,15 @@ class Sync(SyncFixture):
 
     def test_folder_that_cannot_be_read_stops_cleanly(self):
         self.drive.faults = {"get": [ConnectionResetError(54, "reset")] * 5}
-        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        # A network failure is temporary: exit 2, for a later run to retry.
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_STOPPED)
         self.assertIn("could not read the Drive folder", self.out.getvalue())
         self.assertEqual(self.drive.creates, 0)
 
     def test_folder_listing_that_fails_stops_cleanly(self):
         self.drive.faults = {"list": [ConnectionResetError(54, "reset")] * 5}
-        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        # A network failure is temporary: exit 2, for a later run to retry.
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_STOPPED)
         self.assertIn("could not list the Drive folder", self.out.getvalue())
         self.assertEqual(self.drive.creates, 0)
 
@@ -191,6 +194,55 @@ class Sync(SyncFixture):
                 self.assertEqual(
                     (self.row()["drive_file_id"], self.row()["title"]), (fid, "New title")
                 )
+
+    def test_adopted_file_is_renamed_even_when_its_header_cannot_be_read(self):
+        # As above, but reading the adopted file fails (retries exhausted).
+        # Its title is then taken from its name, so the rename still happens.
+        cases = {
+            "txt": ("Old title.txt", "text/plain", fmt.build_document),
+            "md": ("Old title.md", "text/markdown", fmt.build_markdown),
+            "gdoc": ("Old title", DOC_MIME, fmt.build_document),
+        }
+        self.videos[0] = fetch.Video(A, "New title")
+        real_read = drive_mod.read_text
+        for file_format, (name, mime, builder) in cases.items():
+            with self.subTest(file_format):
+                (self.root / "m.json").unlink(missing_ok=True)
+                self.drive.store.clear()
+                fid = self.drive.add(
+                    name,
+                    txt("Old title", A, "One small step.", builder),
+                    mime,
+                    props={drive_mod.APP_VIDEO_KEY: A},
+                )
+                reads = [FakeHttpError(500, "backend")]
+
+                def flaky_read(*a, **k):
+                    if reads:
+                        raise reads.pop()
+                    return real_read(*a, **k)
+
+                with (
+                    patch.object(run.drive_mod, "read_text", side_effect=flaky_read),
+                    patch.object(run.drive_mod, "update_title_line", return_value=True) as line,
+                ):
+                    self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                    self.assertEqual(run._run(self.args, self.cfg(file_format), False), 0)
+                self.assertEqual(self.drive.creates, 0)
+                f = self.drive.store[fid]
+                self.assertEqual(f["name"], drive_mod.file_name("New title", file_format))
+                if file_format == "gdoc":
+                    line.assert_called_once_with(self.docs, fid, "Old title", "New title")
+                else:
+                    self.assertEqual(fmt.parse_header(f["content"])["Title"], "New title")
+                self.assertEqual(self.row()["title"], "New title")
+
+    def test_title_from_name(self):
+        self.assertEqual(run.title_from_name("A.txt", "text/plain"), "A")
+        self.assertEqual(run.title_from_name("A.md", "text/markdown"), "A")
+        self.assertEqual(run.title_from_name("A.txt", DOC_MIME), "A.txt")
+        self.assertEqual(run.title_from_name("A", "text/plain"), "A")
+        self.assertEqual(run.title_from_name("", "text/plain"), "")
 
     def test_two_created_files_stop_for_review(self):
         for _ in range(2):
@@ -337,6 +389,31 @@ class SyncWithMockedDrive(MockedServices):
         rc = run._run(self.args, self.cfg, False)
         self.assertNotEqual(rc, 0, self.log.getvalue())
 
+    def test_ctrl_c_exits_130_in_one_line_and_releases_the_lock(self):
+        from yt2drive.pipeline import lock
+
+        self.videos.append(fetch.Video(B, "Second"))
+        captions = [VTT, KeyboardInterrupt()]
+        with (
+            patch.object(run, "load_config", return_value=self.cfg),
+            patch.object(fetch, "captions", side_effect=captions),
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
+            rc = self.cli(run, "--apply", "--manifest", self.mc)
+        self.assertEqual(rc, 130)
+        self.assertEqual(
+            err.getvalue().strip(),
+            "yt2drive sync: interrupted (Ctrl-C). "
+            "Finished videos are recorded; the next run resumes from here.",
+        )
+        # The lock is gone and the first video, finished before Ctrl-C, is saved.
+        self.assertFalse(lock._lock_path("F").exists())
+        with lock.FolderLock("F"):
+            pass
+        rows = json.loads(self.mc.read_text())["entries"]
+        self.assertEqual({vid: r["status"] for vid, r in rows.items()}, {A: "completed"})
+        self.assertEqual([p.name for p in self.root.glob(".*.tmp")], [])
+
     def test_save_error_is_not_success(self):
         full = OSError(errno.ENOSPC, "mock disk full")
         with patch.object(mf.os, "fsync", side_effect=full):
@@ -378,6 +455,30 @@ class FailurePaths(SyncFixture):
             self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
         self.assertFalse((self.root / "m.json").exists())
 
+    def test_a_manifest_that_cannot_be_used_is_this_jobs_problem(self):
+        # Exit 6, so a queue goes on to its next job; nothing is written.
+        cases = {
+            "corrupt": '{"folder_id": "F", "entr',
+            "another folder": '{"folder_id": "OTHER", "entries": {}}',
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                (self.root / "m.json").write_text(text, encoding="utf-8")
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+                self.assertEqual(self.drive.creates, 0)
+                self.assertEqual((self.root / "m.json").read_text(encoding="utf-8"), text)
+        self.assertIn("m.json is unreadable", self.out.getvalue())
+        self.assertIn("(from config.toml)", self.out.getvalue())
+
+    def test_a_queue_jobs_folder_mismatch_names_jobs_toml(self):
+        (self.root / "m.json").write_text('{"folder_id": "OTHER", "entries": {}}')
+        args = NS(manifest="m.json", limit=0, apply=True, folder_id="F")
+        self.assertEqual(run._run(args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn(
+            "this run writes to folder : F (from jobs.toml or --folder-id)", self.out.getvalue()
+        )
+        self.assertNotIn("config.toml", self.out.getvalue())
+
     def test_the_wrong_account_cannot_start(self):
         rc = run._run(self.args, self.cfg_expecting("someone@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
@@ -390,6 +491,61 @@ class FailurePaths(SyncFixture):
         with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
+
+    def test_a_temporary_drive_failure_at_the_start_stops_the_run(self):
+        # Retried, then exit 2 ("try again later"), not 1 ("configuration").
+        cases = {
+            "network on the folder read": {"get": [ConnectionResetError("reset")] * 5},
+            "timeout on the folder read": {"get": [TimeoutError("timed out")] * 5},
+            "rate limit on the folder read": {
+                "get": [FakeHttpError(403, "slow down", "userRateLimitExceeded")] * 5
+            },
+            "429 on the folder read": {"get": [FakeHttpError(429, "too many")] * 5},
+            "daily quota on the folder read": {
+                "get": [FakeHttpError(403, "daily limit", "dailyLimitExceeded")] * 5
+            },
+            "quota on the folder listing": {
+                "list": [FakeHttpError(403, "quota", "quotaExceeded")] * 5
+            },
+            "503 on the folder listing": {"list": [FakeHttpError(503, "backend")] * 5},
+            "500 on the folder listing": {"list": [FakeHttpError(500, "backend")] * 5},
+            "network on the folder listing": {"list": [ConnectionResetError("reset")] * 5},
+            # A plain OSError, as the Google client passes it on.
+            "unreachable network on the folder read": {
+                "get": [OSError(errno.ENETUNREACH, "Network is unreachable")] * 5
+            },
+            "no route on the folder read": {
+                "get": [OSError(errno.EHOSTUNREACH, "No route to host")] * 5
+            },
+            "unreachable network on the folder listing": {
+                "list": [OSError(errno.ENETUNREACH, "Network is unreachable")] * 5
+            },
+        }
+        for label, faults in cases.items():
+            with self.subTest(label):
+                self.drive.faults = {k: list(v) for k, v in faults.items()}
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_STOPPED)
+                self.assertIn("This looks temporary", self.out.getvalue())
+                self.assertEqual(self.drive.creates, 0)
+                self.assertFalse((self.root / "m.json").exists())
+
+    def test_a_permanent_drive_failure_at_the_start_is_still_a_setup_problem(self):
+        for where in ("get", "list"):
+            with self.subTest(where):
+                self.drive.faults = {where: [FakeHttpError(403, "insufficientPermissions")]}
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_START)
+                self.assertEqual(self.drive.creates, 0)
+
+    def test_a_temporary_failure_checking_the_account_stops_the_run(self):
+        for exc in (
+            run.QuotaExhausted("quota"),
+            FakeHttpError(503, "backend"),
+            ConnectionRefusedError(),
+        ):
+            with self.subTest(exc=exc):
+                with patch.object(run.auth, "signed_in_email", side_effect=exc):
+                    rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
+                self.assertEqual(rc, run.EXIT_STOPPED)
 
     def test_a_file_deleted_in_drive_is_uploaded_again(self):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
@@ -474,6 +630,43 @@ class FailurePaths(SyncFixture):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
         self.assertEqual(self.row()["title"], "Interview, renamed")
 
+    def test_exhausted_quota_during_renames_stops_the_run(self):
+        ids = [A, B, "c1234567890"]
+        self.videos[:] = [fetch.Video(vid, f"Video {n}") for n, vid in enumerate(ids)]
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[:] = [fetch.Video(vid, f"Renamed {n}") for n, vid in enumerate(ids)]
+        with patch.object(
+            run.drive_mod, "rename", side_effect=run.QuotaExhausted("rate limited")
+        ) as rename:
+            result = run.sync(self.args, self.cfg("txt"), False)
+        # One rename meets the quota; the others are not tried.
+        self.assertEqual(rename.call_count, 1)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(result.rename_failures, [])
+        self.assertIn("STOPPING renames: rate limited", self.out.getvalue())
+        self.assertIn("RUN STOPPED EARLY", self.out.getvalue())
+        # The manifest is saved and keeps the old titles, so the next run renames.
+        self.assertEqual(self.row(A)["title"], "Video 0")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.row(A)["title"], "Renamed 0")
+
+    def test_exhausted_rate_limit_from_drive_during_renames_stops_the_run(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.videos[0] = fetch.Video(A, "Interview, renamed")
+        calls = []
+
+        def limited():
+            calls.append(1)
+            raise FakeHttpError(403, "slow down", "userRateLimitExceeded")
+
+        # Through the real retry code: retried, then QuotaExhausted.
+        with patch.object(
+            run.drive_mod, "download_text", side_effect=lambda *a: drive_mod.with_retry(limited)
+        ):
+            result = run.sync(self.args, self.cfg("txt"), False)
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(len(calls), resilience.MAX_ATTEMPTS)
+
     def test_a_placeholder_title_never_renames_a_file(self):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
         self.videos[0] = fetch.Video(A, "[Private video]")
@@ -523,12 +716,37 @@ class Limit(SyncFixture):
         self.limited(3)
         self.assertEqual(self.fetched, [A, self.D1, self.D2])
 
-    def test_failed_videos_keep_their_place(self):
+    def test_failed_videos_come_after_new_ones(self):
         m = mf.Manifest.load_or_new("F", "m.json")
         m.record(mf.Entry(self.D2, mf.FAILED, "Was throttled"))
         m.save()
         self.limited(2)
-        self.assertEqual(self.fetched, [self.D2, A])
+        self.assertEqual(self.fetched, [A, self.D2])
+
+    def test_videos_that_always_fail_do_not_starve_new_ones(self):
+        X, Y = "x1234567890", "y1234567890"
+        self.videos[:] = [
+            fetch.Video(X, "Always fails"),
+            fetch.Video(self.D1, "No captions"),
+            fetch.Video(Y, "Always fails too"),
+            fetch.Video(A, "Interview"),
+        ]
+        real = run.fetch.captions.side_effect
+
+        def captions(video_id, cookies):
+            if video_id in (X, Y):
+                self.fetched.append(video_id)
+                raise fetch.FetchFailed("Some unrecognised extractor error")
+            return real(video_id, cookies)
+
+        with patch.object(run.fetch, "captions", side_effect=captions):
+            self.assertEqual(self.limited(2).exit_code, run.EXIT_PARTIAL)  # X and Y, new
+            self.assertEqual(self.fetched, [X, Y])
+            self.assertEqual(self.limited(1).exit_code, run.EXIT_OK)  # A, new
+            self.assertEqual(self.fetched[2:], [A])
+            self.assertEqual(self.row(A)["status"], mf.COMPLETED)
+            self.limited(3)  # the failed ones, then the known empty one
+            self.assertEqual(self.fetched[3:], [X, Y, self.D1])
 
     def test_without_a_limit_the_playlist_order_is_kept(self):
         self.limited(0)

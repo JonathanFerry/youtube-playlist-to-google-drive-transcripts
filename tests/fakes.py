@@ -25,8 +25,11 @@ DOC_MIME = "application/vnd.google-apps.document"
 class FakeHttpError(HttpError):
     """A real googleapiclient HttpError, so the retry code treats it as one."""
 
-    def __init__(self, status: int, message: str):
-        body = json.dumps({"error": {"code": status, "message": message}}).encode("utf-8")
+    def __init__(self, status: int, message: str, reason: str = ""):
+        error: dict = {"code": status, "message": message}
+        if reason:
+            error["errors"] = [{"reason": reason, "message": message}]
+        body = json.dumps({"error": error}).encode("utf-8")
         super().__init__(httplib2.Response({"status": status}), body)
         self.status = status
 
