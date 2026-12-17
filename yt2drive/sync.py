@@ -182,8 +182,8 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
         base.status, base.note = UNAVAILABLE, str(exc)
         return base, None
     except fetch.FetchFailed as exc:
-        # Network, timeout, an unrecognised yt-dlp error: says nothing
-        # about the video, so it is a failure the breaker can see.
+        # Network, timeout, a premiere, an unrecognised yt-dlp error: a
+        # failure the breaker sees (failure_category says which kind).
         base.status, base.note = FAILED, f"{FETCH_FAILED}: {exc}"
         return base, None
 
