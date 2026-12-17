@@ -15,7 +15,7 @@ import ssl
 import time
 
 import httplib2
-from google.auth.exceptions import TransportError
+from google.auth.exceptions import GoogleAuthError, TransportError
 from googleapiclient.errors import HttpError
 
 from yt2drive.pipeline import log as plog
@@ -57,6 +57,12 @@ MAX_DELAY = 64.0
 
 class QuotaExhausted(Exception):
     """Retries exhausted on a rate-limit error. The run should stop."""
+
+
+# What a failed Google API call can raise once with_retry gives up: an API
+# error, exhausted quota, a sign-in error or a network failure. Anything
+# else (a TypeError, a KeyError) is a bug and is not caught as one of these.
+API_ERRORS = (HttpError, QuotaExhausted, GoogleAuthError, *NETWORK_ERRORS)
 
 
 def _status_of(exc: Exception) -> int | None:

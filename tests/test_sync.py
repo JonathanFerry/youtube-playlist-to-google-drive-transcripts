@@ -488,9 +488,18 @@ class FailurePaths(SyncFixture):
         self.assertEqual(run._run(self.args, self.cfg_expecting("tester@example.com"), False), 0)
 
     def test_an_account_that_cannot_be_checked_cannot_start(self):
-        with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
+        unauthorised = FakeHttpError(401, "Invalid Credentials")
+        with patch.object(run.auth, "signed_in_email", side_effect=unauthorised):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
+
+    def test_a_bug_while_listing_the_folder_is_not_reported_as_a_drive_failure(self):
+        with (
+            patch.object(run, "reconcile", side_effect=NameError("name '_Req' is not defined")),
+            self.assertRaises(NameError),
+        ):
+            run._run(self.args, self.cfg("txt"), False)
+        self.assertNotIn("could not list the Drive folder", self.out.getvalue())
 
     def test_a_temporary_drive_failure_at_the_start_stops_the_run(self):
         # Retried, then exit 2 ("try again later"), not 1 ("configuration").
@@ -763,6 +772,33 @@ class Limit(SyncFixture):
     def test_without_a_limit_new_videos_still_come_first(self):
         self.limited(0)
         self.assertEqual(self.fetched, [A, self.D1, self.D2])
+
+
+class PagedListing(SyncFixture):
+    """A folder listed over several pages is read in full."""
+
+    def test_every_page_of_the_folder_is_read(self):
+        ids = [f"p{n:010d}" for n in range(7)]
+        self.videos[:] = [fetch.Video(v, f"Video {n}") for n, v in enumerate(ids)]
+        self.drive.max_page_size = 2
+        self.drive.add("notes.pdf", "not a transcript", mime="application/pdf")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_OK)
+        self.assertEqual(self.drive.creates, 7)
+
+        # A file on the last page is trashed: only it is uploaded again.
+        last = drive_mod.list_docs(self.drive, "F")[-1]
+        self.drive.store[last["id"]]["trashed"] = True
+        calls = self.drive.list_calls
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_OK)
+        self.assertEqual(self.drive.creates, 8)
+        self.assertGreaterEqual(self.drive.list_calls - calls, 3)  # 6 live files, 2 a page
+
+    def test_list_docs_keeps_only_transcript_types(self):
+        self.drive.max_page_size = 1
+        for n, mime in enumerate(["text/plain", "application/pdf", DOC_MIME, "text/markdown"]):
+            self.drive.add(f"file {n}", "x", mime=mime)
+        names = [f["name"] for f in drive_mod.list_docs(self.drive, "F")]
+        self.assertEqual(names, ["file 0", "file 2", "file 3"])
 
 
 class RepeatFailures(SyncFixture):

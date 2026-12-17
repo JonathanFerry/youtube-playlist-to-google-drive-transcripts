@@ -78,6 +78,7 @@ from yt2drive.pipeline.manifest import (
     ManifestSaveError,
 )
 from yt2drive.pipeline.resilience import (
+    API_ERRORS,
     CircuitBreaker,
     QuotaExhausted,
     is_not_found,
@@ -377,7 +378,7 @@ def sync(args, cfg, dry) -> RunResult:
             ),
             label="folder",
         )
-    except Exception as exc:
+    except API_ERRORS as exc:
         log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
         # Drive answers 404 for a folder that does not exist or is not
         # shared with this account. A network failure, a 5xx or exhausted
@@ -394,7 +395,7 @@ def sync(args, cfg, dry) -> RunResult:
     if cfg.account_email:
         try:
             who = auth.signed_in_email(drive)
-        except Exception as exc:
+        except API_ERRORS as exc:
             log.error(f"ERROR: could not check the signed-in account: {exc}")
             return drive_unreachable(exc)
         if who != cfg.account_email:
@@ -435,7 +436,7 @@ def sync(args, cfg, dry) -> RunResult:
 
     try:
         state = reconcile(manifest, drive, cfg.folder_id)
-    except Exception as exc:
+    except API_ERRORS as exc:
         log.error(f"ERROR: could not list the Drive folder: {exc}")
         return drive_unreachable(exc)
 

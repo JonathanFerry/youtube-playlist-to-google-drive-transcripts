@@ -63,6 +63,10 @@ class FakeDrive:
         self.folders = {"F": "Sample folder"}
         # method name ("get", "list", "create") -> exceptions raised by its next calls
         self.faults: dict[str, list[Exception]] = {}
+        # files.list pages as Drive does: at most pageSize files (100 when
+        # not given, capped here), then a nextPageToken for the rest.
+        self.max_page_size = 1000
+        self.list_calls = 0
 
     def _fault(self, method):
         pending = self.faults.get(method)
@@ -155,17 +159,26 @@ class _Files:
     def list(self, q="", fields=None, pageSize=None, pageToken=None, **_):
         def run():
             self.d._fault("list")
+            self.d.list_calls += 1
             folder = re.search(r"'([^']+)' in parents", q).group(1)
             prop = re.search(r"appProperties has \{ key='([^']+)' and value='([^']+)' \}", q)
+            mimes = re.findall(r"mimeType = '([^']+)'", q)
             out = []
             for f in self.d.live(folder):
                 if prop and f["appProperties"].get(prop.group(1)) != prop.group(2):
+                    continue
+                if mimes and f["mimeType"] not in mimes:
                     continue
                 keys = ["id", "name", "mimeType", "modifiedTime", "appProperties"]
                 if fields and "createdTime" in fields:
                     keys.append("createdTime")
                 out.append({k: f[k] for k in keys})
-            return {"files": out}
+            size = min(pageSize or 100, self.d.max_page_size)
+            start = int(pageToken or 0)
+            page: dict = {"files": out[start : start + size]}
+            if start + size < len(out):
+                page["nextPageToken"] = str(start + size)
+            return page
 
         return _Req(run)
 
