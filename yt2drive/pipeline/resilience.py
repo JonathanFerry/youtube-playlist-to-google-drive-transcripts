@@ -50,13 +50,24 @@ PERMANENT_NETWORK_ERRORS = (
     NotADirectoryError,
 )
 
+# A full Drive: no upload will work until space is freed, so the run stops
+# (exit 2) rather than failing every video in turn.
+STORAGE_FULL_REASONS = {"storagequotaexceeded"}
+STORAGE_FULL = (
+    "the Drive account's storage is full (storageQuotaExceeded); free some "
+    "space or use another account, then run again"
+)
+
 MAX_ATTEMPTS = 5
 BASE_DELAY = 2.0
 MAX_DELAY = 64.0
 
 
 class QuotaExhausted(Exception):
-    """Retries exhausted on a rate-limit error. The run should stop."""
+    """Retries exhausted on a rate-limit error, or Drive storage is full.
+
+    The run should stop.
+    """
 
 
 # What a failed Google API call can raise once with_retry gives up: an API
@@ -88,6 +99,11 @@ def is_rate_limit(exc: Exception) -> bool:
     if status == 429:
         return True
     return status == 403 and bool(_reasons(exc) & RATE_LIMIT_REASONS)
+
+
+def is_storage_full(exc: Exception) -> bool:
+    """Drive refused a write because the account's storage is full."""
+    return _status_of(exc) == 403 and bool(_reasons(exc) & STORAGE_FULL_REASONS)
 
 
 def is_not_found(exc: Exception) -> bool:
@@ -133,6 +149,8 @@ def with_retry(fn, *args, label: str = "", **kwargs):
         except Exception as exc:
             # Anything not transient is re-raised below.
             last = exc
+            if is_storage_full(exc):
+                raise QuotaExhausted(STORAGE_FULL) from exc
             if not is_transient(exc):
                 raise
             if attempt == MAX_ATTEMPTS:
@@ -163,6 +181,11 @@ class CircuitBreaker:
     network loss, exhausted quota); a total-failure ceiling catches a
     slow trickle that never trips the consecutive count. Videos with no
     captions, or that are private or deleted, are not failures.
+
+    The caller says whether each failure is per-video (it belongs to that
+    one video) or systemic. per_video_only is true when the failures that
+    tripped the breaker were all per-video: nothing says the services
+    themselves are failing.
     """
 
     def __init__(self, consecutive_limit: int = 5, total_limit: int = 50):
@@ -171,20 +194,28 @@ class CircuitBreaker:
         self.consecutive = 0
         self.total = 0
         self.reason = ""
+        self.per_video_only = False
+        self._streak_systemic = False  # a systemic failure since the last success
+        self._any_systemic = False  # a systemic failure in this run
 
     def record_success(self) -> None:
         self.consecutive = 0
+        self._streak_systemic = False
 
-    def record_failure(self, note: str = "") -> None:
+    def record_failure(self, note: str = "", per_video: bool = False) -> None:
         self.consecutive += 1
         self.total += 1
+        if not per_video:
+            self._streak_systemic = self._any_systemic = True
         if self.consecutive >= self.consecutive_limit:
             self.reason = (
                 f"{self.consecutive} consecutive failures — this looks "
                 f"systemic rather than per-video. Last: {note[:120]}"
             )
+            self.per_video_only = not self._streak_systemic
         elif self.total >= self.total_limit:
             self.reason = f"{self.total} total failures in this run"
+            self.per_video_only = not self._any_systemic
 
     @property
     def tripped(self) -> bool:

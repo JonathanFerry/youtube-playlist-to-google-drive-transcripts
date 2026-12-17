@@ -15,7 +15,14 @@ import time
 from googleapiclient.http import MediaIoBaseUpload
 
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.resilience import QuotaExhausted, is_rate_limit, is_transient, with_retry
+from yt2drive.pipeline.resilience import (
+    STORAGE_FULL,
+    QuotaExhausted,
+    is_rate_limit,
+    is_storage_full,
+    is_transient,
+    with_retry,
+)
 
 log = plog.get("drive")
 
@@ -109,9 +116,9 @@ def upload_document(
     is checked for a file already created for that video first. One match
     is the file; several stop for review (AmbiguousUpload); none, after a
     few rechecks, allows another attempt only for a transient error. A
-    rate limit or quota that still refuses the last attempt raises
-    QuotaExhausted, as with_retry does, so the run stops instead of
-    failing every video after it against the same limit.
+    rate limit or quota that still refuses the last attempt, or a full
+    Drive, raises QuotaExhausted, as with_retry does, so the run stops
+    instead of failing every video after it against the same limit.
     """
     file_format = file_format or "txt"
     name = file_name(title, file_format)
@@ -167,6 +174,8 @@ def upload_document(
                     ) from exc
                 if check < RECHECKS - 1:
                     time.sleep(RECHECK_DELAY * (check + 1))
+            if is_storage_full(exc):
+                raise QuotaExhausted(STORAGE_FULL) from exc
             if attempt == CREATE_ATTEMPTS and is_rate_limit(exc):
                 raise QuotaExhausted(
                     f"rate limited after {CREATE_ATTEMPTS} upload attempts; stopping so "

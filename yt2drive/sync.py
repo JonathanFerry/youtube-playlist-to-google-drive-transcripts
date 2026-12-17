@@ -19,10 +19,11 @@ Exit status:
        terminal to do it in, or Drive refused access for a reason that is
        not temporary
   2    stopped early: the circuit breaker tripped, quota or a rate limit
-       ran out while uploading or renaming, or a temporary failure (the
-       network, a timeout, an HTTP 5xx or 429, YouTube throttling) while
-       reading the Drive folder, checking the account, listing the folder
-       or the playlist, or refreshing the Google token; run again later
+       ran out while uploading or renaming, the Drive account's storage is
+       full, or a temporary failure (the network, a timeout, an HTTP 5xx
+       or 429, YouTube throttling) while reading the Drive folder,
+       checking the account, listing the folder or the playlist, or
+       refreshing the Google token; run again later
   3    another run holds this folder or this manifest
   4    finished, but some videos failed, still need formatting, or could
        not be renamed; the next run retries them
@@ -91,6 +92,27 @@ CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
 PLACEHOLDER_TITLE = re.compile(r"^\[(Deleted|Private|Unavailable) video\]$")
 RATE_LIMITED = "rate limited"  # how a throttled caption fetch's note begins
+FETCH_FAILED = "caption fetch failed"  # how any other failed caption fetch's note begins
+SEVERAL_FILES = "files already created for this video"
+
+# Why a video failed, as the circuit breaker sees it. Read from the
+# manifest note, so a manifest written by an earlier version is read the
+# same way. A per-video category is about that one video and says nothing
+# about this run; a systemic one is about this run (YouTube throttling
+# it, the network, Drive, the sign-in) and would meet every video after it.
+THROTTLED = "throttled by YouTube"
+NETWORK = "network or YouTube server error"
+DRIVE = "Drive or other error"
+PREMIERE = "premiere or live event not started"
+VIDEO_ERROR = "yt-dlp error about this video"
+DUPLICATES = "several files for this video"
+PER_VIDEO = frozenset({PREMIERE, VIDEO_ERROR, DUPLICATES})
+# yt-dlp's words for a video that is scheduled but not out yet: "Premieres
+# in 3 days", "Premiere will begin shortly", "This live event will begin
+# in 2 hours". The wait in the message changes from run to run.
+NOT_STARTED = re.compile(
+    r"\bpremieres?\b|\blive event\b|\bupcoming\b|\bwill begin\b|scheduled", re.IGNORECASE
+)
 
 log = plog.get("run")
 
@@ -161,7 +183,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
     except fetch.FetchFailed as exc:
         # Network, timeout, an unrecognised yt-dlp error: says nothing
         # about the video, so it is a failure the breaker can see.
-        base.status, base.note = FAILED, f"caption fetch failed: {exc}"
+        base.status, base.note = FAILED, f"{FETCH_FAILED}: {exc}"
         return base, None
 
     body, stats = vtt_to_text(vtt)
@@ -322,6 +344,9 @@ class RunResult:
     rename_failures: list[str] = field(default_factory=list)
     dropped: list[Entry] = field(default_factory=list)
     stopped_early: str = ""
+    # The run stopped only because of failures that each belong to one
+    # video (see failure_category); nothing says Drive or YouTube is failing.
+    per_video_stop: bool = False
     unsaved: str = ""
 
     @property
@@ -456,9 +481,15 @@ def sync(args, cfg, dry) -> RunResult:
         process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result)
 
     # Only when the manifest is being saved (a dry run lists them), and not
-    # once the run has stopped: every rename would meet the same quota,
-    # throttle or outage.
-    if cfg.sync_renames and not result.unsaved and not result.stopped_early:
+    # once the run has stopped for a systemic reason: every rename would
+    # meet the same quota or outage. A stop caused only by per-video
+    # failures says nothing about Drive, and renames make no YouTube calls,
+    # so they still run.
+    if (
+        cfg.sync_renames
+        and not result.unsaved
+        and (not result.stopped_early or result.per_video_stop)
+    ):
         sync_titles(videos, manifest, state, drive, docs_api, result, dry)
 
     # Recorded only now, so new entries get their stamp too.
@@ -508,22 +539,44 @@ def work_order(todo: list, manifest: Manifest) -> list:
     return sorted(todo, key=rank)
 
 
-def failed_as_before(before: Entry | None, entry: Entry) -> bool:
-    """Whether entry failed exactly as the same video did on the last run.
+def failure_category(note: str) -> str:
+    """The category of a failure, from the note it was recorded with.
 
-    Such a failure belongs to the video (a premiere not yet out, a
-    message yt-dlp does not classify), not to this run, so it is not
-    counted by the circuit breaker: a few such videos must not stop every
-    run before it reaches the rest. A throttle always counts, because it
-    says YouTube is limiting this run now.
+    Throttling, a network or YouTube server error, and anything from Drive
+    or unexpected are systemic. A premiere or live event that has not
+    started, any other yt-dlp error, and several files already made for the
+    video are per-video. Members-only, age-restricted, private and deleted
+    videos are not failures at all: they are recorded as unavailable.
     """
-    return (
-        before is not None
-        and before.status == FAILED
-        and bool(entry.note)
-        and before.note == entry.note
-        and not entry.note.startswith(RATE_LIMITED)
-    )
+    if note.startswith(RATE_LIMITED):
+        return THROTTLED
+    if note.startswith(f"{FETCH_FAILED}:"):
+        why = note[len(FETCH_FAILED) + 1 :]
+        if fetch._is_temporary(why):
+            return NETWORK
+        if NOT_STARTED.search(why):
+            return PREMIERE
+        return VIDEO_ERROR
+    if SEVERAL_FILES in note:
+        return DUPLICATES
+    return DRIVE
+
+
+def failed_as_before(before: Entry | None, entry: Entry) -> bool:
+    """Whether entry is a per-video failure the same video also had last run.
+
+    Such a failure belongs to the video, not to this run, so the circuit
+    breaker does not count it: a few videos that fail on every run must
+    not stop each run before it reaches the rest. The category is compared,
+    not the message, because a message can change between runs ("Premieres
+    in 3 days", then "in 2 days"). A systemic category always counts, even
+    on a repeat: throttling, the network or a Drive error would meet every
+    video after this one too.
+    """
+    if before is None or before.status != FAILED or entry.status != FAILED:
+        return False
+    category = failure_category(entry.note)
+    return category in PER_VIDEO and failure_category(before.note) == category
 
 
 def reconcile(manifest: Manifest, drive, folder_id: str) -> DriveState:
@@ -631,8 +684,7 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
                     video_id=video.video_id,
                     status=FAILED,
                     title=video.title,
-                    note=f"{len(created_for[video.video_id])} files already "
-                    "created for this video; review the folder",
+                    note=f"{len(created_for[video.video_id])} {SEVERAL_FILES}; review the folder",
                 )
             else:
                 entry, stats = process_one(
@@ -674,12 +726,15 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
             result.pending.append(entry)
             breaker.record_failure(entry.note)
         elif failed_as_before(before, entry):
-            log.warning(f"        FAIL ({entry.note}); the same as last run")
+            log.warning(
+                f"        FAIL ({entry.note}); {failure_category(entry.note)}, "
+                "the same as last run: not counted"
+            )
             result.failed.append(entry)
         else:
             log.warning(f"        FAIL ({entry.note})")
             result.failed.append(entry)
-            breaker.record_failure(entry.note)
+            breaker.record_failure(entry.note, per_video=failure_category(entry.note) in PER_VIDEO)
 
         manifest.record(entry)
         if not dry:
@@ -693,6 +748,7 @@ def process_videos(todo, cfg, manifest, state, drive, docs_api, dry, result: Run
 
         if breaker.tripped:
             result.stopped_early = breaker.reason
+            result.per_video_stop = breaker.per_video_only
             log.warning(f"\n        STOPPING: {breaker.reason}")
             break
 

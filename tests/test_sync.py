@@ -877,17 +877,109 @@ class RepeatFailures(SyncFixture):
         self.assertEqual(result.exit_code, run.EXIT_STOPPED)
         self.assertEqual(self.fetched, [self.STUCK[5], *fresh[:4]])
 
-    def test_no_renames_once_the_run_has_stopped(self):
+    def renamed_with_stuck_videos(self):
+        """A synced video A renamed on YouTube, behind the stuck videos."""
         self.videos[:] = [fetch.Video(A, "Interview")]
         self.assertEqual(self.run_once().exit_code, run.EXIT_OK)
         self.videos[:] = [fetch.Video(A, "Interview, renamed")] + [
             fetch.Video(v, "Stuck") for v in self.STUCK
         ]
+
+    def test_no_renames_once_the_run_has_stopped_for_a_systemic_reason(self):
+        self.renamed_with_stuck_videos()
+        self.failing = lambda: fetch.RateLimited("HTTP Error 429")
         with patch.object(run.drive_mod, "rename") as rename:
             result = self.run_once()
         self.assertEqual(result.exit_code, run.EXIT_STOPPED)
         rename.assert_not_called()
         self.assertEqual(self.row(A)["title"], "Interview")
+
+    def test_renames_still_run_when_only_per_video_failures_stopped_the_run(self):
+        self.renamed_with_stuck_videos()
+        result = self.run_once()  # five new premieres trip the breaker
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertTrue(result.per_video_stop)
+        self.assertEqual(result.renamed, [("Interview", "Interview, renamed")])
+        self.assertEqual(self.row(A)["title"], "Interview, renamed")
+        self.assertEqual(
+            self.drive.store[self.row(A)["drive_file_id"]]["name"], "Interview, renamed.txt"
+        )
+
+    def test_a_premiere_countdown_is_the_same_failure_on_every_run(self):
+        # yt-dlp's message changes between runs; the category does not.
+        days = iter(range(99, 0, -1))
+        self.failing = lambda: fetch.FetchFailed(
+            f"ERROR: [youtube] xyz: Premieres in {next(days)} days"
+        )
+        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+        self.videos.append(fetch.Video(A, "New upload"))
+        self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
+        self.assertEqual(self.row(A)["status"], mf.COMPLETED)
+        self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
+
+    def test_an_unknown_yt_dlp_error_repeated_is_not_counted(self):
+        self.failing = lambda: fetch.FetchFailed(
+            "ERROR: [youtube] xyz: Some new extractor message 4f1c"
+        )
+        self.run_once()
+        self.failing = lambda: fetch.FetchFailed(
+            "ERROR: [youtube] xyz: Some new extractor message 9a2b"
+        )
+        self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
+
+    def test_a_network_failure_counts_even_on_a_repeat(self):
+        self.failing = lambda: fetch.FetchFailed("yt-dlp timed out after 300s")
+        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+        result = self.run_once()
+        self.assertEqual((result.exit_code, len(result.failed)), (run.EXIT_STOPPED, 5))
+        self.assertFalse(result.per_video_stop)
+
+    def test_a_drive_error_counts_even_on_a_repeat(self):
+        self.failing = None
+        self.STUCK = []
+        self.videos[:] = [fetch.Video(f"u{n:010d}", f"Talk {n}") for n in range(8)]
+        for _ in range(3):
+            self.drive.faults["create"] = [
+                FakeHttpError(403, "Insufficient permissions", "insufficientPermissions")
+                for _ in range(100)
+            ]
+            result = self.run_once()
+            self.assertEqual((result.exit_code, len(result.failed)), (run.EXIT_STOPPED, 5))
+            self.assertFalse(result.per_video_stop)
+
+    def test_a_full_drive_stops_every_run_at_the_first_upload(self):
+        self.STUCK = []
+        self.videos[:] = [fetch.Video(f"u{n:010d}", f"Talk {n}") for n in range(40)]
+        for _ in range(3):
+            self.drive.faults["create"] = [
+                FakeHttpError(
+                    403, "The user's Drive storage quota has been exceeded.", "storageQuotaExceeded"
+                )
+                for _ in range(100)
+            ]
+            result = self.run_once()
+            self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+            self.assertIn("storage is full", result.stopped_early)
+            self.assertEqual(100 - len(self.drive.faults["create"]), 1)
+            self.assertEqual(result.failed, [])
+        self.assertEqual(self.drive.creates, 0)
+
+    def test_failure_categories(self):
+        cases = {
+            "rate limited: YouTube is throttling caption requests": run.THROTTLED,
+            "caption fetch failed: yt-dlp timed out after 300s": run.NETWORK,
+            "caption fetch failed: ERROR: unable to download: HTTP Error 503: Service Unavailable": run.NETWORK,
+            "caption fetch failed: ERROR: [youtube] x: Premieres in 2 days": run.PREMIERE,
+            "caption fetch failed: ERROR: [youtube] x: This live event will begin in 5 hours.": run.PREMIERE,
+            "caption fetch failed: ERROR: [youtube] x: Unknown extractor error": run.VIDEO_ERROR,
+            "2 files already created for this video; review the folder": run.DUPLICATES,
+            "<HttpError 403 ... storageQuotaExceeded>": run.DRIVE,
+            "document missing from Drive; queued for reprocessing": run.DRIVE,
+            "": run.DRIVE,
+        }
+        for note, category in cases.items():
+            with self.subTest(note=note):
+                self.assertEqual(run.failure_category(note), category)
 
 
 class SharedDrives(SyncFixture):
