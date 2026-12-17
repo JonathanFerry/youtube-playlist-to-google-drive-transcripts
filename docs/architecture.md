@@ -132,9 +132,11 @@ the header and the name together, so the two never disagree.
   jitter. The token refresh uses the same rule for network errors.
   Other errors, such as a 403 for missing permission, a bad certificate
   or a local file error, are raised at once. Exhausted retries on a rate
-  limit or quota stop the run with exit 2, whether they happen while
-  uploading or while renaming. So do exhausted retries of any temporary
-  failure on the calls made before the first write (reading the folder,
+  limit or quota while renaming stop the run with exit 2. While
+  uploading, each video whose upload still fails counts as a failed item
+  (exit 4, retried next run), and a run of such failures trips the
+  safety cut-off, which stops the run with exit 2. Exhausted retries of
+  any temporary failure on the calls made before the first write (reading the folder,
   checking the account, listing the folder): the next run is expected to
   work. A permanent error there is exit 1.
 - **Uploads are not blindly retried.** Every file the tool creates
