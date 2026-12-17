@@ -227,7 +227,7 @@ def test_report_lists_a_sample_unless_full_and_writes_a_file(tmp_path, monkeypat
         tmp_path, monkeypatch, capsys, "--manifest", "one.json", "--full", "-o", str(target)
     ).out
     assert out.startswith(f"wrote {target}")
-    text = target.read_text()
+    text = target.read_text(encoding="utf-8")
     assert text.count("— no captions on YouTube") == 45
     assert "more (use --full" not in text
 
