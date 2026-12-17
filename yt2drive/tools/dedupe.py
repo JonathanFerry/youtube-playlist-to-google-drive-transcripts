@@ -42,6 +42,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_text
 from yt2drive.pipeline.lock import run_locked
@@ -162,6 +163,7 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
     return ""
 
 
+@plog.handles_ctrl_c("yt2drive dedupe")
 def main() -> int:
     ap = args_mod.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--manifest", required=True)

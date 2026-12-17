@@ -27,6 +27,7 @@ import time
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
@@ -100,6 +101,7 @@ def rename(drive, file_id: str, name: str) -> None:
     )
 
 
+@plog.handles_ctrl_c("yt2drive rename-to-titles")
 def main() -> int:
     ap = args_mod.ArgumentParser(description="Rename files to the titles in their headers.")
     ap.add_argument("--folder-id", required=True)

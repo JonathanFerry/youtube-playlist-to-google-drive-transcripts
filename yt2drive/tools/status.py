@@ -29,6 +29,7 @@ from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import lock
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import STATE_DIR
 
 # Command lines of a sync run and of the queue: from a checkout, through the
@@ -199,6 +200,7 @@ def snapshot() -> None:
     print()
 
 
+@plog.handles_ctrl_c("yt2drive status")
 def main() -> int:
     ap = args_mod.ArgumentParser()
     ap.add_argument("--watch", action="store_true", help="refresh every 60 seconds")
@@ -216,8 +218,9 @@ def main() -> int:
             print(f"refreshing every {args.interval}s — Ctrl-C to stop")
             time.sleep(args.interval)
     except KeyboardInterrupt:
+        # 130, as for any command stopped with Ctrl-C.
         print("\nstopped watching (runs are unaffected)")
-    return 0
+        return plog.EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

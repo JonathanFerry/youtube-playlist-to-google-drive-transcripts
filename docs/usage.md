@@ -103,9 +103,14 @@ a typo for ever.
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
 | 130 | Interrupted with Ctrl-C; the jobs after the interrupted one were not started. |
 
-Every other `yt2drive` command also exits 130 on Ctrl-C, with a one-line
-message instead of a traceback. `yt2drive sync --help` and `yt2drive queue
---help` list these codes too.
+Ctrl-C exits 130 with a one-line message, not a traceback, from every
+command (all 13 `yt2drive` commands) however it is started:
+`yt2drive <command>`, `python -m yt2drive <command>`, `python -m
+yt2drive.sync`, `python -m yt2drive.queue` and `python -m
+yt2drive.tools.<tool>`, and in a code checkout `python run.py`, `python
+run_queue.py` and `python -m tools.<tool>`. `status --watch` and
+`watchdog` print their usual "stopped" line first. `yt2drive sync --help`
+and `yt2drive queue --help` list these codes too.
 
 The queue's summary lists each job's outcome, names the jobs that failed
 and why, marks a job stopped by Ctrl-C as interrupted, and names any job

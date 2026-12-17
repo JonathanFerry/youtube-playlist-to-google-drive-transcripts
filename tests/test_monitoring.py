@@ -138,7 +138,8 @@ def test_watchdog_reports_a_broken_chain_once(state):
         patch("sys.argv", ["watchdog", "--interval", "1"]),
         redirect_stdout(io.StringIO()) as out,
     ):
-        assert watchdog.main() == 0
+        assert watchdog.main() == 130  # stopped with Ctrl-C
+    assert "watchdog stopped (runs are unaffected)" in out.getvalue()
     assert alert.call_count == 1
     assert "Supervisor died" in alert.call_args.args[1]
     rearm = next(line for line in out.getvalue().splitlines() if "re-arm:" in line)

@@ -34,6 +34,7 @@ from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
@@ -113,6 +114,7 @@ def norm_title(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+@plog.handles_ctrl_c("yt2drive bootstrap")
 def main() -> int:
     ap = args_mod.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write manifest.json")

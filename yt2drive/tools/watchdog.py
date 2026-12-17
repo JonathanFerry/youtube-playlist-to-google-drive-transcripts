@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.tools.status import WORKER, can_list_processes, pgrep
 
@@ -108,6 +109,7 @@ def newest_manifest_age() -> float:
     return (time.time() - newest) / 60
 
 
+@plog.handles_ctrl_c("yt2drive watchdog")
 def main() -> int:
     ap = args_mod.ArgumentParser()
     ap.add_argument(
@@ -190,8 +192,9 @@ def main() -> int:
 
             time.sleep(args.interval)
     except KeyboardInterrupt:
+        # 130, as for any command stopped with Ctrl-C.
         print("\nwatchdog stopped (runs are unaffected)")
-    return 0
+        return plog.EXIT_INTERRUPTED
 
 
 if __name__ == "__main__":

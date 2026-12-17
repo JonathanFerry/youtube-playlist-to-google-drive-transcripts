@@ -171,3 +171,69 @@ def test_exit_codes_in_help_and_docs_agree(capsys):
         out = capsys.readouterr().out
         assert "exit status:\n  0 " in out
         assert "\n  130  interrupted (Ctrl-C)" in out
+
+
+TOOLS = sorted(n for n, (m, _) in yt2drive.COMMANDS.items() if m.startswith("yt2drive.tools."))
+
+
+@pytest.mark.parametrize("name", TOOLS)
+def test_every_tool_main_handles_ctrl_c(name, capsys):
+    """So python -m tools.<tool> and python -m yt2drive.tools.<tool> exit 130 too."""
+    import importlib
+
+    from yt2drive.pipeline import args
+
+    module = importlib.import_module(yt2drive.COMMANDS[name][0])
+    with (
+        patch.object(args.ArgumentParser, "parse_args", side_effect=KeyboardInterrupt),
+        patch("sys.argv", [name]),
+    ):
+        assert module.main() == 130
+    err = capsys.readouterr().err
+    assert err.strip() == f"yt2drive {name}: interrupted (Ctrl-C)."
+
+
+def test_status_watch_exits_130_on_ctrl_c(capsys):
+    from yt2drive.tools import status
+
+    with (
+        patch.object(status, "snapshot"),
+        patch.object(status.time, "sleep", side_effect=KeyboardInterrupt),
+        patch("sys.argv", ["status", "--watch"]),
+    ):
+        assert status.main() == 130
+    assert "stopped watching (runs are unaffected)" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
+@pytest.mark.parametrize("module", ["tools.status", "yt2drive.tools.status"])
+def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
+    import os
+    import signal
+    import subprocess
+    import threading
+
+    root = Path(__file__).resolve().parent.parent
+    env = {**os.environ, "YT2DRIVE_HOME": str(tmp_path)}
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-m", module, "--watch", "--interval", "60"],
+        cwd=root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    guard = threading.Timer(30, proc.kill)  # never hang the suite
+    guard.start()
+    try:
+        # Wait until it is watching, then press Ctrl-C.
+        for line in proc.stdout:
+            if "Ctrl-C to stop" in line:
+                break
+        proc.send_signal(signal.SIGINT)
+        out, err = proc.communicate(timeout=30)
+    finally:
+        guard.cancel()
+    assert proc.returncode == 130
+    assert "Traceback" not in err
+    assert "stopped watching" in out

@@ -35,6 +35,7 @@ from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import MD_MIMES, read_text
 from yt2drive.pipeline.paths import STATE_DIR
@@ -119,6 +120,7 @@ def write_atomically(target: Path, text: str) -> None:
             tmp.unlink()
 
 
+@plog.handles_ctrl_c("yt2drive export")
 def main() -> int:
     ap = args_mod.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")

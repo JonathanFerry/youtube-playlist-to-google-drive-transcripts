@@ -35,6 +35,7 @@ from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
@@ -161,6 +162,7 @@ def load_jobs() -> list[dict]:
     return validate_jobs(config_mod.read_toml(path).get("job", []))
 
 
+@plog.handles_ctrl_c("yt2drive convert-to-markdown")
 def main() -> int:
     ap = args_mod.ArgumentParser(
         description="Convert tracked .txt transcripts to Markdown in place."

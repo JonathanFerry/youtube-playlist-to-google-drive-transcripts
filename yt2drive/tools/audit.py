@@ -32,6 +32,7 @@ from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import fetch
+from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -241,6 +242,7 @@ def render(selected: list[str] | None = None):
     return out, per_playlist
 
 
+@plog.handles_ctrl_c("yt2drive audit")
 def main() -> int:
     ap = args_mod.ArgumentParser(description="Report what was captured and why not.")
     ap.add_argument("-o", "--output", default="")
