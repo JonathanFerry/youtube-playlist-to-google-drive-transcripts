@@ -6,6 +6,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from pathlib import PureWindowsPath
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -248,6 +249,13 @@ def test_track_choice(video, want, tmp_path, monkeypatch):
     (tmp_path / "tracks.json").write_text(json.dumps(video))
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
     assert want in real_captions("aaaaaaaaaaa")
+
+
+def test_automatic_track_order_ignores_path_case_rules(tmp_path):
+    # Windows paths sort without case ("en-orig" < "en-US"); the choice
+    # follows the file names as strings on every platform.
+    files = [PureWindowsPath(f"aaaaaaaaaaa.{x}.vtt") for x in ("en-orig", "en-US")]
+    assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
 
 
 def test_choose_track_without_a_track_list(tmp_path):

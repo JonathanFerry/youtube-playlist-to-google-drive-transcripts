@@ -259,7 +259,9 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     written = [x for x in by_lang if x in (human or ()) and (x == "en" or x.startswith("en-"))]
     if written:
         return by_lang[min(written, key=_human_rank)]
-    return by_lang.get("en") or sorted(files)[0]
+    # By name as a plain string: Windows paths compare without case, which
+    # would put en-orig before en-US there but not on macOS or Linux.
+    return by_lang.get("en") or min(files, key=lambda f: f.name)
 
 
 def _human_rank(lang: str) -> tuple[int, str]:
@@ -303,7 +305,7 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         except subprocess.TimeoutExpired:
             raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 
-        files = sorted(tmpdir.glob("*.vtt"))
+        files = sorted(tmpdir.glob("*.vtt"), key=lambda f: f.name)
         if not files:
             if _is_rate_limited(proc.stderr):
                 raise RateLimited("YouTube is throttling caption requests")
