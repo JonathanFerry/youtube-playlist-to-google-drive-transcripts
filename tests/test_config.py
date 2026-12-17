@@ -137,3 +137,17 @@ def test_limit_must_not_be_negative(capsys):
             sync.parse_args(["--limit", bad])
         assert stop.value.code == 2
     assert "must be 0 or more" in capsys.readouterr().err
+
+
+def test_windows_user_directory_needs_only_appdata(monkeypatch, tmp_path):
+    # A scheduled task can run without USERPROFILE, where Path.home() fails.
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    from types import SimpleNamespace
+
+    # Only paths.py sees Windows; pathlib itself must stay as it is.
+    monkeypatch.setattr(paths, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setattr(paths.Path, "home", no_home)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert paths._user_dirs() == (tmp_path / paths.APP, tmp_path / paths.APP)

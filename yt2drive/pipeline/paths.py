@@ -44,12 +44,14 @@ def _uses_repo_folder(repo: Path) -> bool:
 
 
 def _user_dirs() -> tuple[Path, Path]:
+    if os.name == "nt":
+        # APPDATA first: Path.home() fails when USERPROFILE is unset.
+        appdata = os.environ.get("APPDATA")
+        d = (Path(appdata) if appdata else Path.home() / "AppData" / "Roaming") / APP
+        return d, d
     home = Path.home()
     if sys.platform == "darwin":
         d = home / "Library" / "Application Support" / APP
-        return d, d
-    if os.name == "nt":
-        d = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / APP
         return d, d
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / APP
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state") / APP
