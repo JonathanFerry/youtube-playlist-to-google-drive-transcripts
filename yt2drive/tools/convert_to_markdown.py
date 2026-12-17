@@ -35,7 +35,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import sys
 import time
 
@@ -47,6 +46,7 @@ from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
+from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 from yt2drive.queue import read_jobs
@@ -120,7 +120,14 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
-    data = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    try:
+        data = read_data(manifest_path) if manifest_path.exists() else {}
+    except ManifestError as exc:
+        print(f"\n{job['name']}: SKIPPED — {exc}", flush=True)
+        return {
+            "counts": {"error": 1},
+            "problems": [("-", manifest_path.name, "skip", "manifest unreadable")],
+        }
     if data.get("folder_id") != job["folder_id"]:
         print(
             f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "

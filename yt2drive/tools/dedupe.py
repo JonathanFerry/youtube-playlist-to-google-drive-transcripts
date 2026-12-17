@@ -39,7 +39,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -51,7 +50,7 @@ from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import list_docs, read_text
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.manifest import manifest_name
+from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 
@@ -66,9 +65,9 @@ def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
         print(f"missing manifest: {manifest_path}")
         raise SystemExit(2)
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"unreadable manifest {manifest_path}: {exc}")
+        data = read_data(manifest_path)
+    except ManifestError as exc:
+        print(exc)
         raise SystemExit(2) from None
     stored = data.get("folder_id", "")
     if stored != folder_id:

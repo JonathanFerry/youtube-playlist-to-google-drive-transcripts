@@ -47,7 +47,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import signal
@@ -71,7 +70,7 @@ from yt2drive.pipeline.exits import (
     EXIT_UNSAVED,
     EXIT_UNUSABLE,
 )
-from yt2drive.pipeline.manifest import manifest_name_problem
+from yt2drive.pipeline.manifest import ManifestError, manifest_name_problem, read_data
 
 log = plog.get("queue")
 
@@ -271,9 +270,10 @@ def manifest_count(job: dict) -> int:
     if not p.exists():
         return 0
     try:
-        return json.loads(p.read_text(encoding="utf-8")).get("entry_count", 0)
-    except (OSError, json.JSONDecodeError):
+        count = read_data(p).get("entry_count", 0)
+    except ManifestError:
         return 0
+    return count if isinstance(count, int) else 0
 
 
 def run_job(job: dict, index: int, total: int, base=None, extra: list[str] | None = None) -> int:

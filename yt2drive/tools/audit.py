@@ -28,7 +28,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from collections import Counter
@@ -38,7 +37,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import fetch
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.manifest import manifest_name
+from yt2drive.pipeline.manifest import NOT_A_MANIFEST, ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -165,13 +164,14 @@ def build(selected: list[str] | None = None):
                 problems.append(f"{name}: missing")
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            problems.append(f"{name}: unreadable ({exc})")
-            continue
-        entries = data.get("entries") if isinstance(data, dict) else None
-        if not isinstance(entries, dict):
-            problems.append(f"{name}: not a manifest")
+            entries = read_data(path).get("entries", {})
+        except ManifestError as exc:
+            why = str(exc).split(" is unreadable: ", 1)[-1]
+            problems.append(
+                f"{name}: {NOT_A_MANIFEST}"
+                if why.startswith(NOT_A_MANIFEST)
+                else f"{name}: unreadable ({why})"
+            )
             continue
         if not entries:
             continue
@@ -197,10 +197,8 @@ def build(selected: list[str] | None = None):
 def retained(name: str) -> int:
     """Entries not seen in the manifest's latest playlist listing."""
     try:
-        entries = json.loads((STATE_DIR / f"{name}.json").read_text(encoding="utf-8")).get(
-            "entries", {}
-        )
-    except (OSError, json.JSONDecodeError):
+        entries = read_data(STATE_DIR / f"{name}.json").get("entries", {})
+    except ManifestError:
         return 0
     stamps = [e.get("last_seen_in_playlist", "") for e in entries.values()]
     latest = max(stamps, default="")

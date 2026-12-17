@@ -27,7 +27,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -40,6 +39,7 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 
 # What to look for among this user's processes (see matches): a sync run
@@ -226,14 +226,15 @@ def run_logs() -> list[Path]:
 
 def summarise(path: Path) -> dict:
     try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        d = read_data(path)
+    except ManifestError:
         return {}
-    counts = Counter(v.get("status", "?") for v in d.get("entries", {}).values())
+    counts = Counter(str(v.get("status", "?")) for v in d.get("entries", {}).values())
+    total = d.get("entry_count", 0)
     return {
-        "total": d.get("entry_count", 0),
+        "total": total if isinstance(total, int) else len(d.get("entries", {})),
         "counts": counts,
-        "updated": d.get("updated_at", "")[11:19],
+        "updated": str(d.get("updated_at", ""))[11:19],
     }
 
 

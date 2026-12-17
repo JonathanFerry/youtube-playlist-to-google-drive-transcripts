@@ -33,7 +33,6 @@ Exit status:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -47,7 +46,7 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import MD_MIMES, read_text
-from yt2drive.pipeline.manifest import manifest_name
+from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
 from yt2drive.pipeline.resilience import with_retry
 
@@ -166,11 +165,9 @@ def main() -> int:
         return 1
 
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
-    except (OSError, ValueError) as exc:
-        print(f"manifest {manifest_path} is unreadable: {exc}")
+        data = read_data(manifest_path)
+    except ManifestError as exc:
+        print(exc)
         return 1
     done = [
         e
