@@ -11,8 +11,8 @@ transcripts, one file per video, and keeps the folder in step as the
 playlist grows. For anyone who wants a playlist's spoken content as text
 to search, quote or feed to other tools.
 
-Jonathan Ferry designed, directed and verified this project; the code
-was written with AI assistance ([Claude Code](https://claude.com/claude-code)).
+Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code)
+(Anthropic's Claude) wrote most of the code as his co-author and is credited on the commits it worked on.
 
 ![Terminal output of the offline demo: three runs of the real sync pipeline against an in-memory Google Drive](docs/demo.svg)
 
