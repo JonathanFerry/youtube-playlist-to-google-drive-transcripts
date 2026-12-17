@@ -222,6 +222,9 @@ def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        # A shell that starts the suite in the background ignores SIGINT,
+        # and the child would inherit that: give it a real Ctrl-C.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
     guard = threading.Timer(30, proc.kill)  # never hang the suite
     guard.start()
