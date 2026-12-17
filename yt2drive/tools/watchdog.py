@@ -40,13 +40,11 @@ from pathlib import Path
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.tools.status import QUEUE_WORKER, WORKER, can_list_processes, pgrep
+from yt2drive.tools import status
+from yt2drive.tools.status import ANY_SUPERVISOR, QUEUE_WORKER, WORKER, can_list_processes
 
 # The folder holding the yt2drive package, for the re-arm command.
 BASE = Path(__file__).resolve().parents[2]
-
-# Any supervisor command line, not only one started with --apply.
-ANY_SUPERVISOR = "yt2drive[. ]queue"
 
 STALL_MINUTES = 20
 LOG_DIR = STATE_DIR / "logs"
@@ -55,12 +53,12 @@ LOG_DIR = STATE_DIR / "logs"
 PGREP_MISSING = "The watchdog needs pgrep to see running processes, and it is not installed."
 
 
-def alive(pattern: str) -> bool:
+def alive(kind: str) -> bool:
+    """Whether a process of this kind (status.WORKER, ...) is running."""
     try:
-        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True, errors="replace")
+        return status.find(kind) is not None
     except OSError:
         raise SystemExit(PGREP_MISSING) from None
-    return bool(proc.stdout.strip())
 
 
 def alert(title: str, message: str, speak: str) -> None:
@@ -175,7 +173,7 @@ def main() -> int:
                         f"  re-arm: mkdir -p {shlex.quote(str(LOG_DIR))} && "
                         f"cd {shlex.quote(str(BASE))} && "
                         f"nohup {shlex.quote(sys.executable)} -u -m yt2drive.queue --apply "
-                        f"--wait-for-pid $(pgrep -f {shlex.quote(WORKER)} | head -1) "
+                        f"--wait-for-pid {status.running(WORKER) or '<the sync pid>'} "
                         f"> {shlex.quote(str(LOG_DIR / 'queue_next.log'))} 2>&1 &",
                         flush=True,
                     )
