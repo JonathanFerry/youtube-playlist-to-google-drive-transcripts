@@ -85,8 +85,10 @@ JOB_KEYS = {"name", "folder_id", "playlist_url", "account", "email", "file_forma
 JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # A manifest is <name>.json in the state directory, so a job name must not
 # be the default manifest's, nor one the manifest rule refuses (credential
-# and config files; see manifest.manifest_name_problem).
-RESERVED = {"manifest", "production"}
+# and config files; see manifest.manifest_name_problem). Any other existing
+# manifest is safe to share a name with: it records its folder, and a job
+# for another folder is refused (sync exit 6).
+RESERVED = {"manifest"}
 
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,

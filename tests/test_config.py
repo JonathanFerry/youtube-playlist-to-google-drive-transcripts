@@ -33,6 +33,11 @@ class ConfigValues(Base):
         self.assertTrue(self.load("").sync_renames)
         self.assertFalse(self.load("sync_renames = false\n").sync_renames)
 
+    def test_a_watchdog_table_is_accepted_by_every_command(self):
+        cfg = self.load('[watchdog]\nalert_command = ["say"]\n')
+        self.assertEqual(cfg.folder_id, config.load(self.root / "c.toml").folder_id)
+        self.assertEqual(config.alert_command(self.root / "c.toml"), ["say"])
+
     def test_bad_values_stop(self):
         for extra in (
             'rate_limit_per_minute = "20"\n',

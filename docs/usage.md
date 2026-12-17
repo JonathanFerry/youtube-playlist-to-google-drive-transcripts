@@ -204,4 +204,13 @@ yt2drive queue --apply > "$HOME/Library/Application Support/yt-playlist-transcri
 `watchdog` alerts when a queue's supervisor dies while its current job
 runs, when everything has stopped, and when no manifest has been written
 for `--stall` minutes. A `sync --apply` run on its own has no supervisor,
-and is not reported as a broken queue.
+and is not reported as a broken queue. `status` and `watchdog` recognise
+a run by its command and an `--apply` among its options, in any order
+(`yt2drive sync -v --apply` included).
+
+Alerts are written to `ALERT.txt` in the state directory and to the
+watchdog's output. To be told another way as well, set
+`[watchdog] alert_command` in `config.toml` to a program and its
+arguments; the watchdog runs it with the alert text as the last argument
+(examples in [`config.example.toml`](../config.example.toml)). Nothing
+else is run unless it is set.

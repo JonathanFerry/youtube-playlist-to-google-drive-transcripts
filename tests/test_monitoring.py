@@ -25,6 +25,13 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "STATE_DIR", tmp_path)
     monkeypatch.setattr(lock, "LOCK_DIR", tmp_path / ".locks")
     monkeypatch.setattr(watchdog, "STATE_DIR", tmp_path)
+    # Never the real config.toml of whoever runs the tests.
+    monkeypatch.setattr(watchdog.config_mod, "CONFIG_PATH", tmp_path / "config.toml")
+    monkeypatch.setattr(
+        watchdog.config_mod,
+        "alert_command",
+        lambda path=tmp_path / "config.toml", real=watchdog.config_mod.alert_command: real(path),
+    )
     (tmp_path / ".locks").mkdir()
     return tmp_path
 
@@ -115,11 +122,50 @@ def test_watchdog_alert_passes_text_as_arguments(state):
         patch.object(watchdog.subprocess, "run", side_effect=lambda cmd, **k: calls.append(cmd)),
         redirect_stdout(io.StringIO()),
     ):
-        watchdog.alert('Title "x"', 'Message "y"', "spoken")
-    osascript = calls[0]
-    assert osascript[-2:] == ['Message "y"', 'Title "x"']
-    assert all('"y"' not in part for part in osascript[:-2])
+        watchdog.alert('Title "x"', 'Message "y"', ["notify", "--title", "yt2drive"])
+    assert calls == [["notify", "--title", "yt2drive", 'Message "y"']]
     assert "Message" in (state / "ALERT.txt").read_text()
+
+
+def test_watchdog_runs_nothing_unless_an_alert_command_is_set(state):
+    with (
+        patch.object(watchdog.subprocess, "run") as run,
+        redirect_stdout(io.StringIO()),
+    ):
+        watchdog.alert("Title", "Message")
+        watchdog.alert("Title", "Message", [])
+    run.assert_not_called()
+    assert (state / "ALERT.txt").read_text().count("Message") == 2
+
+
+def test_a_failing_alert_command_is_reported_not_raised(state):
+    with redirect_stdout(io.StringIO()) as out:
+        watchdog.alert("Title", "Message", [str(state / "no-such-program")])
+    assert "alert_command failed" in out.getvalue()
+    assert "Message" in (state / "ALERT.txt").read_text()
+
+
+def test_the_watchdog_reads_its_alert_command_from_config(state):
+    cfg = state / "config.toml"
+    assert watchdog.config_mod.alert_command(cfg) == []  # no config.toml at all
+    cfg.write_text('[watchdog]\nalert_command = ["say"]\n', encoding="utf-8")
+    assert watchdog.config_mod.alert_command(cfg) == ["say"]
+    cfg.write_text('[auth]\naccount = "home"\n', encoding="utf-8")
+    assert watchdog.config_mod.alert_command(cfg) == []
+    for bad in ('"say"', "[1]", '[""]'):
+        cfg.write_text(f"[watchdog]\nalert_command = {bad}\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="alert_command must be a list of strings"):
+            watchdog.config_mod.alert_command(cfg)
+    cfg.write_text('[watchdog]\nalert_comand = ["say"]\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match='did you mean "alert_command"'):
+        watchdog.config_mod.alert_command(cfg)
+
+
+def test_the_watchdog_passes_its_alert_command_to_each_alert(state):
+    (state / "config.toml").write_text('[watchdog]\nalert_command = ["say"]\n', encoding="utf-8")
+    alerts, out = _watch([set()], state)
+    assert alerts == ["All processes stopped — finished or crashed"]
+    assert "and to say (alert_command)" in out
 
 
 def test_watchdog_reports_a_broken_chain_once(state):
@@ -175,6 +221,8 @@ def _watch(states, state_dir):
         redirect_stdout(io.StringIO()) as out,
     ):
         assert watchdog.main() == 130
+    for call in alert.call_args_list:
+        assert call.args[2] == watchdog.config_mod.alert_command()
     return [c.args[1] for c in alert.call_args_list], out.getvalue()
 
 

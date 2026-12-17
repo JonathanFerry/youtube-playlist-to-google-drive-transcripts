@@ -19,9 +19,11 @@ Three conditions, each needing a different response:
     yt2drive watchdog                 # 2-minute polling
     yt2drive watchdog --interval 300  # every 5 minutes
 
-Needs pgrep (macOS, Linux). Alerts always go to ALERT.txt in the
-state directory (pipeline/paths.py); the desktop notification and
-speech are macOS extras and are skipped quietly elsewhere.
+Needs pgrep and ps (macOS, Linux). Alerts go to ALERT.txt in the state
+directory (yt2drive/pipeline/paths.py) and to the watchdog's output. To
+be told some other way too, set [watchdog] alert_command in config.toml
+to a program to run with the alert text as its last argument (see
+config.example.toml); nothing else is run unless it is set.
 
 Exit status:
   1    a bad command line, or pgrep is not installed
@@ -38,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
+from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.exits import EXIT_INTERRUPTED, EXIT_START
 from yt2drive.pipeline.paths import STATE_DIR
@@ -62,11 +65,12 @@ def alive(kind: str) -> bool:
         raise SystemExit(PGREP_MISSING) from None
 
 
-def alert(title: str, message: str, speak: str) -> None:
-    """Alert through a marker file, the log, a notification and speech.
+def alert(title: str, message: str, command: list[str] | None = None) -> None:
+    """Alert through a marker file, the output and, if set, alert_command.
 
-    Sound and banners can be muted or missed, so ALERT.txt in the state
-    directory is written first and stays until deleted.
+    A notification can be muted or missed, so ALERT.txt in the state
+    directory is written first and stays until deleted. The text is passed
+    to the command as one argument, never through a shell.
     """
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{stamp}] {title}: {message}"
@@ -79,28 +83,13 @@ def alert(title: str, message: str, speak: str) -> None:
     except OSError:
         pass
 
+    if not command:
+        return
     try:
-        subprocess.run(
-            [
-                "osascript",
-                "-e",
-                "on run argv",
-                "-e",
-                "display notification (item 1 of argv) with title (item 2 of argv) "
-                'sound name "Basso"',
-                "-e",
-                "end run",
-                message,
-                title,
-            ],
-            capture_output=True,
-            timeout=10,
-        )
-        subprocess.run(["say", speak], capture_output=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        # Notification and speech are conveniences; the marker file
-        # above is the channel that must not fail.
-        pass
+        subprocess.run([*command, message], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # A convenience; the marker file above is the channel that must not fail.
+        print(f"  alert_command failed: {exc}", flush=True)
 
 
 def newest_manifest_age() -> float:
@@ -130,10 +119,15 @@ def main() -> int:
     if not can_list_processes():
         print(PGREP_MISSING)
         return EXIT_START
+    command = config_mod.alert_command()
 
     print(
         f"watchdog started {datetime.now():%H:%M:%S} — checking every "
         f"{args.interval}s, stall threshold {args.stall} min"
+    )
+    print(
+        f"Alerts go to {STATE_DIR / 'ALERT.txt'}"
+        + (f" and to {command[0]} (alert_command)" if command else "")
     )
     print("Ctrl-C stops watching. The runs are unaffected.\n", flush=True)
 
@@ -155,7 +149,7 @@ def main() -> int:
                     alert(
                         "youtube-playlist-to-google-drive-transcripts",
                         "All processes stopped — finished or crashed",
-                        "transcript pipeline has stopped",
+                        command,
                     )
                     warned.add("done")
                     print("  check: yt2drive status", flush=True)
@@ -167,7 +161,7 @@ def main() -> int:
                     alert(
                         "youtube-playlist-to-google-drive-transcripts",
                         "Supervisor died — nothing will run after this job",
-                        "supervisor died. the queue is broken",
+                        command,
                     )
                     warned.add("chain")
                     print(
@@ -186,7 +180,7 @@ def main() -> int:
                     alert(
                         "youtube-playlist-to-google-drive-transcripts",
                         f"No manifest write for {age:.0f} minutes — possibly hung",
-                        "the run appears to be stalled",
+                        command,
                     )
                     warned.add("stall")
             elif age < args.stall / 2:
