@@ -67,6 +67,19 @@ def test_system_exit_message_is_printed(capsys):
     assert "Missing /x/config.toml" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("name", ["sync", "queue", "status"])
+def test_ctrl_c_is_one_line_and_exit_130(name, capsys):
+    def fake_main():
+        raise KeyboardInterrupt
+
+    module = yt2drive.COMMANDS[name][0]
+    with patch(f"{module}.main", fake_main), patch("sys.argv", ["yt2drive"]):
+        assert yt2drive.main([name]) == 130
+    captured = capsys.readouterr()
+    assert captured.err.strip() == f"yt2drive {name}: interrupted (Ctrl-C)."
+    assert "Traceback" not in captured.err + captured.out
+
+
 def test_missing_config_is_reported(tmp_path):
     """End to end, in a fresh process with an empty home directory."""
     import os

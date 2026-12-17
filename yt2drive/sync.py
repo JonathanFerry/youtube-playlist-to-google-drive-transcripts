@@ -244,6 +244,17 @@ def load_config(args: argparse.Namespace, path=None) -> config_mod.Config:
 
 
 def main() -> int:
+    try:
+        return _main()
+    except KeyboardInterrupt:
+        # The folder lock was released as the stack unwound, and the
+        # manifest was saved after each finished video.
+        return plog.interrupted(
+            "yt2drive sync", "Finished videos are recorded; the next run resumes from here."
+        )
+
+
+def _main() -> int:
     args = parse_args()
     plog.configure(args.verbose, args.quiet)
 

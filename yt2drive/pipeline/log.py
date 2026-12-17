@@ -88,6 +88,26 @@ def configure(verbose: bool = False, quiet: bool = False) -> None:
     get().setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
 
 
+# Exit status after Ctrl-C: 128 + SIGINT, as shells report it.
+EXIT_INTERRUPTED = 130
+
+
+def interrupted(command: str, detail: str = "") -> int:
+    """Report Ctrl-C in one line, with no traceback; returns EXIT_INTERRUPTED.
+
+    Called once the interrupted work has unwound, so locks are released
+    and temporary files removed by then.
+    """
+    try:
+        print(
+            f"\n{command}: interrupted (Ctrl-C).{' ' + detail if detail else ''}", file=sys.stderr
+        )
+        sys.stderr.flush()
+    except (OSError, ValueError):  # stderr closed or gone
+        pass
+    return EXIT_INTERRUPTED
+
+
 def child_flags(args: argparse.Namespace) -> list[str]:
     """The same verbosity flag, for a child process."""
     if getattr(args, "verbose", False):

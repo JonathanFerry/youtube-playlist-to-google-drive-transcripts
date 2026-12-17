@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -338,6 +339,31 @@ class SyncWithMockedDrive(MockedServices):
         self.api.create.return_value.execute.side_effect = RuntimeError("upload failed")
         rc = run._run(self.args, self.cfg, False)
         self.assertNotEqual(rc, 0, self.log.getvalue())
+
+    def test_ctrl_c_exits_130_in_one_line_and_releases_the_lock(self):
+        from yt2drive.pipeline import lock
+
+        self.videos.append(fetch.Video(B, "Second"))
+        captions = [VTT, KeyboardInterrupt()]
+        with (
+            patch.object(run, "load_config", return_value=self.cfg),
+            patch.object(fetch, "captions", side_effect=captions),
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
+            rc = self.cli(run, "--apply", "--manifest", self.mc)
+        self.assertEqual(rc, 130)
+        self.assertEqual(
+            err.getvalue().strip(),
+            "yt2drive sync: interrupted (Ctrl-C). "
+            "Finished videos are recorded; the next run resumes from here.",
+        )
+        # The lock is gone and the first video, finished before Ctrl-C, is saved.
+        self.assertFalse(lock._lock_path("F").exists())
+        with lock.FolderLock("F"):
+            pass
+        rows = json.loads(self.mc.read_text())["entries"]
+        self.assertEqual({vid: r["status"] for vid, r in rows.items()}, {A: "completed"})
+        self.assertEqual([p.name for p in self.root.glob(".*.tmp")], [])
 
     def test_save_error_is_not_success(self):
         full = OSError(errno.ENOSPC, "mock disk full")
