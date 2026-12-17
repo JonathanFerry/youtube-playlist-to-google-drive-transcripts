@@ -25,6 +25,8 @@ import unicodedata
 
 DELIMITER = "-" * 60
 SOURCE_CAPTIONS = "YouTube captions via yt-dlp"
+# A YouTube video ID: 11 characters from the URL-safe base64 alphabet.
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
 # Download tools substitute fullwidth Unicode homoglyphs for characters
@@ -191,6 +193,21 @@ def split_document(text: str) -> tuple[dict, str]:
     if not fields.get("Title") and not fields.get("Video ID"):
         return {}, ""
     return fields, WS.sub(" ", "\n".join(rest)).strip()
+
+
+def transcript_header(text: str) -> dict:
+    """The header of a transcript in this tool's format, or {} for any other text.
+
+    It must have the whole header shape (the delimiter line, or closed
+    front matter), a Title and a well-formed Video ID. A notes file that
+    merely has a "Title:" line is not a transcript.
+    """
+    fields, _ = split_document(text)
+    if not fields.get("Title", "").strip():
+        return {}
+    if not VIDEO_ID.fullmatch(fields.get("Video ID", "").strip()):
+        return {}
+    return fields
 
 
 # Typography, applied at upload so no repair pass is ever needed.

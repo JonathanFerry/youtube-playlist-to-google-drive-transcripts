@@ -9,7 +9,9 @@ such restriction, so the stripping bought nothing and lost information.
 
 Each file's own header records the title it was made from, so this needs
 no manifest and works on any folder, including ones this tool did not
-create.
+create. Only files with a whole transcript header (a Title, a well-formed
+Video ID and the delimiter line or front matter) are renamed; anything
+else in the folder, such as your own notes, is left alone.
 
     yt2drive rename-to-titles --folder-id XXX
     yt2drive rename-to-titles --folder-id XXX --apply
@@ -40,7 +42,7 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     The extension follows the file's stored type: a Google Doc has none,
     Markdown keeps .md, plain text keeps .txt.
     """
-    title = fmt.parse_header(header).get("Title", "").strip()
+    title = fmt.transcript_header(header).get("Title", "").strip()
     if not title:
         return None
     # The name sync gives a file with this title. Drive file names may
@@ -160,7 +162,7 @@ def _rename_all(args) -> int:
             continue
         want = wanted_name(head, f["name"], f.get("mimeType", ""))
         if not want:
-            unreadable.append((f["name"], "no Title line in header"))
+            unreadable.append((f["name"], "not a transcript (no transcript header)"))
             continue
         readable.append((f, head, want))
 

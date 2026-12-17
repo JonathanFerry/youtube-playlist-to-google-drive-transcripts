@@ -49,7 +49,6 @@ from yt2drive.pipeline.manifest import (
 from yt2drive.pipeline.resilience import with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
-VALID_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 URL_PREFIX = "https://www.youtube.com/watch?v="
 
 
@@ -57,7 +56,7 @@ def verified_video_id(fields: dict, body: str) -> tuple[str, str]:
     """(video_id, "") for a complete, self-consistent transcript header,
     else ("", reason). The ID, the URL and the body must all agree."""
     vid = fields.get("Video ID", "").strip()
-    if not VALID_ID.fullmatch(vid):
+    if not fmt.VIDEO_ID.fullmatch(vid):
         return "", f"malformed video ID {vid!r}"
     if fields.get("URL", "").strip() != URL_PREFIX + vid:
         return "", "URL does not match the video ID"
@@ -100,7 +99,7 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
         if "\t" not in line:
             continue
         vid, title = line.split("\t", 1)
-        if not fetch.VIDEO_ID.fullmatch(vid):
+        if not fmt.VIDEO_ID.fullmatch(vid):
             continue
         key = norm_title(title)
         if key in seen:
@@ -188,7 +187,7 @@ def _bootstrap(args, cfg, folder_id) -> int:
         if (
             problem
             and not VIDEO_ID_RE.search(fields.get("URL", ""))
-            and not VALID_ID.fullmatch(fields.get("Video ID", ""))
+            and not fmt.VIDEO_ID.fullmatch(fields.get("Video ID", ""))
         ):
             # Malformed header ID (for example, a stripped leading
             # underscore). A title match can suggest the right ID, but two

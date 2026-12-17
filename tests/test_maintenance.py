@@ -196,6 +196,20 @@ class Maintenance(Base):
             sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
         )
 
+    def test_rename_leaves_files_without_a_transcript_header_alone(self):
+        notes = "Agenda for Thursday\nTitle: Budget review\nOwner: me\n"
+        self.drive.add("Q3 planning notes.txt", notes)
+        self.drive.add("Header only.txt", "Title: Something\nVideo ID: " + A + "\n")
+        self.drive.add("Bad id.txt", txt("Real looking", A).replace(A, "not-an-id"))
+        self.drive.add("old one.txt", txt("New One", B))
+        with patch.object(rename_to_titles.time, "sleep"):
+            self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
+        self.assertEqual(
+            sorted(f["name"] for f in self.drive.live()),
+            ["Bad id.txt", "Header only.txt", "New One.txt", "Q3 planning notes.txt"],
+        )
+        self.assertIn("not a transcript", self.out.getvalue())
+
     def test_write_tools_refuse_the_wrong_account(self):
         # The fake Drive is signed in as tester@example.com.
         (self.root / "config.toml").write_text(
@@ -474,6 +488,10 @@ def test_rename_to_titles_names_files_as_sync_does():
             assert rename_to_titles.wanted_name(header, "x", mime) == drive_mod.file_name(
                 title, file_format
             ), (title, file_format)
+    # A Markdown transcript's header is its front matter.
+    md = txt("AC/DC", A, builder=fmt.build_markdown)
+    assert rename_to_titles.wanted_name(md, "x", "text/markdown") == "AC/DC.md"
+    assert rename_to_titles.wanted_name("Title: AC/DC\nnotes\n", "x.txt") is None
     # With no type known, the current name's extension decides.
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"
