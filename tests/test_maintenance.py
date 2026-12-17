@@ -459,3 +459,21 @@ def test_query_literals_are_escaped():
     assert q_literal("FOLDER0001") == "'FOLDER0001'"
     assert q_literal("it's") == "'it\\'s'"
     assert q_literal("a\\b") == "'a\\\\b'"
+
+
+def test_rename_to_titles_names_files_as_sync_does():
+    from yt2drive.tools import rename_to_titles
+
+    for title in ("AC/DC live", "a\\b", "Q&A: why?", "Report.txt", "Notes.md"):
+        for file_format, mime in (
+            ("txt", "text/plain"),
+            ("md", "text/markdown"),
+            ("gdoc", DOC_MIME),
+        ):
+            header = txt(title, A)
+            assert rename_to_titles.wanted_name(header, "x", mime) == drive_mod.file_name(
+                title, file_format
+            ), (title, file_format)
+    # With no type known, the current name's extension decides.
+    assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
+    assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"

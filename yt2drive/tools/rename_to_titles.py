@@ -28,7 +28,7 @@ import time
 from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline.auth import drive_service
-from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, list_docs, read_header
+from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.resilience import with_retry
 
@@ -42,13 +42,12 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     title = fmt.parse_header(header).get("Title", "").strip()
     if not title:
         return None
-    # Drive accepts everything except a forward slash, which it treats as
-    # a path separator. Nothing else needs stripping.
-    title = title.replace("/", "-")
+    # The name sync gives a file with this title. Drive file names may
+    # hold any character, a slash included, so the title is kept as it is.
     if mime == DOC_MIME:
-        return title
-    ext = ".md" if mime in MD_MIMES or (not mime and current.endswith(".md")) else ".txt"
-    return title if title.endswith(ext) else f"{title}{ext}"
+        return file_name(title, "gdoc")
+    md = mime in MD_MIMES or (not mime and current.endswith(".md"))
+    return file_name(title, "md" if md else "txt")
 
 
 def with_video_id(want: str, video_id: str, mime: str) -> str:

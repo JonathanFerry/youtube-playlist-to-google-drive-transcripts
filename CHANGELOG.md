@@ -35,6 +35,8 @@ All notable changes to this project. Versions follow
 ### Fixed
 - A `.txt` header title wrapped in quotation marks keeps them when read
   back (by `bootstrap`, `rename-to-titles` and adoption).
+- `rename-to-titles` names a file exactly as `sync` does; it no longer
+  turns `/` in a title into `-`.
 - Saving the manifest works on Windows. It fsynced a read-only handle,
   which Windows refuses, so every run stopped after one video.
 - Video titles from yt-dlp are read as UTF-8 whatever the locale. On
