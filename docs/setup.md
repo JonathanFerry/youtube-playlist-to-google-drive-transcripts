@@ -21,8 +21,8 @@ needs none of this.
 
 `yt-dlp` is invoked as a command, not imported, and needs updating far
 more often than anything else here; YouTube changes break it regularly.
-Install it separately (`brew install yt-dlp` or `pipx install yt-dlp`) so
-it can be upgraded on its own schedule.
+Install it separately (`brew install yt-dlp`, `winget install yt-dlp` or
+`pipx install yt-dlp`) so it can be upgraded on its own schedule.
 
 ## Install
 
@@ -34,6 +34,18 @@ cp config.example.toml "$HOME/Library/Application Support/yt-playlist-transcript
 mkdir -p ~/.config/yt-playlist-transcripts                              # Linux
 cp config.example.toml ~/.config/yt-playlist-transcripts/config.toml
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -e .    # or: .venv\Scripts\pip install -r requirements.txt
+New-Item -ItemType Directory -Force "$env:APPDATA\yt-playlist-transcripts"
+Copy-Item config.example.toml "$env:APPDATA\yt-playlist-transcripts\config.toml"
+```
+
+Then run commands as `.venv\Scripts\yt2drive` (or activate the
+environment with `.venv\Scripts\Activate.ps1` and run `yt2drive`).
 
 ## Where files are kept
 
