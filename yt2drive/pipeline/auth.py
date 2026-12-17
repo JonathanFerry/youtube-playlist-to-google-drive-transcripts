@@ -26,6 +26,7 @@ from googleapiclient.discovery import build
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
+from yt2drive.pipeline.exits import EXIT_START, EXIT_STOPPED
 from yt2drive.pipeline.resilience import is_network_error, with_retry
 
 log = plog.get("auth")
@@ -174,8 +175,6 @@ def token_path() -> Path:
 REFRESH_ATTEMPTS = 4
 REFRESH_DELAY = 5.0  # seconds, doubled after each failed attempt
 NO_BROWSER_ENV = "YT2DRIVE_NO_BROWSER"
-EXIT_NETWORK = 2  # sync's "stopped early" status: the next run retries
-EXIT_SIGN_IN = 1  # sync's "could not start" status
 
 
 def can_prompt() -> bool:
@@ -212,7 +211,7 @@ def _refresh(creds) -> None:
                     "This looks like a network problem, not a sign-in problem. "
                     "Nothing was changed; run again later."
                 )
-                raise SystemExit(EXIT_NETWORK) from None
+                raise SystemExit(EXIT_STOPPED) from None
             log.warning(
                 f"Token refresh failed ({exc}); retrying in {delay:.0f}s "
                 f"({attempt}/{REFRESH_ATTEMPTS})."
@@ -276,7 +275,7 @@ def get_credentials() -> Credentials:
             + (f" ({NO_BROWSER_ENV} is set)" if os.environ.get(NO_BROWSER_ENV) else "")
             + ".\nSign in from a terminal with `yt2drive check-auth`, then run again."
         )
-        raise SystemExit(EXIT_SIGN_IN)
+        raise SystemExit(EXIT_START)
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
     log.info(

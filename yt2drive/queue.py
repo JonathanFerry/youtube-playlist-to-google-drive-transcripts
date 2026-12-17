@@ -62,6 +62,16 @@ from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import lock, paths
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import (
+    EXIT_INTERRUPTED,
+    EXIT_LOCKED,
+    EXIT_OK,
+    EXIT_PARTIAL,
+    EXIT_START,
+    EXIT_STOPPED,
+    EXIT_UNSAVED,
+    EXIT_UNUSABLE,
+)
 
 log = plog.get("queue")
 
@@ -79,15 +89,6 @@ JOB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # and config files.
 RESERVED = re.compile(r"^(manifest|production|config|jobs|credentials|token.*|client_secret.*)$")
 
-# sync's exit codes (see yt2drive/sync.py).
-EXIT_OK = 0
-EXIT_START = 1  # could not start: config, sign-in, account check, no yt-dlp
-EXIT_STOPPED = 2  # stopped early: breaker, quota, throttling, network
-EXIT_LOCKED = 3  # another run holds this job's folder
-EXIT_PARTIAL = 4  # finished, some items failed (retryable)
-EXIT_UNSAVED = 5  # the manifest could not be saved
-EXIT_UNUSABLE = 6  # this job's playlist, folder or manifest cannot be used
-EXIT_INTERRUPTED = plog.EXIT_INTERRUPTED  # 130: Ctrl-C
 # A job that ended with one of these says nothing about the jobs after
 # it, so the queue goes on. Any other ending stops the queue: sign-in,
 # the account check, a missing yt-dlp, throttling, quota, the network, a

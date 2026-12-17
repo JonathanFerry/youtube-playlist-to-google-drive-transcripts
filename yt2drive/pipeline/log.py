@@ -16,6 +16,8 @@ import os
 import sys
 from collections.abc import Callable
 
+from yt2drive.pipeline.exits import EXIT_INTERRUPTED
+
 LOGGER_NAME = "yt2drive"
 # Error handlers that never raise on a character the stream cannot encode.
 REPLACING = ("replace", "backslashreplace", "namereplace", "xmlcharrefreplace", "ignore")
@@ -93,10 +95,6 @@ def exit_help(doc: str | None) -> str:
 
 def configure(verbose: bool = False, quiet: bool = False) -> None:
     get().setLevel(logging.DEBUG if verbose else logging.WARNING if quiet else logging.INFO)
-
-
-# Exit status after Ctrl-C: 128 + SIGINT, as shells report it.
-EXIT_INTERRUPTED = 130
 
 
 def interrupted(command: str, detail: str = "") -> int:

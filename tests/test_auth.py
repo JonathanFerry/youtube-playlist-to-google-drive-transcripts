@@ -23,7 +23,7 @@ from tests.support import (
     txt,
 )
 from yt2drive import sync as run
-from yt2drive.pipeline import auth, config, fetch
+from yt2drive.pipeline import auth, config, exits, fetch
 from yt2drive.tools import (
     check_auth,
 )
@@ -206,7 +206,7 @@ class RefreshFailures(unittest.TestCase):
         self.creds.refresh.side_effect = TransportError("Unable to find the server")
         with self.tty(True), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.assertEqual(stop.exception.code, exits.EXIT_STOPPED)
         self.assertEqual(self.creds.refresh.call_count, auth.REFRESH_ATTEMPTS)
         self.assertEqual(self.sleep.call_count, auth.REFRESH_ATTEMPTS - 1)
         self.flow.run_local_server.assert_not_called()
@@ -222,7 +222,7 @@ class RefreshFailures(unittest.TestCase):
         self.creds.refresh.side_effect = RefreshError("server error", retryable=True)
         with self.tty(True), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_NETWORK)
+        self.assertEqual(stop.exception.code, exits.EXIT_STOPPED)
         self.flow.run_local_server.assert_not_called()
 
     def test_revoked_token_without_a_terminal_exits_with_instructions(self):
@@ -230,7 +230,7 @@ class RefreshFailures(unittest.TestCase):
         out = io.StringIO()
         with self.tty(False), redirect_stdout(out), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.assertEqual(stop.exception.code, exits.EXIT_START)
         self.assertEqual(self.creds.refresh.call_count, 1)
         self.flow.run_local_server.assert_not_called()
         self.assertIn("check-auth", out.getvalue())
@@ -247,7 +247,7 @@ class RefreshFailures(unittest.TestCase):
         self.token.unlink()
         with self.tty(False), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
-        self.assertEqual(stop.exception.code, auth.EXIT_SIGN_IN)
+        self.assertEqual(stop.exception.code, exits.EXIT_START)
         self.flow.run_local_server.assert_not_called()
 
     def test_can_prompt_needs_a_terminal_and_no_opt_out(self):

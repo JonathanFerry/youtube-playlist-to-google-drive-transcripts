@@ -23,6 +23,7 @@ from pathlib import Path
 
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline import paths
+from yt2drive.pipeline.exits import EXIT_LOCKED
 
 log = plog.get("lock")
 
@@ -246,4 +247,4 @@ def run_locked(folder_id: str, label: str, fn) -> int:
             return fn()
     except AlreadyRunning as exc:
         log.error(f"\nREFUSING TO START\n\n{exc}\n")
-        return 3
+        return EXIT_LOCKED

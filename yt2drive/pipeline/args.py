@@ -13,7 +13,7 @@ import argparse
 import sys
 from typing import NoReturn
 
-EXIT_USAGE = 1
+from yt2drive.pipeline.exits import EXIT_START
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -21,4 +21,4 @@ class ArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
-        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
+        self.exit(EXIT_START, f"{self.prog}: error: {message}\n")

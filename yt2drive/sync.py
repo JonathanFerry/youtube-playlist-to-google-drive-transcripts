@@ -56,6 +56,15 @@ from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.clean import vtt_to_text
+from yt2drive.pipeline.exits import (
+    EXIT_LOCKED,
+    EXIT_OK,
+    EXIT_PARTIAL,
+    EXIT_START,
+    EXIT_STOPPED,
+    EXIT_UNSAVED,
+    EXIT_UNUSABLE,
+)
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
 from yt2drive.pipeline.manifest import (
     COMPLETED,
@@ -81,9 +90,6 @@ CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
 PLACEHOLDER_TITLE = re.compile(r"^\[(Deleted|Private|Unavailable) video\]$")
 
 log = plog.get("run")
-
-EXIT_OK, EXIT_START, EXIT_STOPPED, EXIT_LOCKED, EXIT_PARTIAL, EXIT_UNSAVED = 0, 1, 2, 3, 4, 5
-EXIT_UNUSABLE = 6  # this playlist or folder, not the setup: see the docstring
 
 
 def fetch_captions_with_backoff(video_id, cookies_browser, on_throttle=None):
