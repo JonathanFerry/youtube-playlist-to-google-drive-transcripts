@@ -88,6 +88,18 @@ def is_transient(exc: Exception) -> bool:
     return _status_of(exc) in TRANSIENT_STATUS or is_rate_limit(exc) or is_network_error(exc)
 
 
+def is_temporary(exc: BaseException) -> bool:
+    """A failure that retrying later may fix: what with_retry gives up on.
+
+    Exhausted quota or rate limits, a 5xx, a dropped connection or a
+    timeout. A 404, a 403 for missing permission or a bad certificate is
+    not temporary.
+    """
+    if isinstance(exc, QuotaExhausted):
+        return True
+    return isinstance(exc, Exception) and is_transient(exc)
+
+
 def with_retry(fn, *args, label: str = "", **kwargs):
     """Call fn, retrying transient failures with exponential backoff.
 

@@ -59,7 +59,13 @@ from yt2drive.pipeline.manifest import (
     Manifest,
     ManifestSaveError,
 )
-from yt2drive.pipeline.resilience import CircuitBreaker, QuotaExhausted, is_not_found, with_retry
+from yt2drive.pipeline.resilience import (
+    CircuitBreaker,
+    QuotaExhausted,
+    is_not_found,
+    is_temporary,
+    with_retry,
+)
 
 CAPTION_ATTEMPTS = 4
 CAPTION_BASE_DELAY = 15.0  # YouTube throttles for longer than an API does
@@ -321,9 +327,12 @@ def sync(args, cfg, dry) -> RunResult:
     except Exception as exc:
         log.error(f"ERROR: could not read the Drive folder {cfg.folder_id}: {exc}")
         # Drive answers 404 for a folder that does not exist or is not
-        # shared with this account. Anything else (sign-in, network) is
-        # not about this folder.
-        return RunResult(EXIT_UNUSABLE if is_not_found(exc) else EXIT_START)
+        # shared with this account. A network failure, a 5xx or exhausted
+        # quota stops this run only. Anything else (sign-in, permission)
+        # is not about this folder.
+        if is_not_found(exc):
+            return RunResult(EXIT_UNUSABLE)
+        return drive_unreachable(exc)
     folder_name = folder["name"]
 
     # Check who is signed in and whether they can write here before any
@@ -334,7 +343,7 @@ def sync(args, cfg, dry) -> RunResult:
             who = auth.signed_in_email(drive)
         except Exception as exc:
             log.error(f"ERROR: could not check the signed-in account: {exc}")
-            return RunResult(EXIT_START)
+            return drive_unreachable(exc)
         if who != cfg.account_email:
             log.error(
                 f"REFUSING: profile '{cfg.account}' is signed in as {who or 'unknown'}, "
@@ -373,12 +382,9 @@ def sync(args, cfg, dry) -> RunResult:
 
     try:
         state = reconcile(manifest, drive, cfg.folder_id)
-    except QuotaExhausted as exc:
-        log.error(f"ERROR: could not list the Drive folder: {exc}")
-        return RunResult(EXIT_STOPPED)
     except Exception as exc:
         log.error(f"ERROR: could not list the Drive folder: {exc}")
-        return RunResult(EXIT_START)
+        return drive_unreachable(exc)
 
     todo = [v for v in videos if not manifest.is_done(v.video_id)]
     if args.limit > 0:
@@ -412,6 +418,19 @@ def sync(args, cfg, dry) -> RunResult:
 
     report(result, manifest, dry)
     return result
+
+
+def drive_unreachable(exc: Exception) -> RunResult:
+    """The result when a Drive call before any write fails.
+
+    A temporary failure (network, 5xx, rate limit or quota) stops the run
+    with exit 2, for a later run to retry. Anything else, such as a
+    rejected sign-in or a missing permission, is a set-up problem (exit 1).
+    """
+    if is_temporary(exc):
+        log.error("This looks temporary (network, quota or a Drive outage); run again later.")
+        return RunResult(EXIT_STOPPED)
+    return RunResult(EXIT_START)
 
 
 def within_limit(todo: list, manifest: Manifest, limit: int) -> list:

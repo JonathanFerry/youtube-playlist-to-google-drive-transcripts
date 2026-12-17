@@ -103,13 +103,15 @@ class Sync(SyncFixture):
 
     def test_folder_that_cannot_be_read_stops_cleanly(self):
         self.drive.faults = {"get": [ConnectionResetError(54, "reset")] * 5}
-        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        # A network failure is temporary: exit 2, for a later run to retry.
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_STOPPED)
         self.assertIn("could not read the Drive folder", self.out.getvalue())
         self.assertEqual(self.drive.creates, 0)
 
     def test_folder_listing_that_fails_stops_cleanly(self):
         self.drive.faults = {"list": [ConnectionResetError(54, "reset")] * 5}
-        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_START)
+        # A network failure is temporary: exit 2, for a later run to retry.
+        self.assertEqual(run.sync(self.args, self.cfg("txt"), False).exit_code, run.EXIT_STOPPED)
         self.assertIn("could not list the Drive folder", self.out.getvalue())
         self.assertEqual(self.drive.creates, 0)
 
@@ -390,6 +392,45 @@ class FailurePaths(SyncFixture):
         with patch.object(run.auth, "signed_in_email", side_effect=RuntimeError("401")):
             rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
         self.assertEqual(rc, run.EXIT_START)
+
+    def test_a_temporary_drive_failure_at_the_start_stops_the_run(self):
+        # Retried, then exit 2 ("try again later"), not 1 ("configuration").
+        cases = {
+            "network on the folder read": {"get": [ConnectionResetError("reset")] * 5},
+            "timeout on the folder read": {"get": [TimeoutError("timed out")] * 5},
+            "rate limit on the folder read": {
+                "get": [FakeHttpError(403, "slow down", "userRateLimitExceeded")] * 5
+            },
+            "429 on the folder read": {"get": [FakeHttpError(429, "too many")] * 5},
+            "503 on the folder listing": {"list": [FakeHttpError(503, "backend")] * 5},
+            "500 on the folder listing": {"list": [FakeHttpError(500, "backend")] * 5},
+            "network on the folder listing": {"list": [ConnectionResetError("reset")] * 5},
+        }
+        for label, faults in cases.items():
+            with self.subTest(label):
+                self.drive.faults = {k: list(v) for k, v in faults.items()}
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_STOPPED)
+                self.assertIn("This looks temporary", self.out.getvalue())
+                self.assertEqual(self.drive.creates, 0)
+                self.assertFalse((self.root / "m.json").exists())
+
+    def test_a_permanent_drive_failure_at_the_start_is_still_a_setup_problem(self):
+        for where in ("get", "list"):
+            with self.subTest(where):
+                self.drive.faults = {where: [FakeHttpError(403, "insufficientPermissions")]}
+                self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_START)
+                self.assertEqual(self.drive.creates, 0)
+
+    def test_a_temporary_failure_checking_the_account_stops_the_run(self):
+        for exc in (
+            run.QuotaExhausted("quota"),
+            FakeHttpError(503, "backend"),
+            ConnectionRefusedError(),
+        ):
+            with self.subTest(exc=exc):
+                with patch.object(run.auth, "signed_in_email", side_effect=exc):
+                    rc = run._run(self.args, self.cfg_expecting("tester@example.com"), False)
+                self.assertEqual(rc, run.EXIT_STOPPED)
 
     def test_a_file_deleted_in_drive_is_uploaded_again(self):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
