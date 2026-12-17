@@ -263,7 +263,10 @@ def _bootstrap(args, cfg, folder_id) -> int:
             print(f"  - {name[:55]} -> {vid}")
 
     if unparsed:
-        print("\nNeeds attention — these would be REPROCESSED on the next run:")
+        print(
+            "\nNot recorded — a sync run will upload a new transcript for any of"
+            " these videos still in the playlist, beside the file here:"
+        )
         for name, why in unparsed[:30]:
             print(f"  - {name[:60]} ({why})")
         if len(unparsed) > 30:

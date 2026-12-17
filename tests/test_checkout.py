@@ -38,3 +38,12 @@ def test_paths_looks_for_an_existing_setup_in_the_checkout(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert Path(proc.stdout.strip()) == ROOT
+
+
+def test_requirements_txt_lists_the_same_dependencies_as_pyproject():
+    import tomllib
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    listed = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    assert listed == project["dependencies"]
