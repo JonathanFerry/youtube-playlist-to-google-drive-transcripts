@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
+from pathlib import PureWindowsPath
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -160,6 +162,12 @@ esac
 """
 
 
+POSIX_STAND_IN = pytest.mark.skipif(
+    os.name != "posix", reason="runs a stand-in yt-dlp script through its #! line"
+)
+
+
+@POSIX_STAND_IN
 def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
     import os
     import stat
@@ -227,6 +235,7 @@ TRACK_CASES = {
 }
 
 
+@POSIX_STAND_IN
 @pytest.mark.parametrize(("video", "want"), TRACK_CASES.values(), ids=list(TRACK_CASES.keys()))
 def test_track_choice(video, want, tmp_path, monkeypatch):
     import json
@@ -240,6 +249,13 @@ def test_track_choice(video, want, tmp_path, monkeypatch):
     (tmp_path / "tracks.json").write_text(json.dumps(video))
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
     assert want in real_captions("aaaaaaaaaaa")
+
+
+def test_automatic_track_order_ignores_path_case_rules(tmp_path):
+    # Windows paths sort without case ("en-orig" < "en-US"); the choice
+    # follows the file names as strings on every platform.
+    files = [PureWindowsPath(f"aaaaaaaaaaa.{x}.vtt") for x in ("en-orig", "en-US")]
+    assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
 
 
 def test_choose_track_without_a_track_list(tmp_path):
@@ -257,3 +273,46 @@ def test_track_list_that_is_not_a_dict(tmp_path):
     (tmp_path / fetch.TRACKS_FILE).write_text("[]\n")
     assert fetch._human_langs(tmp_path) == set()
     assert fetch._human_langs(tmp_path / "missing") is None
+
+
+def _decoding_run(raw: bytes):
+    """A subprocess.run stand-in that decodes stdout as Python would.
+
+    Without an explicit encoding, text mode uses the locale's code page,
+    which on Windows is cp1252 rather than UTF-8.
+    """
+
+    def run(cmd, **kwargs):
+        encoding = kwargs.get("encoding") or "cp1252"
+        stdout = raw.decode(encoding, kwargs.get("errors", "strict"))
+        return NS(stdout=stdout, returncode=0, stderr="", cmd=cmd)
+
+    return run
+
+
+def test_titles_are_read_as_utf8_whatever_the_locale():
+    title = "日本語のタイトル – Café"
+    raw = f"{A}\t{title}\n".encode()
+    with patch.object(fetch.subprocess, "run", side_effect=_decoding_run(raw)) as call:
+        videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video(A, title)]
+    cmd = call.call_args[0][0]
+    # yt-dlp is told to print UTF-8, not the locale's code page.
+    assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+
+
+def test_undecodable_output_does_not_crash():
+    raw = f"{A}\tBroken \x81 title\n".encode("latin-1")
+    with patch.object(fetch.subprocess, "run", side_effect=_decoding_run(raw)):
+        videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
+    assert videos == [fetch.Video(A, "Broken � title")]
+
+
+def test_caption_requests_ask_for_utf8():
+    proc = NS(stdout="", returncode=0, stderr="")
+    with patch.object(fetch.subprocess, "run", return_value=proc) as call:
+        with pytest.raises(fetch.NoCaptions):
+            real_captions(A)
+    cmd, kwargs = call.call_args[0][0], call.call_args[1]
+    assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+    assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"

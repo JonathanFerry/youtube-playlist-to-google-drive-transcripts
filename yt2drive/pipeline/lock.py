@@ -28,20 +28,52 @@ log = plog.get("lock")
 
 LOCK_DIR = paths.STATE_DIR / ".locks"
 
-if sys.platform == "win32":  # pragma: no cover - not exercised in CI
+# A Windows lock is on a byte range and stops other processes reading the
+# bytes it covers, so it covers one byte far past the pid and label, which
+# status and the watchdog still need to read.
+_WIN_LOCK_OFFSET = 1 << 30
+
+if sys.platform == "win32":  # pragma: no cover - runs only on Windows
+    import ctypes
     import msvcrt
 
     def _try_lock(fd: int) -> bool:
         try:
-            os.lseek(fd, 0, os.SEEK_SET)
+            os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             return True
         except OSError:
             return False
 
     def _unlock(fd: int) -> None:
-        os.lseek(fd, 0, os.SEEK_SET)
+        os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+    from ctypes import wintypes
+
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _ERROR_ACCESS_DENIED = 5
+    _STILL_ACTIVE = 259
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+
+    def _windows_pid_alive(pid: int) -> bool:
+        handle = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            # Access denied: it exists, owned by someone else.
+            return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
+        try:
+            code = wintypes.DWORD()
+            if not _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == _STILL_ACTIVE
+        finally:
+            _kernel32.CloseHandle(handle)
 else:
     import fcntl
 
@@ -54,6 +86,19 @@ else:
 
     def _unlock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+# Windows opens files in text mode unless told otherwise.
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _release(fd: int) -> None:
+    try:
+        _unlock(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 class AlreadyRunning(Exception):
@@ -71,11 +116,11 @@ def _pid_alive(pid: int) -> bool:
     """Whether a process with this pid still exists.
 
     Signal 0 checks existence without sending anything on POSIX. On
-    Windows os.kill(pid, 0) TERMINATES the process, so it is never called
-    there; the answer is simply "unknown", reported as alive.
+    Windows os.kill(pid, 0) TERMINATES the process, so the process is
+    looked up through the Windows API instead.
     """
-    if os.name == "nt":
-        return True
+    if sys.platform == "win32":  # pragma: no cover - runs only on Windows
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
         return True
@@ -105,7 +150,7 @@ class FolderLock:
 
     def __enter__(self) -> "FolderLock":
         while True:
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | _O_BINARY, 0o600)
             if not _try_lock(fd):
                 held = _read_owner(fd)
                 os.close(fd)
@@ -153,20 +198,25 @@ class FolderLock:
         fd, self._fd = self._fd, None
         if fd is None:
             return None
-        try:
+        if sys.platform == "win32":  # pragma: no cover - runs only on Windows
+            # Windows cannot remove a file while it is open, so release it
+            # first. If another process opened it in between, the removal
+            # fails and that process locks the file still at this path.
+            _release(fd)
+            self._remove()
+        else:
             # Remove the file while still holding the lock, so a waiting
             # opener of the old file sees the path change (see __enter__).
+            self._remove()
+            _release(fd)
+        # Releasing never masks an exception leaving the guarded block.
+        return None
+
+    def _remove(self) -> None:
+        try:
             self.path.unlink()
         except OSError:
             pass
-        try:
-            _unlock(fd)
-        except OSError:
-            pass
-        finally:
-            os.close(fd)
-        # Releasing never masks an exception leaving the guarded block.
-        return None
 
 
 def held_locks(lock_dir: Path | None = None) -> list[dict]:

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,10 @@ log = plog.get("manifest")
 
 # Manifests live in the state directory (see pipeline/paths.py).
 BASE_DIR = paths.STATE_DIR
+# Windows refuses to replace a file another process has open, such as
+# `status` reading the manifest at that moment; the reader is quick.
+REPLACE_ATTEMPTS = 5 if os.name == "nt" else 1
+REPLACE_PAUSE = 0.2
 SCHEMA = 1
 
 COMPLETED = "completed"
@@ -44,6 +49,17 @@ FORMAT_PENDING = "format_pending"
 NO_CAPTIONS = "no_captions"
 UNAVAILABLE = "unavailable"
 FAILED = "failed"
+
+
+def _replace(src: Path, dst: Path) -> None:
+    for attempt in range(1, REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS:
+                raise
+            time.sleep(REPLACE_PAUSE)
 
 
 class ManifestSaveError(Exception):
@@ -133,13 +149,14 @@ class Manifest:
         tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
             paths.ensure_dir(self.path.parent, private=True)
-            tmp.write_text(data, encoding="utf-8")
-            fd = os.open(tmp, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.replace(tmp, self.path)
+            # Flush and fsync the handle that wrote the data. Windows can only
+            # fsync a writable handle, so reopening the file read-only to
+            # fsync it fails there. newline="" keeps "\n" on every platform.
+            with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            _replace(tmp, self.path)
         except OSError as exc:
             # Disk full, permissions, a vanished directory. The old file is
             # untouched; whoever called save() decides what to do next. A

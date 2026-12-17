@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -34,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.tools.status import WORKER, pgrep
+from yt2drive.tools.status import WORKER, can_list_processes, pgrep
 
 # The folder holding the yt2drive package, for the re-arm command.
 BASE = Path(__file__).resolve().parents[2]
@@ -51,7 +50,7 @@ PGREP_MISSING = "The watchdog needs pgrep to see running processes, and it is no
 
 def alive(pattern: str) -> bool:
     try:
-        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True)
+        proc = subprocess.run(pgrep(pattern), capture_output=True, text=True, errors="replace")
     except OSError:
         raise SystemExit(PGREP_MISSING) from None
     return bool(proc.stdout.strip())
@@ -69,7 +68,7 @@ def alert(title: str, message: str, speak: str) -> None:
 
     try:
         marker = STATE_DIR / "ALERT.txt"
-        with marker.open("a") as fh:
+        with marker.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
         pass
@@ -121,7 +120,7 @@ def main() -> int:
         help="minutes without a manifest write before alerting",
     )
     args = ap.parse_args()
-    if not shutil.which("pgrep"):
+    if not can_list_processes():
         print(PGREP_MISSING)
         return 1
 

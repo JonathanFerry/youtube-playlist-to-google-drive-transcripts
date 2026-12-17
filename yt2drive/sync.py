@@ -156,7 +156,11 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
 
 
 def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry:
-    """Record a file an earlier, interrupted run created for this video."""
+    """Record a file an earlier, interrupted run created for this video.
+
+    The entry keeps the title the file was written with, read from its
+    header, so a video renamed since then is renamed like any other.
+    """
     entry = Entry(
         video_id=video.video_id,
         status=FAILED,
@@ -165,12 +169,13 @@ def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry
         source="captions",
     )
     try:
-        _, body = fmt.split_document(
+        header, body = fmt.split_document(
             drive_mod.read_text(drive, found["id"], found.get("mimeType", ""))
         )
         entry.word_count = len(body.split())
+        entry.title = header.get("Title", "").strip() or entry.title
     except Exception:
-        pass  # the count is informational; the file itself is what matters
+        pass  # the file itself is what matters; title and count are best effort
     log.info(f"        found the file an earlier run created ({found['id']}); not uploading again")
     return finish_upload(entry, found.get("mimeType") == drive_mod.DOC_MIME, docs_api, checkpoint)
 

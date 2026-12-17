@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections import Counter
@@ -44,15 +45,26 @@ def manifest_paths() -> list[Path]:
     return [STATE_DIR / n for n in dict.fromkeys(default_manifests()) if (STATE_DIR / n).exists()]
 
 
+PGREP_MISSING = "not shown: needs pgrep (macOS, Linux), which this system does not have"
+
+
+def can_list_processes() -> bool:
+    return shutil.which("pgrep") is not None
+
+
 def pgrep(pattern: str) -> list[str]:
-    """pgrep -f for this user's processes only."""
-    return ["pgrep", "-u", str(os.getuid()), "-f", pattern]
+    """pgrep -f for this user's processes only (where users have a uid)."""
+    if hasattr(os, "getuid"):
+        return ["pgrep", "-u", str(os.getuid()), "-f", pattern]
+    return ["pgrep", "-f", pattern]
 
 
 def running(pattern: str) -> str | None:
     """Return the pid of a matching process, or None."""
     try:
-        out = subprocess.run(pgrep(pattern), capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(
+            pgrep(pattern), capture_output=True, text=True, errors="replace"
+        ).stdout.strip()
         return out.splitlines()[0] if out else None
     except (OSError, IndexError):
         return None
@@ -65,7 +77,7 @@ def current_manifest() -> str:
         return ""
     try:
         cmd = subprocess.run(
-            ["ps", "-o", "command=", "-p", pid], capture_output=True, text=True
+            ["ps", "-o", "command=", "-p", pid], capture_output=True, text=True, errors="replace"
         ).stdout
         m = re.search(r"--manifest\s+(\S+)", cmd)
         return m.group(1) if m else ""
@@ -78,7 +90,7 @@ def log_position(log_path: Path) -> str:
     if not log_path.exists():
         return ""
     try:
-        tail = log_path.read_text(errors="replace")[-40000:]
+        tail = log_path.read_text(encoding="utf-8", errors="replace")[-40000:]
         hits = re.findall(r"^\[(\d+)/(\d+)\]", tail, re.M)
         if not hits:
             return ""
@@ -93,12 +105,15 @@ def run_logs() -> list[Path]:
     """Queue logs in the state directory, plus /tmp/queue*.log owned by this user.
 
     /tmp is shared, so a file there written by another user is ignored.
+    Where files have no owner uid (Windows), /tmp is not searched.
     """
     found = list((STATE_DIR / "logs").glob("*.log"))
-    uid = os.getuid() if hasattr(os, "getuid") else None
+    if not hasattr(os, "getuid"):
+        return found
+    uid = os.getuid()
     for p in Path("/tmp").glob("queue*.log"):
         try:
-            if uid is None or p.stat().st_uid == uid:
+            if p.stat().st_uid == uid:
                 found.append(p)
         except OSError:
             pass
@@ -107,7 +122,7 @@ def run_logs() -> list[Path]:
 
 def summarise(path: Path) -> dict:
     try:
-        d = json.loads(path.read_text())
+        d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     counts = Counter(v.get("status", "?") for v in d.get("entries", {}).values())
@@ -134,12 +149,15 @@ def snapshot() -> None:
         active = labels[0] if len(labels) == 1 else ""
 
     print("\nPROCESSES")
-    print(f"  worker      {'running  ' + (active or '') if worker else 'NOT RUNNING'}")
-    print(f"  supervisor  {'running' if supervisor else 'NOT RUNNING'}")
-    if worker and not supervisor:
-        print("    ^ the current job will finish, but nothing will start after it")
-    if not worker and not supervisor:
-        print("    ^ everything has stopped")
+    if not can_list_processes():
+        print(f"  {PGREP_MISSING}")
+    else:
+        print(f"  worker      {'running  ' + (active or '') if worker else 'NOT RUNNING'}")
+        print(f"  supervisor  {'running' if supervisor else 'NOT RUNNING'}")
+        if worker and not supervisor:
+            print("    ^ the current job will finish, but nothing will start after it")
+        if not worker and not supervisor:
+            print("    ^ everything has stopped")
     if locks:
         print("\nFOLDER LOCKS")
         for h in locks:

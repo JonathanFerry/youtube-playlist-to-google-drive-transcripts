@@ -279,7 +279,7 @@ def _write_token(path: Path, creds) -> None:
     """Write a token readable by this user only, from the moment it exists."""
     paths.ensure_dir(path.parent, private=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(creds.to_json())
     os.chmod(path, 0o600)
 

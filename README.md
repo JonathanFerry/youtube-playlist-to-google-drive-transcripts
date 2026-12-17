@@ -213,7 +213,8 @@ command, the offline demo, a check that the wheel ships only the
 - **Google Docs output** recovery paths are covered offline and were
   checked by hand against real Google services; that check is not
   automated.
-- **macOS and Linux.** Windows lock code exists but is untested.
+- **macOS, Linux and Windows**, all three tested in CI. `status` and
+  `watchdog` see running processes only through `pgrep` (macOS, Linux).
 
 ## Responsible use
 

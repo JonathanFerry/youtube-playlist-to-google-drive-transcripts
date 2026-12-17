@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -174,7 +173,7 @@ def manifest_count(job: dict) -> int:
     if not p.exists():
         return 0
     try:
-        return json.loads(p.read_text()).get("entry_count", 0)
+        return json.loads(p.read_text(encoding="utf-8")).get("entry_count", 0)
     except (OSError, json.JSONDecodeError):
         return 0
 
@@ -237,11 +236,6 @@ def main() -> int:
         return 0
 
     if args.wait_for_pid:
-        if os.name == "nt":
-            # On Windows os.kill(pid, 0) terminates the process instead of
-            # probing it.
-            log.error("--wait-for-pid is not supported on Windows")
-            return 1
         log.info(f"\nWaiting for pid {args.wait_for_pid} to finish...")
         # A process owned by another user is alive too (PermissionError).
         while lock._pid_alive(args.wait_for_pid):

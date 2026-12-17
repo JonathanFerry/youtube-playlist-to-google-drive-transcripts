@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -68,8 +69,13 @@ def test_tool_files_run_as_scripts_without_an_install(tool, tmp_path):
     import site
     import sysconfig
 
-    env = {"PYTHONPATH": sysconfig.get_paths()["purelib"], "PATH": "/usr/bin:/bin"}
-    env["PYTHONPATH"] += ":" + ":".join(site.getsitepackages())
+    pythonpath = [sysconfig.get_paths()["purelib"], *site.getsitepackages()]
+    env = {"PYTHONPATH": os.pathsep.join(pythonpath), "PATH": os.pathsep.join(["/usr/bin", "/bin"])}
+    # Windows needs SYSTEMROOT to start Python, and these to find the home
+    # and application-data folders.
+    for name in ("SYSTEMROOT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA"):
+        if name in os.environ:
+            env[name] = os.environ[name]
     proc = subprocess.run(
         [sys.executable, "-S", str(ROOT / "tools" / f"{tool}.py"), "--help"],
         cwd=tmp_path,

@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
+
+import pytest
 
 from tests.support import (
     MockedServices,
@@ -50,7 +54,9 @@ class Locking(unittest.TestCase):
         )
 
     def test_two_processes_one_winner(self):
-        procs = [self.start(f"p{i}", 1.5) for i in range(4)]
+        # Long enough for every contender to start; Windows starts slower.
+        hold = 4 if os.name == "nt" else 1.5
+        procs = [self.start(f"p{i}", hold) for i in range(4)]
         outs = sorted(p.communicate(timeout=30)[0].strip() for p in procs)
         self.assertEqual(outs.count("GOT"), 1, outs)
 
@@ -60,8 +66,14 @@ class Locking(unittest.TestCase):
         holder.kill()
         holder.wait(timeout=10)
         holder.stdout.close()
-        nxt = self.start("next", 0)
-        out = nxt.communicate(timeout=30)[0].strip().splitlines()
+        # Windows releases a dead process's locks soon after it exits,
+        # though not always at once.
+        for _ in range(20 if os.name == "nt" else 1):
+            nxt = self.start("next", 0)
+            out = nxt.communicate(timeout=30)[0].strip().splitlines()
+            if out[-1:] == ["GOT"]:
+                break
+            time.sleep(0.25)
         self.assertEqual(out[-1], "GOT", out)
 
     def test_different_folders_do_not_block_each_other(self):
@@ -144,6 +156,7 @@ class InProcess(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
 def test_lock_directory_and_files_are_private(tmp_path, monkeypatch):
     import stat
 
@@ -152,3 +165,46 @@ def test_lock_directory_and_files_are_private(tmp_path, monkeypatch):
     with lock.FolderLock("FOLDER0001", "m.json"):
         assert stat.S_IMODE(lockdir.stat().st_mode) == 0o700
         assert stat.S_IMODE((lockdir / "FOLDER0001.lock").stat().st_mode) == 0o600
+
+
+def test_a_held_lock_can_be_read_by_status(tmp_path, monkeypatch):
+    # Windows locks byte ranges against reading, so the lock must not
+    # cover the pid and label that status and the watchdog read.
+    monkeypatch.setattr(lock, "LOCK_DIR", tmp_path)
+    with lock.FolderLock("FOLDER0001", "m.json"):
+        held = lock.held_locks()
+        out = subprocess.run(
+            [sys.executable, "-c", f"print(open({str(tmp_path / 'FOLDER0001.lock')!r}).read())"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    assert [(h["pid"], h["label"]) for h in held] == [(os.getpid(), "m.json")]
+    assert f'"pid": {os.getpid()}' in out.stdout, out.stderr
+    assert not (tmp_path / "FOLDER0001.lock").exists()
+    assert lock.held_locks() == []
+
+
+def test_a_finished_process_is_not_alive():
+    child = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert lock._pid_alive(os.getpid())
+    assert not lock._pid_alive(int(child.stdout))
+
+
+def test_a_leftover_lock_file_is_not_reported_as_held(tmp_path, monkeypatch):
+    monkeypatch.setattr(lock, "LOCK_DIR", tmp_path)
+    child = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    (tmp_path / "FOLDER0001.lock").write_text(
+        f'{{"pid": {int(child.stdout)}, "label": "m.json"}}', encoding="utf-8"
+    )
+    assert lock.held_locks() == []

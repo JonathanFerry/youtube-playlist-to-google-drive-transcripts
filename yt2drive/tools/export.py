@@ -120,7 +120,7 @@ def main() -> int:
         print(f"missing manifest: {manifest_path}")
         return 1
 
-    data = json.loads(manifest_path.read_text())
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
     done = [
         e
         for e in data.get("entries", {}).values()

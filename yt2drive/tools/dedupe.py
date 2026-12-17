@@ -59,7 +59,7 @@ def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
         print(f"missing manifest: {manifest_path}")
         raise SystemExit(2)
     try:
-        data = json.loads(manifest_path.read_text())
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"unreadable manifest {manifest_path}: {exc}")
         raise SystemExit(2) from None

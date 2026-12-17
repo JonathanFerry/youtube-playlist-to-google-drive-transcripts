@@ -27,6 +27,10 @@ YTDLP_MISSING = (
     "or `pipx install yt-dlp`, then re-run."
 )
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+# yt-dlp prints with the locale's encoding unless told otherwise, and on
+# Windows that is a legacy code page that cannot hold most titles. Ask for
+# UTF-8 and read it back as UTF-8, whatever the locale.
+ENCODING_ARGS = ["--encoding", "utf-8"]
 
 
 @dataclass
@@ -85,13 +89,19 @@ def ytdlp_path() -> str | None:
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     """Run yt-dlp; a missing program stops the run with install instructions."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=TIMEOUT,
+        )
     except FileNotFoundError:
         raise SystemExit(YTDLP_MISSING) from None
 
 
 def _base_cmd(cookies_browser: str) -> list[str]:
-    cmd = [YTDLP]
+    cmd = [YTDLP, *ENCODING_ARGS]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     return cmd
@@ -249,7 +259,9 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     written = [x for x in by_lang if x in (human or ()) and (x == "en" or x.startswith("en-"))]
     if written:
         return by_lang[min(written, key=_human_rank)]
-    return by_lang.get("en") or sorted(files)[0]
+    # By name as a plain string: Windows paths compare without case, which
+    # would put en-orig before en-US there but not on macOS or Linux.
+    return by_lang.get("en") or min(files, key=lambda f: f.name)
 
 
 def _human_rank(lang: str) -> tuple[int, str]:
@@ -293,7 +305,7 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         except subprocess.TimeoutExpired:
             raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 
-        files = sorted(tmpdir.glob("*.vtt"))
+        files = sorted(tmpdir.glob("*.vtt"), key=lambda f: f.name)
         if not files:
             if _is_rate_limited(proc.stderr):
                 raise RateLimited("YouTube is throttling caption requests")
