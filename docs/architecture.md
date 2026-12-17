@@ -67,11 +67,13 @@ flowchart LR
 3. For each video ID not recorded as `completed`: download its English
    captions, clean them, build the header and body, and upload. The
    manifest is saved after every video, atomically, so an interrupted
-   run resumes where it stopped. With `--limit N`, new videos are taken
-   first, then ones to retry after a failure, then ones already found to
-   have no captions or to be unavailable; without it, playlist order.
+   run resumes where it stopped. Videos never tried before come first,
+   then ones to retry after a failure, then ones already found to have no
+   captions or to be unavailable; within each group, playlist order.
+   `--limit N` takes the first N in that order. Videos that fail on every
+   run therefore never keep a run from reaching new ones.
 4. For videos renamed on YouTube, rename the Drive file and update its
-   header `Title:` line.
+   header `Title:` line. Skipped when the run has already stopped early.
 5. Report what was added, skipped, renamed, and what left the playlist.
    Nothing is ever deleted.
 
@@ -129,14 +131,15 @@ the header and the name together, so the two never disagree.
   attempts with exponential backoff (2 s doubling to a 64 s cap) plus
   jitter. The token refresh uses the same rule for network errors.
   Other errors, such as a 403 for missing permission, a bad certificate
-  or a local file error, are raised at once. Exhausted retries on a rate
-  limit or quota while renaming stop the run with exit 2. While
-  uploading, each video whose upload still fails counts as a failed item
-  (exit 4, retried next run), and a run of such failures trips the
-  safety cut-off, which stops the run with exit 2. Exhausted retries of
-  any temporary failure on the calls made before the first write (reading the folder,
-  checking the account, listing the folder): the next run is expected to
-  work. A permanent error there is exit 1.
+  or a local file error, are raised at once. A rate limit or quota that
+  outlasts the retries, while uploading or renaming, stops the run with
+  exit 2 before the next video. Any other upload that still fails counts
+  as a failed item (exit 4, retried next run), and a run of such
+  failures trips the circuit breaker (exit 2). Exhausted retries of any
+  temporary failure on the calls made before the first write (reading
+  the folder, checking the account, listing the folder) are exit 2 as
+  well: the next run is expected to work. A permanent error there is
+  exit 1.
 - **Uploads are not blindly retried.** Every file the tool creates
   carries its video ID as a private Drive app property. If a create call
   fails, the folder is searched for a file with that property before any
@@ -160,8 +163,12 @@ the header and the name together, so the two never disagree.
   playlist.
 - **A circuit breaker** stops the run after 5 consecutive or 50 total
   failures in a run. That pattern means something systemic (expired
-  credentials, lost network, quota), and stopping keeps the manifest
-  accurate instead of filling it with failed entries.
+  credentials, lost network, quota, YouTube throttling), and stopping
+  keeps the manifest accurate instead of filling it with failed entries.
+  A video that fails with exactly the message it failed with on the last
+  run (a premiere not yet out, a yt-dlp message the tool does not
+  classify) is recorded as failed but not counted: that failure belongs
+  to the video, not to this run. A throttle always counts.
 
 ## Locking
 

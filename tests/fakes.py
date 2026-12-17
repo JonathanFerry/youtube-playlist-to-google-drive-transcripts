@@ -61,7 +61,7 @@ class FakeDrive:
         self.fail_create_after_commit = 0  # N creates commit, then raise
         self.fail_create = 0  # N creates raise before committing
         self.folders = {"F": "Sample folder"}
-        # method name ("get", "list") -> exceptions raised by its next calls
+        # method name ("get", "list", "create") -> exceptions raised by its next calls
         self.faults: dict[str, list[Exception]] = {}
 
     def _fault(self, method):
@@ -171,6 +171,7 @@ class _Files:
 
     def create(self, body, media_body=None, fields=None, **_):
         def run():
+            self.d._fault("create")
             if self.d.fail_create:
                 self.d.fail_create -= 1
                 raise FakeHttpError(500, "backend error before commit")
