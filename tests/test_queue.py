@@ -18,6 +18,8 @@ from yt2drive import queue as run_queue
 from yt2drive import sync as run
 from yt2drive.pipeline import lock
 
+GOOD_JOB = '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}"\n'
+
 
 class Queue(Base):
     """Settings per job, never written to disk."""
@@ -134,12 +136,37 @@ class Queue(Base):
             "folder path": '[[job]]\nname = "One"\nfolder_id = "../FOLDER0001"\nplaylist_url = "{P}"\n',
             "option as url": '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\n'
             'playlist_url = "--exec=touch x"\n',
+            "unknown format": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\nfile_format = "docx"\n',
+            "account with a space": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\naccount = "work account"\n',
+            "account as a path": GOOD_JOB + '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\n'
+            'playlist_url = "{P}"\naccount = "../work"\n',
         }
         for label, text in bad.items():
             with self.subTest(label):
                 rc, seen = self.run_children(text)
                 self.assertNotIn(rc, (0, None))
                 self.assertEqual(seen, [])
+                # The dry run refuses the same jobs.
+                self.assertNotIn(self.cli(run_queue), (0, None))
+
+    def test_bad_base_account_is_refused_before_any_run(self):
+        self.cfgfile.write_text(BASE_CFG.replace('"home"', '"home account"'), encoding="utf-8")
+        text = (
+            GOOD_JOB
+            + '[[job]]\nname = "Two"\naccount = "work"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}"\n'
+        )
+        rc, seen = self.run_children(text)
+        self.assertEqual(seen, [])
+        self.assertIn("job 1 (One)", str(rc))
+        self.assertIn("home account", str(self.cli(run_queue)))
+
+    def test_file_format_is_read_as_config_toml_reads_it(self):
+        rc, seen = self.run_children(
+            GOOD_JOB.replace("[[job]]\n", '[[job]]\nfile_format = " GDoc "\n')
+        )
+        self.assertEqual((rc, [s.file_format for s in seen]), (0, ["gdoc"]))
 
     def test_wait_for_pid_waits_until_the_process_is_gone(self):
         with (

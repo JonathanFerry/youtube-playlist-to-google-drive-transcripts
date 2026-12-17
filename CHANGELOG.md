@@ -6,6 +6,9 @@ All notable changes to this project. Versions follow
 ## [Unreleased]
 
 ### Changed
+- `queue`, and its dry run, check every job's `file_format` and `account`
+  before the first job starts. `file_format` is read case-insensitively,
+  as in `config.toml`.
 - Windows is supported and tested in CI.
 - `queue --wait-for-pid` works on Windows.
 - The README is shorter and leads with an image of the offline demo.

@@ -6,8 +6,10 @@ own manifest and its own settings passed explicitly on the command line. config.
 as the base and never written: a job that names no account gets the base
 account, not whichever account the previous job used.
 
-Every job is checked before the first one starts: names must be distinct
-and safe as file names, and two jobs may not share a destination folder.
+Every job is checked before the first one starts, by the dry run too:
+names must be distinct and safe as file names, two jobs may not share a
+destination folder, and each folder ID, playlist URL, file format and
+account must be one a single sync would accept.
 
 A job that stops early stops the QUEUE, not just itself. A sync exits 2
 when its circuit breaker trips or quota runs out, and that almost always
@@ -98,6 +100,14 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
         problem = config_mod.folder_id_problem(folder) or config_mod.playlist_url_problem(
             job["playlist_url"].strip()
         )
+        # The same checks a single sync makes, so a typo stops the queue
+        # here and not after the jobs before it have run.
+        file_format = job.get("file_format", "").strip().lower()
+        if not problem and file_format:
+            problem = config_mod.file_format_problem(file_format)
+        account = job.get("account", "").strip()
+        if not problem and account:
+            problem = config_mod.account_problem(account)
         if problem:
             raise SystemExit(f"{where}: {problem}")
         if folder in folders:
@@ -111,6 +121,8 @@ def validate_jobs(jobs: list[dict]) -> list[dict]:
 
 def _normalised(job: dict) -> dict:
     out = {key: value.strip() for key, value in job.items()}
+    if "file_format" in out:
+        out["file_format"] = out["file_format"].lower()  # as config.toml reads it
     for key in ("account", "file_format"):
         if key in out and not out[key]:
             del out[key]
@@ -136,6 +148,18 @@ def job_settings(job: dict, base) -> dict:
         "folder_id": job["folder_id"].strip(),
         "file_format": job.get("file_format", "").strip() or base.file_format,
     }
+
+
+def check_accounts(jobs: list[dict], base) -> None:
+    """Refuse the queue if a job would run as an account sync cannot use.
+
+    A job without an account runs as config.toml's, which validate_jobs
+    does not see.
+    """
+    for i, job in enumerate(jobs, 1):
+        problem = config_mod.account_problem(job_settings(job, base)["account"])
+        if problem:
+            raise SystemExit(f"jobs.toml job {i} ({job['name']}): {problem}")
 
 
 def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
@@ -222,6 +246,7 @@ def main() -> int:
     if not jobs:
         log.info("No jobs in jobs.toml")
         return 1
+    check_accounts(jobs, base)
 
     log.info(f"{len(jobs)} jobs queued:\n")
     for i, j in enumerate(jobs, 1):
