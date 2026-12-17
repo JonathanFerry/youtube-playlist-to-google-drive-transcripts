@@ -42,6 +42,8 @@ All notable changes to this project. Versions follow
 - Log lines with non-ASCII titles are no longer dropped when output is
   ASCII with `PYTHONUTF8=0`; characters the output cannot hold are
   replaced.
+- `export` avoids the file names Windows reserves (`CON`, `NUL`, `COM1`
+  and so on).
 - Saving the manifest works on Windows. It fsynced a read-only handle,
   which Windows refuses, so every run stopped after one video.
 - Video titles from yt-dlp are read as UTF-8 whatever the locale. On

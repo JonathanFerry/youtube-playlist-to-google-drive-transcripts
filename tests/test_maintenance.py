@@ -477,3 +477,15 @@ def test_rename_to_titles_names_files_as_sync_does():
     # With no type known, the current name's extension decides.
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"
+
+
+def test_export_avoids_names_windows_reserves():
+    for title in ("CON", "nul", "Com1", "LPT9", "aux.notes", "NUL "):
+        name = export.safe_filename(title, A, shared=False)
+        stem = name.split(".")[0].strip().upper()
+        assert stem not in {"CON", "PRN", "AUX", "NUL", "COM1", "LPT9"}, name
+    assert export.safe_filename("CON", A, shared=False) == "CON_.txt"
+    assert export.safe_filename("aux.notes", A, shared=False) == "aux_.notes.txt"
+    # Names that only start with a reserved word are unchanged.
+    for title in ("Conference", "Null hypothesis", "COM10", "Console wars"):
+        assert export.safe_filename(title, A, shared=False) == f"{title}.txt"
