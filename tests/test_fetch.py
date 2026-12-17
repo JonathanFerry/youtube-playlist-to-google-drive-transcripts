@@ -159,10 +159,16 @@ def test_empty_listing_is_classified_by_its_cause():
         "ERROR: [youtube:tab] PLx: Unable to download webpage: HTTP Error 502: Bad Gateway",
         "ERROR: [youtube:tab] PLx: Unable to download webpage: HTTP Error 504: Gateway Timeout",
         "ERROR: [youtube:tab] PLx: 503 Service Unavailable",
+        # A local network failure, worded by Python inside yt-dlp's message.
+        "ERROR: [youtube:tab] PLx: Unable to download webpage: <urlopen error [Errno 35] Resource temporarily unavailable> (caused by URLError(OSError(35, 'Resource temporarily unavailable')))",
+        "ERROR: [youtube:tab] PLx: Unable to download webpage: <urlopen error [Errno 101] Network is unreachable>",
+        "ERROR: [youtube:tab] PLx: Unable to download API page: The read operation timed out",
+        "ERROR: [youtube:tab] PLx: Resource temporarily unavailable",
     ],
 )
 def test_a_youtube_server_error_is_not_about_the_playlist(stderr):
-    # "Service Unavailable" must not read as "this playlist is unavailable".
+    # "Service Unavailable" or "temporarily unavailable" must not read as
+    # "this playlist is unavailable".
     failed = _listing(stderr)
     assert isinstance(failed, fetch.FetchFailed)
     assert "could not list the playlist" in str(failed)

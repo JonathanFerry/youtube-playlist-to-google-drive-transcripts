@@ -82,6 +82,14 @@ RATE_LIMIT_MARKERS = (
 # playlist or video, although its text ("Service Unavailable") can look
 # as if it does.
 SERVER_ERROR = re.compile(r"http error 5\d\d\b|\b5\d\d service unavailable", re.IGNORECASE)
+# A network failure on this computer, as Python words it inside yt-dlp's
+# message: "<urlopen error [Errno 35] Resource temporarily unavailable>".
+# Also temporary, and also easy to misread as "this playlist is unavailable".
+NETWORK_ERROR = re.compile(
+    r"urlopen error|\[errno -?\d+\]|temporarily unavailable|timed out|"
+    r"connection (?:reset|refused|aborted)|network is unreachable|no route to host",
+    re.IGNORECASE,
+)
 
 
 def _is_rate_limited(stderr: str) -> bool:
@@ -89,8 +97,9 @@ def _is_rate_limited(stderr: str) -> bool:
     return any(marker in low for marker in RATE_LIMIT_MARKERS)
 
 
-def _is_server_error(stderr: str) -> bool:
-    return bool(SERVER_ERROR.search(stderr))
+def _is_temporary(stderr: str) -> bool:
+    """A YouTube server fault or a local network failure: retry later."""
+    return bool(SERVER_ERROR.search(stderr) or NETWORK_ERROR.search(stderr))
 
 
 def ytdlp_path() -> str | None:
@@ -158,9 +167,10 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
         if _is_rate_limited(proc.stderr):
             raise RateLimited("YouTube is throttling the playlist listing; try again later")
         # Checked before the playlist's own messages: "HTTP Error 503:
-        # Service Unavailable" is YouTube's fault, not the playlist's.
+        # Service Unavailable" is YouTube's fault, and "Resource temporarily
+        # unavailable" the network's, not the playlist's.
         if proc.returncode != 0 and (
-            _is_server_error(proc.stderr) or not _is_about_the_playlist(proc.stderr)
+            _is_temporary(proc.stderr) or not _is_about_the_playlist(proc.stderr)
         ):
             last = proc.stderr.strip().splitlines()
             raise FetchFailed(
