@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
@@ -160,6 +161,12 @@ esac
 """
 
 
+POSIX_STAND_IN = pytest.mark.skipif(
+    os.name != "posix", reason="runs a stand-in yt-dlp script through its #! line"
+)
+
+
+@POSIX_STAND_IN
 def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
     import os
     import stat
@@ -227,6 +234,7 @@ TRACK_CASES = {
 }
 
 
+@POSIX_STAND_IN
 @pytest.mark.parametrize(("video", "want"), TRACK_CASES.values(), ids=list(TRACK_CASES.keys()))
 def test_track_choice(video, want, tmp_path, monkeypatch):
     import json

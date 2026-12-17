@@ -129,6 +129,7 @@ def test_watchdog_reports_a_broken_chain_once(state):
             raise nxt
 
     with (
+        patch.object(watchdog, "can_list_processes", return_value=True),
         patch.object(watchdog, "alive", side_effect=lambda p: p == status.WORKER),
         patch.object(watchdog, "newest_manifest_age", return_value=1.0),
         patch.object(watchdog.time, "sleep", sleep),
@@ -147,6 +148,7 @@ def test_watchdog_reports_a_broken_chain_once(state):
 
 def test_watchdog_alerts_when_everything_stops(state):
     with (
+        patch.object(watchdog, "can_list_processes", return_value=True),
         patch.object(watchdog, "alive", return_value=False),
         patch.object(watchdog, "newest_manifest_age", return_value=0.0),
         patch.object(watchdog.time, "sleep", side_effect=KeyboardInterrupt),

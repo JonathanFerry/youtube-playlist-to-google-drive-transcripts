@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +110,7 @@ class Paths(unittest.TestCase):
         with patch.dict("os.environ", {"YT2DRIVE_HOME": str(home)}):
             self.assertEqual(paths.resolve(self.repo), (home, home))
 
+    @unittest.skipIf(os.name != "posix", "POSIX permission bits")
     def test_token_directory_is_private(self):
 
         target = self.repo / "a" / "b"

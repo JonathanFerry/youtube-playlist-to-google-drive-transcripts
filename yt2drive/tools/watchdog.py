@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -34,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.tools.status import WORKER, pgrep
+from yt2drive.tools.status import WORKER, can_list_processes, pgrep
 
 # The folder holding the yt2drive package, for the re-arm command.
 BASE = Path(__file__).resolve().parents[2]
@@ -121,7 +120,7 @@ def main() -> int:
         help="minutes without a manifest write before alerting",
     )
     args = ap.parse_args()
-    if not shutil.which("pgrep"):
+    if not can_list_processes():
         print(PGREP_MISSING)
         return 1
 
