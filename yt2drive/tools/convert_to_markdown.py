@@ -23,6 +23,14 @@ guess.
 Without a jobs.toml, the folder in config.toml and manifest.json are used.
 A job's email (or auth.email in config.toml) must match the signed-in
 account, as for sync.
+
+Exit status:
+  0    done
+  1    a bad command line or config, or some files need attention
+  2    refused to start: no job by that name, a job for another account,
+       or the token belongs to another account
+  3    another run holds a job's folder
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -164,9 +172,7 @@ def load_jobs() -> list[dict]:
 
 @plog.handles_ctrl_c("yt2drive convert-to-markdown")
 def main() -> int:
-    ap = args_mod.ArgumentParser(
-        description="Convert tracked .txt transcripts to Markdown in place."
-    )
+    ap = args_mod.command_parser("Convert tracked .txt transcripts to Markdown in place.", __doc__)
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")
     ap.add_argument("--job", help="one job name from jobs.toml (default: all)")
     ap.add_argument(

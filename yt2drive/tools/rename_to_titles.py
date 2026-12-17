@@ -16,9 +16,13 @@ else in the folder, such as your own notes, is left alone.
     yt2drive rename-to-titles --folder-id XXX
     yt2drive rename-to-titles --folder-id XXX --apply
 
-Exit status: 0 done, 1 a file could not be renamed or the folder is
-read-only, 2 the token belongs to another account, 3 another run holds
-the folder.
+Exit status:
+  0    done
+  1    a bad command line, a file could not be renamed, or the folder is
+       read-only
+  2    refused to start: the token belongs to another account
+  3    another run holds the folder
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -105,10 +109,10 @@ def rename(drive, file_id: str, name: str) -> None:
 
 @plog.handles_ctrl_c("yt2drive rename-to-titles")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Rename files to the titles in their headers.")
-    ap.add_argument("--folder-id", required=True)
-    ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--show", type=int, default=10)
+    ap = args_mod.command_parser("Rename files to the titles in their headers.", __doc__)
+    ap.add_argument("--folder-id", required=True, help="the Drive folder")
+    ap.add_argument("--apply", action="store_true", help="rename (default: dry run)")
+    ap.add_argument("--show", type=int, default=10, help="examples to list (default 10)")
     ap.add_argument("--rate", type=int, default=60, help="renames per minute")
     auth.add_account_arguments(ap)
     args = ap.parse_args()

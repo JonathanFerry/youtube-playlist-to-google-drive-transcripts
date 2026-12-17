@@ -21,10 +21,14 @@ but a different video, or none, is never overwritten: it is listed as a
 conflict. Files are written to a temporary name and renamed into
 place, so an interrupted export never leaves a partial file.
 
-Exit status: 0 done, 1 something failed or conflicted.
-
     yt2drive export --manifest playlist.json --out ./export
     yt2drive export --manifest playlist.json --out ./export --apply
+
+Exit status:
+  0    done
+  1    a bad command line, the manifest is missing or unreadable, or a
+       file failed or conflicted with one already there
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -148,7 +152,7 @@ def write_atomically(target: Path, text: str) -> None:
 
 @plog.handles_ctrl_c("yt2drive export")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Copy transcripts from Drive to a local folder.")
+    ap = args_mod.command_parser("Copy transcripts from Drive to a local folder.", __doc__)
     ap.add_argument("--manifest", required=True, help="e.g. playlist.json")
     ap.add_argument("--out", required=True, help="destination directory")
     ap.add_argument("--apply", action="store_true", help="actually write files")

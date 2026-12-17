@@ -28,8 +28,13 @@ Like a sync run, it refuses to start when the token is signed in as an
 account other than the expected one (--account-email, or auth.email in
 config.toml for the configured profile).
 
-Exit status: 0 done (or nothing to do), 1 a read or trash failed,
-2 refused to start (missing or mismatched manifest, wrong account).
+Exit status:
+  0    done, or nothing to do
+  1    a bad command line or config, or a read or a move to Trash failed
+  2    refused to start: the manifest is missing or belongs to another
+       folder, or the token belongs to another account
+  3    another run holds this folder
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -165,9 +170,9 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 
 @plog.handles_ctrl_c("yt2drive dedupe")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--manifest", required=True)
-    ap.add_argument("--folder-id", required=True)
+    ap = args_mod.command_parser("Move verified duplicate transcripts to Trash.", __doc__)
+    ap.add_argument("--manifest", required=True, help="the folder's manifest, e.g. playlist.json")
+    ap.add_argument("--folder-id", required=True, help="the Drive folder to clean")
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     ap.add_argument("--show", type=int, default=8, help="examples to print")
     auth.add_account_arguments(ap)

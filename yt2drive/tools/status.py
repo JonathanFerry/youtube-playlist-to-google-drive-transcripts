@@ -15,6 +15,11 @@ Checks a queue's supervisor separately from its worker. The log alone
 will not tell you the chain is broken: a dead supervisor still leaves its
 current child running, so everything looks fine until that child
 finishes and nothing follows it. A sync run on its own has no supervisor.
+
+Exit status:
+  0    the snapshot was shown
+  1    a bad command line
+  130  --watch stopped with Ctrl-C
 """
 
 from __future__ import annotations
@@ -213,9 +218,9 @@ def snapshot() -> None:
 
 @plog.handles_ctrl_c("yt2drive status")
 def main() -> int:
-    ap = args_mod.ArgumentParser()
-    ap.add_argument("--watch", action="store_true", help="refresh every 60 seconds")
-    ap.add_argument("--interval", type=int, default=60)
+    ap = args_mod.command_parser("Show progress across runs.", __doc__)
+    ap.add_argument("--watch", action="store_true", help="refresh until Ctrl-C")
+    ap.add_argument("--interval", type=int, default=60, help="seconds between refreshes (60)")
     args = ap.parse_args()
 
     if not args.watch:

@@ -132,7 +132,9 @@ def test_missing_config_is_reported(tmp_path):
             text=True,
         )
         assert proc.returncode == 1
-        assert "config.toml" in proc.stderr
+        # sync stops with the message; check-auth lists it as a failed check.
+        out = proc.stderr if command == "sync" else proc.stdout
+        assert "config.toml" in out and "Missing" in out
 
 
 def test_package_main_is_the_command(capsys):
@@ -156,6 +158,17 @@ def _codes_in_usage(heading: str) -> list[int]:
     text = (Path(__file__).resolve().parents[1] / "docs" / "usage.md").read_text(encoding="utf-8")
     table = text.split(heading, 1)[1].split("\n\n")[1]
     return [int(c) for c in re.findall(r"^\| (\d+) \|", table, re.M)]
+
+
+def test_every_command_describes_itself_and_lists_its_exit_statuses(capsys):
+    for name in yt2drive.COMMANDS:
+        with patch("sys.argv", ["yt2drive"]):
+            assert yt2drive.main([name, "--help"]) == 0
+        out = capsys.readouterr().out
+        usage, description = out.split("\n\n")[:2]
+        assert usage.startswith(f"usage: yt2drive {name}"), name
+        assert description[:1].isupper() and ".py" not in description, (name, description)
+        assert "\nexit status:\n" in out, name
 
 
 def test_exit_codes_in_help_and_docs_agree(capsys):

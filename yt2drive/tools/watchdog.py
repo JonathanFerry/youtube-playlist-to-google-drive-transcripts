@@ -20,8 +20,12 @@ Three conditions, each needing a different response:
     yt2drive watchdog --interval 300  # every 5 minutes
 
 Needs pgrep (macOS, Linux). Alerts always go to ALERT.txt in the
-state directory (pipeline/paths.py); the desktop notification and speech are macOS extras and are
-skipped quietly elsewhere.
+state directory (pipeline/paths.py); the desktop notification and
+speech are macOS extras and are skipped quietly elsewhere.
+
+Exit status:
+  1    a bad command line, or pgrep is not installed
+  130  stopped with Ctrl-C (how it normally ends)
 """
 
 from __future__ import annotations
@@ -113,7 +117,7 @@ def newest_manifest_age() -> float:
 
 @plog.handles_ctrl_c("yt2drive watchdog")
 def main() -> int:
-    ap = args_mod.ArgumentParser()
+    ap = args_mod.command_parser("Alert when a run breaks, stops or stalls.", __doc__)
     ap.add_argument(
         "--interval", type=int, default=120, help="seconds between checks (default 120)"
     )

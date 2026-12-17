@@ -11,6 +11,13 @@ which keeps the two in step.
 
 Each folder runs the same checks as a single-folder dedupe (see
 tools/dedupe.py), with the same interpreter as this command.
+
+Exit status:
+  0    every job's folder was processed
+  1    a bad command line, or jobs.toml is missing, invalid or empty
+  N    a job's dedupe exited N (see yt2drive dedupe --help); the jobs
+       after it were not processed
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ JOBS_PATH = CONFIG_DIR / "jobs.toml"
 
 @plog.handles_ctrl_c("yt2drive dedupe-all")
 def main() -> int:
-    ap = args_mod.ArgumentParser(description="Run dedupe for every job in jobs.toml.")
+    ap = args_mod.command_parser("Run dedupe for every job in jobs.toml.", __doc__)
     ap.add_argument("--apply", action="store_true", help="move verified copies to Trash")
     apply = ap.parse_args().apply
 

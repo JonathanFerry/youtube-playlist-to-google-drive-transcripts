@@ -227,11 +227,7 @@ def file_format_of(mime: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = args_mod.ArgumentParser(
-        description="Archive a playlist's English captions to Drive.",
-        epilog=plog.exit_help(__doc__),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    ap = args_mod.command_parser("Archive a playlist's English captions to Drive.", __doc__)
     ap.add_argument("--apply", action="store_true", help="process and upload")
     ap.add_argument(
         "--fetch",

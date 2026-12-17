@@ -47,7 +47,6 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -347,11 +346,7 @@ def main() -> int:
 
 
 def _main() -> int:
-    ap = args_mod.ArgumentParser(
-        description="Process the playlists in jobs.toml in series.",
-        epilog=plog.exit_help(__doc__),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    ap = args_mod.command_parser("Process the playlists in jobs.toml in series.", __doc__)
     ap.add_argument("--apply", action="store_true", help="actually run")
     ap.add_argument(
         "--wait-for-pid", type=int, default=0, help="wait for a running process to finish first"

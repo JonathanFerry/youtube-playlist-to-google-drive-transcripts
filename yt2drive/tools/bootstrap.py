@@ -22,6 +22,14 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
     yt2drive bootstrap                    # dry run, current config folder
     yt2drive bootstrap --apply            # write the manifest
     yt2drive bootstrap --folder-id XXX    # override the config folder
+
+Exit status:
+  0    done (with --apply, the manifest was written)
+  1    could not start (a bad command line, config, sign-in, or a manifest
+       that cannot be read or belongs to another folder), or the manifest
+       could not be saved
+  3    another run holds this folder or this manifest
+  130  interrupted (Ctrl-C)
 """
 
 from __future__ import annotations
@@ -116,10 +124,10 @@ def norm_title(text: str) -> str:
 
 @plog.handles_ctrl_c("yt2drive bootstrap")
 def main() -> int:
-    ap = args_mod.ArgumentParser()
-    ap.add_argument("--apply", action="store_true", help="write manifest.json")
+    ap = args_mod.command_parser("Record the transcripts already in a Drive folder.", __doc__)
+    ap.add_argument("--apply", action="store_true", help="write the manifest")
     ap.add_argument("--folder-id", default="", help="override config folder")
-    ap.add_argument("--manifest", default="manifest.json")
+    ap.add_argument("--manifest", default="manifest.json", help="default: manifest.json")
     ap.add_argument(
         "--accept-title-matches",
         action="store_true",
