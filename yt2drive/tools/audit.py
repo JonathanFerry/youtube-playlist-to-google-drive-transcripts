@@ -158,7 +158,7 @@ def build(selected: list[str] | None = None):
                 problems.append(f"{name}: missing")
             continue
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             problems.append(f"{name}: unreadable ({exc})")
             continue
@@ -190,7 +190,9 @@ def build(selected: list[str] | None = None):
 def retained(name: str) -> int:
     """Entries not seen in the manifest's latest playlist listing."""
     try:
-        entries = json.loads((STATE_DIR / f"{name}.json").read_text()).get("entries", {})
+        entries = json.loads((STATE_DIR / f"{name}.json").read_text(encoding="utf-8")).get(
+            "entries", {}
+        )
     except (OSError, json.JSONDecodeError):
         return 0
     stamps = [e.get("last_seen_in_playlist", "") for e in entries.values()]
@@ -272,7 +274,7 @@ def main() -> int:
 
     text = "\n".join(out)
     if args.output:
-        Path(args.output).write_text(text)
+        Path(args.output).write_text(text, encoding="utf-8")
         print(f"wrote {args.output} ({len(text.splitlines())} lines)")
     else:
         print(text)

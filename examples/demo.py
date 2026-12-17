@@ -88,7 +88,7 @@ def main() -> int:
             return run._run(NS(manifest="demo.json", limit=0, apply=True), cfg, False)
 
     def entries():
-        return json.loads((tmp / "demo.json").read_text())["entries"]
+        return json.loads((tmp / "demo.json").read_text(encoding="utf-8"))["entries"]
 
     # 1 ---------------------------------------------------------------
     playlist[:] = [

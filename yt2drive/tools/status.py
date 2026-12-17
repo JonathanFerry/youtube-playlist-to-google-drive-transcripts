@@ -78,7 +78,7 @@ def log_position(log_path: Path) -> str:
     if not log_path.exists():
         return ""
     try:
-        tail = log_path.read_text(errors="replace")[-40000:]
+        tail = log_path.read_text(encoding="utf-8", errors="replace")[-40000:]
         hits = re.findall(r"^\[(\d+)/(\d+)\]", tail, re.M)
         if not hits:
             return ""
@@ -107,7 +107,7 @@ def run_logs() -> list[Path]:
 
 def summarise(path: Path) -> dict:
     try:
-        d = json.loads(path.read_text())
+        d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     counts = Counter(v.get("status", "?") for v in d.get("entries", {}).values())

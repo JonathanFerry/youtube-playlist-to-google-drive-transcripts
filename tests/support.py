@@ -6,7 +6,7 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
@@ -24,6 +24,23 @@ from yt2drive.tools import (
     export,
     normalize_typography,
 )
+
+
+@contextmanager
+def legacy_locale(encoding: str = "cp1252"):
+    """Open text files as Windows does: in a legacy code page unless told.
+
+    Python reads and writes text in the locale's encoding when no encoding
+    is given, and on Windows that is the ANSI code page, not UTF-8.
+    """
+    real = io.text_encoding
+
+    def text_encoding(given, stacklevel=2):
+        return real(given, stacklevel + 1) if given is not None else encoding
+
+    with patch("io.text_encoding", text_encoding):
+        yield
+
 
 BASE_CFG = (
     '[auth]\naccount = "home"\nemail = "me@example.com"\n'

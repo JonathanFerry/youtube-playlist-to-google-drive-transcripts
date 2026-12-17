@@ -69,7 +69,7 @@ def alert(title: str, message: str, speak: str) -> None:
 
     try:
         marker = STATE_DIR / "ALERT.txt"
-        with marker.open("a") as fh:
+        with marker.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
     except OSError:
         pass

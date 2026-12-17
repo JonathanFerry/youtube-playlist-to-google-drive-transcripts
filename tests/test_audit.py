@@ -241,3 +241,15 @@ def test_report_skips_what_is_not_a_manifest(tmp_path, monkeypatch, capsys):
     assert "list.json: not a manifest" in result.err
     assert "**0 transcripts captured from 0 videos (0.0%).**" in result.out
     assert audit.retained("absent") == 0
+
+
+def test_report_file_is_utf8_whatever_the_locale(tmp_path, monkeypatch, capsys):
+    from tests.support import legacy_locale
+
+    write_manifest(
+        tmp_path / "one.json", {"a": entry("a", "no_captions", title="日本語のタイトル")}
+    )
+    target = tmp_path / "report.md"
+    with legacy_locale():
+        report(tmp_path, monkeypatch, capsys, "--manifest", "one.json", "-o", str(target))
+    assert "日本語のタイトル" in target.read_text(encoding="utf-8")

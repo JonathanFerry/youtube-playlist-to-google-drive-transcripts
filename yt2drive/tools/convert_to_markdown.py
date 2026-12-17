@@ -109,7 +109,7 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
 
 def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     manifest_path = STATE_DIR / f"{job['name'].lower()}.json"
-    data = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    data = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     if data.get("folder_id") != job["folder_id"]:
         print(
             f"\n{job['name']}: SKIPPED — {manifest_path.name} is missing or belongs "

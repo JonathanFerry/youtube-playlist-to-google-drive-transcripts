@@ -174,7 +174,7 @@ def manifest_count(job: dict) -> int:
     if not p.exists():
         return 0
     try:
-        return json.loads(p.read_text()).get("entry_count", 0)
+        return json.loads(p.read_text(encoding="utf-8")).get("entry_count", 0)
     except (OSError, json.JSONDecodeError):
         return 0
 
