@@ -47,7 +47,7 @@ def test_a_bad_command_line_exits_1_with_the_usage(argv, capsys):
 
 
 def test_a_bad_command_line_exits_1_from_the_modules_too():
-    """python -m yt2drive.sync / .queue, and so run.py and run_queue.py."""
+    """python -m yt2drive.sync, python -m yt2drive.queue and a tool module."""
     import subprocess
 
     root = Path(__file__).resolve().parent.parent
@@ -178,7 +178,7 @@ TOOLS = sorted(n for n, (m, _) in yt2drive.COMMANDS.items() if m.startswith("yt2
 
 @pytest.mark.parametrize("name", TOOLS)
 def test_every_tool_main_handles_ctrl_c(name, capsys):
-    """So python -m tools.<tool> and python -m yt2drive.tools.<tool> exit 130 too."""
+    """So python -m yt2drive.tools.<tool> exits 130 too."""
     import importlib
 
     from yt2drive.pipeline import args
@@ -206,8 +206,8 @@ def test_status_watch_exits_130_on_ctrl_c(capsys):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
-@pytest.mark.parametrize("module", ["tools.status", "yt2drive.tools.status"])
-def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
+@pytest.mark.parametrize("command", [["yt2drive.tools.status"], ["yt2drive", "status"]])
+def test_a_tool_started_as_a_module_exits_130_on_sigint(command, tmp_path):
     import os
     import signal
     import subprocess
@@ -216,7 +216,7 @@ def test_a_tool_forwarder_exits_130_on_sigint(module, tmp_path):
     root = Path(__file__).resolve().parent.parent
     env = {**os.environ, "YT2DRIVE_HOME": str(tmp_path)}
     proc = subprocess.Popen(
-        [sys.executable, "-u", "-m", module, "--watch", "--interval", "60"],
+        [sys.executable, "-u", "-m", *command, "--watch", "--interval", "60"],
         cwd=root,
         env=env,
         stdout=subprocess.PIPE,

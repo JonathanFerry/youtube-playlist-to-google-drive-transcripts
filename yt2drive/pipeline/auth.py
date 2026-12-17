@@ -240,8 +240,7 @@ def get_credentials() -> Credentials:
                 f"The saved Google token for profile '{active_profile()}' cannot be read: "
                 f"{exc}\n  {tp}\n"
                 "Delete that file, then sign in again from a terminal: `yt2drive check-auth` "
-                "(`python -m tools.check_auth` in a code checkout) for the configured "
-                "profile, or a `yt2drive sync` run for another."
+                "for the configured profile, or a `yt2drive sync` run for another."
             ) from None
 
     if creds and creds.valid:
@@ -275,8 +274,7 @@ def get_credentials() -> Credentials:
             f"Profile '{active_profile()}' needs a new Google sign-in: {reason}.\n"
             "Not opening a browser because this is not an interactive terminal"
             + (f" ({NO_BROWSER_ENV} is set)" if os.environ.get(NO_BROWSER_ENV) else "")
-            + ".\nSign in from a terminal with `yt2drive check-auth` "
-            "(`python -m tools.check_auth` in a code checkout), then run again."
+            + ".\nSign in from a terminal with `yt2drive check-auth`, then run again."
         )
         raise SystemExit(EXIT_SIGN_IN)
 

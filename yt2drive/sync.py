@@ -1,5 +1,5 @@
 """
-sync.py - the pipeline (yt2drive sync; python run.py in a checkout).
+sync.py - the pipeline (yt2drive sync).
 
 Append-and-report. New videos are processed; everything already in the
 manifest is skipped; videos removed from the playlist keep their

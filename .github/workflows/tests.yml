@@ -73,13 +73,7 @@ jobs:
           yt2drive --help > /dev/null
           for c in $(yt2drive --help | awk 'NR > 2 {print $1}'); do
             yt2drive "$c" --help > /dev/null
-          done
-          # The forwarders kept for commands run from a checkout.
-          for m in run run_queue; do python $m.py --help > /dev/null; done
-          for t in tools/*.py; do
-            n=$(basename "$t" .py)
-            [ "$n" = "__init__" ] && continue
-            python -m "tools.$n" --help > /dev/null
+            python -m yt2drive "$c" --help > /dev/null
           done
 
       - name: The wheel installs only the yt2drive package

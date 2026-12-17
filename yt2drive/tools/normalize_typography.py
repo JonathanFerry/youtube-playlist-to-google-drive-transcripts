@@ -12,9 +12,9 @@ manually reformatted documents end up loosely spaced.
 Only Google Docs have typography. Plain-text and Markdown files in the
 folder are counted and left alone.
 
-    python -m tools.normalize_typography                    # dry run
-    python -m tools.normalize_typography --apply
-    python -m tools.normalize_typography --folder-id XXX
+    yt2drive normalize-typography                    # dry run
+    yt2drive normalize-typography --apply
+    yt2drive normalize-typography --folder-id XXX
 
 Exit status: 0 done, 1 a document could not be checked or styled,
 2 the token belongs to another account, 3 another run holds the folder.

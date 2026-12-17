@@ -43,8 +43,6 @@ yt2drive/               the package (the only thing pip installs)
     normalize_typography  restyle Google Docs
     convert_to_markdown   turn tracked .txt files into .md in place
 
-run.py  run_queue.py    forwarders, so commands run from a clone keep
-pipeline/  tools/       working (python run.py, python -m tools.status)
 examples/demo.py        the offline demonstration
 tests/                  offline tests and the in-memory Drive they use
 ```
@@ -198,7 +196,7 @@ opens a browser and caches a refresh token per profile. After that:
 
 ## Caption track choice
 
-`pipeline/fetch.py` asks yt-dlp for the English tracks
+`yt2drive/pipeline/fetch.py` asks yt-dlp for the English tracks
 `en-orig,en-US,en-GB,en-.*,en` (`en-.*` is a regex for any other
 regional English, such as `en-CA`). The automatic `en` track is asked
 for last because YouTube often refuses it with 429, and a refused track
@@ -218,16 +216,16 @@ If yt-dlp wrote no track list, every file is ranked as in step 2.
 YouTube's automatic captions roll: each cue shows the line already
 shown and then the new line, and a ~10 ms cue between them shows the
 finished line again, so naive concatenation repeats most sentences two
-or three times. `pipeline/clean.py` parses the WebVTT into timed cues
-and reads that layout rather than comparing text: it keeps the last line
-of each rolling cue and skips the ~10 ms snapshots. Because no words are
+or three times. `yt2drive/pipeline/clean.py` parses the WebVTT into
+timed cues and reads that layout rather than comparing text: it keeps
+the last line of each rolling cue and skips the ~10 ms snapshots. Because no words are
 matched against other words, speech the speaker really repeats ("no,
 no") is kept. Rolling auto-captions are recognised by their inline word
 timings; other tracks keep every line of every cue.
 
 ## Output format
 
-Every write path builds its text in `pipeline/format.py`:
+Every write path builds its text in `yt2drive/pipeline/format.py`:
 
 ```text
 Title: How Rivers Carve Canyons

@@ -19,8 +19,8 @@ place, so an interrupted export never leaves a partial file.
 
 Exit status: 0 done, 1 something failed or conflicted.
 
-    python -m tools.export --manifest playlist.json --out ./export
-    python -m tools.export --manifest playlist.json --out ./export --apply
+    yt2drive export --manifest playlist.json --out ./export
+    yt2drive export --manifest playlist.json --out ./export --apply
 """
 
 from __future__ import annotations

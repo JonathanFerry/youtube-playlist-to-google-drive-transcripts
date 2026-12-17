@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
 from tests.fakes import FakeDocs, FakeDrive
-from yt2drive import queue as run_queue
+from yt2drive import queue as queue_mod
 from yt2drive import sync as run
 from yt2drive.pipeline import auth, config, drive, fetch, lock, manifest, resilience
 from yt2drive.pipeline import format as fmt
@@ -126,7 +126,7 @@ class MockedServices(unittest.TestCase):
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
         for mod, names in (
-            (run_queue, ("CONFIG_DIR", "STATE_DIR")),
+            (queue_mod, ("CONFIG_DIR", "STATE_DIR")),
             (audit, ("CONFIG_DIR", "STATE_DIR")),
             (dedupe, ("STATE_DIR",)),
             (export, ("STATE_DIR",)),

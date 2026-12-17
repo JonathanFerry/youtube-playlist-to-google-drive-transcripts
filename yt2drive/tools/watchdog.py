@@ -14,8 +14,8 @@ Three conditions, each needing a different response:
   STALLED      - worker alive but no manifest write for a long time.
                  Hung rather than dead, which no process check catches.
 
-    python -m tools.watchdog                 # 2-minute polling
-    python -m tools.watchdog --interval 300  # every 5 minutes
+    yt2drive watchdog                 # 2-minute polling
+    yt2drive watchdog --interval 300  # every 5 minutes
 
 Needs pgrep (macOS, Linux). Alerts always go to ALERT.txt in the
 state directory (pipeline/paths.py); the desktop notification and speech are macOS extras and are
@@ -40,7 +40,7 @@ from yt2drive.tools.status import WORKER, can_list_processes, pgrep
 BASE = Path(__file__).resolve().parents[2]
 
 # Any supervisor command line, not only one started with --apply.
-ANY_SUPERVISOR = "run_queue.py|yt2drive.queue"
+ANY_SUPERVISOR = "yt2drive[. ]queue"
 
 STALL_MINUTES = 20
 LOG_DIR = STATE_DIR / "logs"
@@ -148,7 +148,7 @@ def main() -> int:
                         "transcript pipeline has stopped",
                     )
                     warned.add("done")
-                    print("  check: python -m tools.status", flush=True)
+                    print("  check: yt2drive status", flush=True)
                 time.sleep(args.interval)
                 continue
 

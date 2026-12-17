@@ -21,8 +21,8 @@ Trash when all of these hold:
 Everything else is listed for review and left alone. Files are moved to
 Trash, never deleted: Drive keeps trash for 30 days.
 
-    python -m tools.dedupe --manifest playlist.json --folder-id XXX
-    python -m tools.dedupe --manifest playlist.json --folder-id XXX --apply
+    yt2drive dedupe --manifest playlist.json --folder-id XXX
+    yt2drive dedupe --manifest playlist.json --folder-id XXX --apply
 
 Like a sync run, it refuses to start when the token is signed in as an
 account other than the expected one (--account-email, or auth.email in

@@ -2,8 +2,8 @@
 """
 status.py - one-glance progress across all runs.
 
-    python -m tools.status          # snapshot
-    python -m tools.status --watch  # refresh every 60s
+    yt2drive status          # snapshot
+    yt2drive status --watch  # refresh every 60s
 
 Needs pgrep (macOS, Linux) to show running processes. Folder locks held
 by running commands are listed from the lock files. Run logs are read
@@ -32,10 +32,11 @@ from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.paths import STATE_DIR
 
-# Command lines of a sync run and of the queue: from a checkout, through the
-# yt2drive command, or as modules (how the queue starts each job).
-WORKER = "run.py --apply|yt2drive.sync --apply"
-SUPERVISOR = "run_queue.py --apply|yt2drive.queue --apply"
+# Command lines of a sync run and of the queue (pgrep -f patterns): through
+# the yt2drive command, python -m yt2drive, or as modules (how the queue
+# starts each job).
+WORKER = "yt2drive[. ]sync --apply"
+SUPERVISOR = "yt2drive[. ]queue --apply"
 
 
 def manifest_paths() -> list[Path]:

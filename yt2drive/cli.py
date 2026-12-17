@@ -6,8 +6,8 @@ yt2drive - one command for the pipeline and its tools.
     yt2drive <tool> [...]             same as: python -m yt2drive.tools.<tool> ...
 
 Each subcommand passes its arguments unchanged to that module's main(),
-so flags and exit codes are the same either way. In a code checkout,
-python run.py, python run_queue.py and python -m tools.<tool> still work.
+so flags and exit codes are the same either way. Without an install (a
+source checkout), python -m yt2drive <command> is the same command.
 """
 
 from __future__ import annotations

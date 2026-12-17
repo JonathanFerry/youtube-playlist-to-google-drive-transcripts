@@ -29,7 +29,7 @@ cleanly, and the summary reports it as interrupted.
     yt2drive queue            # show the plan and current state
     yt2drive queue --apply    # run it
 
-(python run_queue.py from a code checkout is the same.)
+(python -m yt2drive queue from a source checkout is the same.)
 
 Exit status:
   0    every job ran cleanly
@@ -239,7 +239,7 @@ def child_command(job: dict, base, extra: list[str] | None = None) -> list[str]:
     # Always passed, empty included, so the child never falls back to the
     # base account's email.
     cmd += ["--account-email", s["account_email"]]
-    # Appended last, so "yt2drive.sync --apply" stays together for tools.status.
+    # Appended last, so "yt2drive.sync --apply" stays together for status.
     return cmd + (extra or [])
 
 

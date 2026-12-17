@@ -3,11 +3,11 @@
 dedupe_all.py - run dedupe across every configured job.
 
 Reads jobs.toml, so no folder identifiers live in source. The manifest
-name is derived from the job name the same way run_queue.py derives it,
+name is derived from the job name the same way the queue derives it,
 which keeps the two in step.
 
-    python -m tools.dedupe_all          # dry run
-    python -m tools.dedupe_all --apply  # trash verified duplicates
+    yt2drive dedupe-all          # dry run
+    yt2drive dedupe-all --apply  # trash verified duplicates
 
 Each folder runs the same checks as a single-folder dedupe (see
 tools/dedupe.py), with the same interpreter as this command.
@@ -59,7 +59,7 @@ def main() -> int:
             "0",
         ]
         if job.get("account"):
-            # The job's own account, as run_queue.py uses it. Without one,
+            # The job's own account, as the queue uses it. Without one,
             # dedupe falls back to config.toml, which the queue never edits.
             cmd += ["--account", job["account"]]
         if "email" in job:

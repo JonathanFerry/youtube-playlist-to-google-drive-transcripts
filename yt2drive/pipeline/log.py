@@ -2,7 +2,7 @@
 log.py - console logging for the pipeline.
 
 Messages go to standard output exactly as they are written, one line
-each, so run logs keep their format (tools.status reads the [n/total]
+each, so run logs keep their format (status reads the [n/total]
 progress lines). The default level is INFO; --verbose adds DEBUG lines
 and --quiet keeps only warnings and errors.
 """
@@ -118,8 +118,8 @@ def interrupted(command: str, detail: str = "") -> int:
 def handles_ctrl_c(command: str) -> Callable[[Callable[[], int]], Callable[[], int]]:
     """Make a command's main() report Ctrl-C in one line and return 130.
 
-    For the tools, so `python -m tools.<tool>` and `python -m
-    yt2drive.tools.<tool>` behave as `yt2drive <tool>` does.
+    For the tools, so `python -m yt2drive.tools.<tool>` behaves as
+    `yt2drive <tool>` does.
     """
 
     def decorate(main: Callable[[], int]) -> Callable[[], int]:

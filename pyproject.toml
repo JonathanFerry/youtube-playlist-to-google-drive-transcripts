@@ -49,8 +49,7 @@ yt2drive = "yt2drive.cli:main"
 Repository = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
 Changelog = "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/blob/main/CHANGELOG.md"
 
-# Only the yt2drive package is installed. run.py, run_queue.py, pipeline/
-# and tools/ at the top of a checkout are thin forwarders to it.
+# Only the yt2drive package is installed.
 [tool.setuptools.packages.find]
 include = ["yt2drive*"]
 

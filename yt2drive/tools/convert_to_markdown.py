@@ -16,9 +16,9 @@ a video ID that disagrees with the manifest, or if the converted body or
 word count would differ from the original: those need a person, not a
 guess.
 
-    python -m tools.convert_to_markdown                      # dry run, all jobs
-    python -m tools.convert_to_markdown --apply --limit 5    # first 5 files
-    python -m tools.convert_to_markdown --apply --job FirstPlaylist
+    yt2drive convert-to-markdown                      # dry run, all jobs
+    yt2drive convert-to-markdown --apply --limit 5    # first 5 files
+    yt2drive convert-to-markdown --apply --job FirstPlaylist
 
 Without a jobs.toml, the folder in config.toml and manifest.json are used.
 A job's email (or auth.email in config.toml) must match the signed-in

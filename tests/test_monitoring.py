@@ -1,4 +1,4 @@
-"""tools.status, tools.watchdog, folder-lock discovery and log verbosity."""
+"""status, watchdog, folder-lock discovery and log verbosity."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from yt2drive import queue as run_queue
+from yt2drive import queue as queue_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
 from yt2drive.tools import status, watchdog
@@ -192,9 +192,9 @@ def test_default_level_is_info():
 def test_queue_passes_verbosity_to_each_job():
     base = NS(account="home", account_email="", file_format="txt")
     job = {"name": "A", "folder_id": "FOLDER0001", "playlist_url": "u"}
-    cmd = run_queue.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
+    cmd = queue_mod.child_command(job, base, plog.child_flags(NS(verbose=False, quiet=True)))
     assert cmd[2:5] == ["-m", "yt2drive.sync", "--apply"] and cmd[-1] == "--quiet"
-    assert run_queue.child_command(job, base)[-1] != "--quiet"
+    assert queue_mod.child_command(job, base)[-1] != "--quiet"
 
 
 def test_newest_manifest_age(state):

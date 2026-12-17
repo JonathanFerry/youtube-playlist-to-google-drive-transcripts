@@ -11,7 +11,7 @@ Reads the account profile and destination folder from config.toml. A
 call that fails (a wrong folder ID, no access) is a FAIL line, and the
 exit status is 1 if any check failed.
 
-    python -m tools.check_auth
+    yt2drive check-auth
 """
 
 import sys

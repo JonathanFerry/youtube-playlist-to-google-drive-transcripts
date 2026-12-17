@@ -19,9 +19,9 @@ manifest record that points at another file is never replaced.
 
 Read-only against Drive. Writes only manifest.json, and only with --apply.
 
-    python -m tools.bootstrap                    # dry run, current config folder
-    python -m tools.bootstrap --apply            # write the manifest
-    python -m tools.bootstrap --folder-id XXX    # override the config folder
+    yt2drive bootstrap                    # dry run, current config folder
+    yt2drive bootstrap --apply            # write the manifest
+    yt2drive bootstrap --folder-id XXX    # override the config folder
 """
 
 from __future__ import annotations

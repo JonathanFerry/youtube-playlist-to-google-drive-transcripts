@@ -234,7 +234,7 @@ def rename(drive, file_id: str, new_title: str, file_format: str = "txt") -> Non
     """Rename the Drive file and keep the title in its header in step.
 
     A plain-text or Markdown file carries the title in its header (and a
-    Markdown file in its heading too), and tools.rename_to_titles names
+    Markdown file in its heading too), and rename-to-titles names
     files from that header, so the header is rewritten in place in the
     same update as the name. A Google Doc's header is updated separately
     (update_title_line), through the Docs API. A file with no recognisable

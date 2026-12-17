@@ -11,8 +11,8 @@ Each file's own header records the title it was made from, so this needs
 no manifest and works on any folder, including ones this tool did not
 create.
 
-    python -m tools.rename_to_titles --folder-id XXX
-    python -m tools.rename_to_titles --folder-id XXX --apply
+    yt2drive rename-to-titles --folder-id XXX
+    yt2drive rename-to-titles --folder-id XXX --apply
 
 Exit status: 0 done, 1 a file could not be renamed or the folder is
 read-only, 2 the token belongs to another account, 3 another run holds

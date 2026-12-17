@@ -28,12 +28,12 @@ yt2drive normalize-typography  restyle Google Docs
 yt2drive convert-to-markdown   turn tracked .txt files into .md
 ```
 
-`yt2drive <command> --help` lists each command's flags. The same code
-runs as modules: `yt2drive sync` is `python -m yt2drive.sync`,
-`yt2drive queue` is `python -m yt2drive.queue`, and `yt2drive <tool>` is
-`python -m yt2drive.tools.<tool>`. In a clone, `python run.py`,
-`python run_queue.py` and `python -m tools.<tool>` are kept as forwarders
-for older scripts; every form takes the same flags.
+`yt2drive <command> --help` lists each command's flags. Without an
+install, from a source checkout, `python -m yt2drive <command>` is the
+same command. The same code also runs as modules: `yt2drive sync` is
+`python -m yt2drive.sync`, `yt2drive queue` is `python -m
+yt2drive.queue`, and `yt2drive <tool>` is `python -m
+yt2drive.tools.<tool>`. Every form takes the same flags.
 
 ## First run
 
@@ -107,8 +107,7 @@ Ctrl-C exits 130 with a one-line message, not a traceback, from every
 command (all 13 `yt2drive` commands) however it is started:
 `yt2drive <command>`, `python -m yt2drive <command>`, `python -m
 yt2drive.sync`, `python -m yt2drive.queue` and `python -m
-yt2drive.tools.<tool>`, and in a code checkout `python run.py`, `python
-run_queue.py` and `python -m tools.<tool>`. `status --watch` and
+yt2drive.tools.<tool>`. `status --watch` and
 `watchdog` print their usual "stopped" line first. `yt2drive sync --help`
 and `yt2drive queue --help` list these codes too.
 
