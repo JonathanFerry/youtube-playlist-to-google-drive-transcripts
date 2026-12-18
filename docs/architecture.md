@@ -14,6 +14,7 @@ How a sync run works and why it is built the way it is. The
 - [Caption cleaning](#caption-cleaning)
 - [Output format](#output-format)
 - [Testing](#testing)
+- [Known limitations](#known-limitations)
 
 ## Package layout
 
@@ -320,3 +321,24 @@ reply was lost", which is how the retry and recovery paths are
 exercised. `examples/demo.py` runs the real
 `sync` against the same fakes, and a test checks that its output still
 matches the README.
+
+## Known limitations
+
+Both come from reading a failure's category back from its note text;
+neither loses or duplicates a transcript.
+
+- **An outdated `yt-dlp` looks per-video.** A yt-dlp error that is not
+  throttling, the network or a premiere is put in the per-video "yt-dlp
+  error" category, and that includes the usual sign of an outdated
+  yt-dlp ("Failed to extract any player response") or an unreadable
+  browser cookie store. Such a run stops on the breaker with exit 4,
+  not 2, so a queue goes on to its other jobs, and once the same videos
+  have failed the same way they are not counted, so later runs try every
+  one of them. If every run ends with "yt-dlp error about this video",
+  update yt-dlp (`yt2drive check-auth` shows the one in use).
+- **A Doc that can never be styled counts as systemic.** A styling
+  failure (`format_pending`) is put in the "Drive or other" category and
+  always counts, even when it is the same document failing again. Five
+  Docs that the Docs API refuses to style on every run stop every run
+  (exit 2) before the rename step. The run's summary lists them as
+  still needing formatting; check or remove those Docs to clear it.
