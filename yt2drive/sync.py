@@ -18,7 +18,8 @@ Exit status:
        token cannot be read, a Google sign-in is needed and there is no
        terminal to do it in, or Drive refused access for a reason that is
        not temporary
-  2    stopped early: the circuit breaker tripped, quota or a rate limit
+  2    stopped early: the circuit breaker tripped on a systemic failure
+       (throttling, the network, Drive), quota or a rate limit
        ran out while uploading or renaming, the Drive account's storage is
        full, or a temporary failure (the network, a timeout, an HTTP 5xx
        or 429, YouTube throttling) while reading the Drive folder,
@@ -26,7 +27,9 @@ Exit status:
        refreshing the Google token; run again later
   3    another run holds this folder or this manifest
   4    finished, but some videos failed, still need formatting, or could
-       not be renamed; the next run retries them
+       not be renamed; or the circuit breaker stopped the run on failures
+       that each belong to one video (premieres, other yt-dlp errors about
+       a video); the next run retries them
   5    the manifest could not be saved; the run stopped before uploading
        anything else
   6    this playlist, folder or manifest cannot be used: the playlist does
@@ -891,6 +894,23 @@ def report(result: RunResult, manifest: Manifest, dry: bool) -> None:
         log.error("  permissions problem, then re-run.")
         log.error("!" * 64)
         result.exit_code = EXIT_UNSAVED
+    elif result.stopped_early and result.per_video_stop:
+        # Every failure that tripped the breaker belongs to its own video,
+        # so nothing says YouTube or Drive is failing: exit 4, like any run
+        # with failed videos, and a queue goes on to its next job. The next
+        # run does not count these videos again (if they fail the same
+        # way) and goes on to the ones after them.
+        log.warning("\n" + "!" * 64)
+        log.warning("RUN STOPPED AFTER REPEATED PER-VIDEO FAILURES")
+        log.warning(f"  {result.stopped_early}")
+        log.warning(f"  Reached {result.reached} of {result.todo}.")
+        log.warning(
+            "  Each failure was about its own video (a premiere not yet out, a "
+            "yt-dlp error about that video, several files for one video), not "
+            "YouTube or Drive. The next run retries them and goes on to the rest."
+        )
+        log.warning("!" * 64)
+        result.exit_code = EXIT_PARTIAL
     elif result.stopped_early:
         log.error("\n" + "!" * 64)
         log.error("RUN STOPPED EARLY")

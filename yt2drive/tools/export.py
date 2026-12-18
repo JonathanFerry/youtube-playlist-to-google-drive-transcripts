@@ -28,8 +28,9 @@ Exit status:
   0    done
   1    could not start: a bad command line, or the manifest is missing or
        unreadable
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, or a token refresh that failed
+       on the network; one line, try again later
   4    finished, but a file failed or conflicted with one already there
   130  interrupted (Ctrl-C)
 """
@@ -52,7 +53,7 @@ from yt2drive.pipeline.drive import MD_MIMES, read_text
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import stops_on_outage, with_retry
 
 # Characters a filesystem will not accept, plus the control range.
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -155,6 +156,7 @@ def write_atomically(target: Path, text: str) -> None:
 
 
 @plog.handles_ctrl_c("yt2drive export")
+@stops_on_outage("yt2drive export")
 def main() -> int:
     ap = args_mod.command_parser("Copy transcripts from Drive to a local folder.", __doc__)
     ap.add_argument("--manifest", type=manifest_name, required=True, help="e.g. playlist.json")

@@ -251,6 +251,17 @@ class Sync(SyncFixture):
         self.assertEqual(self.drive.creates, 0)
         self.assertIn("review the folder", self.row()["note"])
 
+    def test_several_files_found_during_an_upload_are_a_per_video_failure(self):
+        # The create fails and the recheck finds two files for the video:
+        # the note must read as "several files", as the next run's does.
+        self.drive.fail_create = 1
+        twins = [{"id": "x1"}, {"id": "x2"}]
+        with patch.object(drive_mod, "find_uploaded", return_value=twins):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+        note = self.row()["note"]
+        self.assertIn("review the folder", note)
+        self.assertEqual(run.failure_category(note), run.DUPLICATES)
+
     def test_text_and_markdown_still_upload_once(self):
         for f in ("txt", "md"):
             with self.subTest(f):
@@ -841,10 +852,11 @@ class RepeatFailures(SyncFixture):
         return run.sync(self.args, self.cfg("txt"), False)
 
     def test_a_new_video_behind_repeat_failures_is_processed(self):
-        # The first run fails all six, as a systemic problem would: the
-        # breaker stops it after five.
+        # The first run fails all six: the breaker stops it after five,
+        # each about its own video, so it exits 4, not 2.
         first = self.run_once()
-        self.assertEqual((first.exit_code, len(first.failed)), (run.EXIT_STOPPED, 5))
+        self.assertEqual((first.exit_code, len(first.failed)), (run.EXIT_PARTIAL, 5))
+        self.assertTrue(first.per_video_stop)
         self.videos.append(fetch.Video(A, "New upload"))
         self.fetched.clear()
         second = self.run_once()
@@ -859,7 +871,9 @@ class RepeatFailures(SyncFixture):
     def test_a_different_failure_still_counts(self):
         self.run_once()
         self.failing = lambda: fetch.FetchFailed("ERROR: Unable to download webpage")
-        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+        result = self.run_once()
+        self.assertEqual((len(result.failed), result.reached), (5, 5))
+        self.assertTrue(result.stopped_early)
 
     def test_throttling_now_still_trips_the_breaker_on_retries(self):
         self.failing = lambda: fetch.RateLimited("HTTP Error 429")
@@ -874,7 +888,8 @@ class RepeatFailures(SyncFixture):
         self.STUCK = self.STUCK + fresh
         self.fetched.clear()
         result = self.run_once()
-        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(result.exit_code, run.EXIT_PARTIAL)
+        self.assertTrue(result.stopped_early)
         self.assertEqual(self.fetched, [self.STUCK[5], *fresh[:4]])
 
     def renamed_with_stuck_videos(self):
@@ -897,7 +912,7 @@ class RepeatFailures(SyncFixture):
     def test_renames_still_run_when_only_per_video_failures_stopped_the_run(self):
         self.renamed_with_stuck_videos()
         result = self.run_once()  # five new premieres trip the breaker
-        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertEqual(result.exit_code, run.EXIT_PARTIAL)
         self.assertTrue(result.per_video_stop)
         self.assertEqual(result.renamed, [("Interview", "Interview, renamed")])
         self.assertEqual(self.row(A)["title"], "Interview, renamed")
@@ -911,7 +926,7 @@ class RepeatFailures(SyncFixture):
         self.failing = lambda: fetch.FetchFailed(
             f"ERROR: [youtube] xyz: Premieres in {next(days)} days"
         )
-        self.assertEqual(self.run_once().exit_code, run.EXIT_STOPPED)
+        self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
         self.videos.append(fetch.Video(A, "New upload"))
         self.assertEqual(self.run_once().exit_code, run.EXIT_PARTIAL)
         self.assertEqual(self.row(A)["status"], mf.COMPLETED)

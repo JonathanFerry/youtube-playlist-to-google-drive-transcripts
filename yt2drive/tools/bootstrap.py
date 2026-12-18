@@ -27,8 +27,9 @@ Exit status:
   0    done (with --apply, the manifest was written)
   1    could not start: a bad command line, config, sign-in, or a manifest
        that cannot be read or belongs to another folder
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, or a token refresh that failed
+       on the network; one line, try again later
   3    another run holds this folder or this manifest
   5    the manifest could not be saved; nothing in Drive was changed
   130  interrupted (Ctrl-C)
@@ -58,7 +59,7 @@ from yt2drive.pipeline.manifest import (
     manifest_name,
     manifest_path,
 )
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import stops_on_outage, with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 URL_PREFIX = "https://www.youtube.com/watch?v="
@@ -127,6 +128,7 @@ def norm_title(text: str) -> str:
 
 
 @plog.handles_ctrl_c("yt2drive bootstrap")
+@stops_on_outage("yt2drive bootstrap")
 def main() -> int:
     ap = args_mod.command_parser("Record the transcripts already in a Drive folder.", __doc__)
     ap.add_argument("--apply", action="store_true", help="write the manifest")

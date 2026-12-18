@@ -28,8 +28,10 @@ Exit status:
   0    done
   1    could not start: a bad command line or config, no job by that name,
        a job for another account, or the token belongs to another account
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, a full Drive (it stops at the
+       first file), or a token refresh that failed on the network; one
+       line, try again later
   3    another run holds a job's folder
   4    finished, but some files or jobs need attention (listed at the end,
        for example a job whose manifest is missing or unreadable)
@@ -52,7 +54,7 @@ from yt2drive.pipeline.exits import EXIT_LOCKED, EXIT_OK, EXIT_PARTIAL, EXIT_STA
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
 from yt2drive.pipeline.manifest import ManifestError, read_data
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 from yt2drive.queue import read_jobs
 
 MD_MIME = FORMATS["md"][1]
@@ -157,6 +159,10 @@ def run_job(drive, job: dict, apply: bool, limit: int) -> dict:
     for i, f in enumerate(files, 1):
         try:
             outcome, detail = convert_one(drive, f, by_file, apply)
+        except QuotaExhausted:
+            # A full Drive, or a rate limit that outlasted the retries,
+            # refuses every write after this one: stop here (exit 2).
+            raise
         except Exception as exc:
             outcome, detail = "error", str(exc)[:160]
         counts[outcome] += 1
@@ -182,6 +188,7 @@ def load_jobs() -> list[dict]:
 
 
 @plog.handles_ctrl_c("yt2drive convert-to-markdown")
+@stops_on_outage("yt2drive convert-to-markdown")
 def main() -> int:
     ap = args_mod.command_parser("Convert tracked .txt transcripts to Markdown in place.", __doc__)
     ap.add_argument("--apply", action="store_true", help="overwrite files (default: dry run)")

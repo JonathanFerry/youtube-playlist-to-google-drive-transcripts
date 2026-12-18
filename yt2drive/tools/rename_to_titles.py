@@ -20,8 +20,9 @@ Exit status:
   0    done
   1    could not start: a bad command line, the token belongs to another
        account, or the folder is read-only
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, or a token refresh that failed
+       on the network; one line, try again later
   3    another run holds the folder
   4    finished, but a file could not be renamed; run again to retry
   130  interrupted (Ctrl-C)
@@ -40,7 +41,7 @@ from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import stops_on_outage, with_retry
 
 
 def wanted_name(header: str, current: str, mime: str = "") -> str | None:
@@ -111,6 +112,7 @@ def rename(drive, file_id: str, name: str) -> None:
 
 
 @plog.handles_ctrl_c("yt2drive rename-to-titles")
+@stops_on_outage("yt2drive rename-to-titles")
 def main() -> int:
     ap = args_mod.command_parser("Rename files to the titles in their headers.", __doc__)
     ap.add_argument("--folder-id", required=True, help="the Drive folder")

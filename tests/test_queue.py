@@ -13,6 +13,7 @@ from tests.support import (
     BASE_CFG,
     MOCK_CFG,
     PLAYLIST,
+    VTT,
     Base,
     MockedServices,
 )
@@ -217,7 +218,9 @@ class Queue(Base):
                 summary = self.out.getvalue().split("QUEUE SUMMARY")[-1]
                 self.assertIn(f"One               0 entries   FAILED (exit {code}): ", summary)
                 self.assertIn(queue_mod.outcome(code), summary)
-                self.assertIn("Two               0 entries   finished with failures", summary)
+                self.assertIn(
+                    "Two               0 entries   some videos failed; retried next run", summary
+                )
                 self.assertIn("Three             0 entries   ok", summary)
                 self.assertIn("failed: One\n", summary)
                 self.assertNotIn("not started", summary)
@@ -235,6 +238,60 @@ class Queue(Base):
                 self.assertIn("not started: Three", summary)
                 self.assertIn("queue stopped: Two exited", summary)
                 self.assertIn("QUEUE STOPPED at job 2/3", self.out.getvalue())
+
+    def test_per_video_failures_in_one_job_do_not_stop_the_queue(self):
+        # Each job runs the real sync against the in-memory Drive. Job One
+        # has five new premieres, which trip the breaker; nothing says
+        # YouTube or Drive is failing, so its sync exits 4 and job Two runs.
+        self.drive.folders.update({"FOLDER0001": "One", "FOLDER0002": "Two"})
+        premieres = [f"p{n:010d}" for n in range(5)]
+        lists = {
+            PLAYLIST + "1": [run.fetch.Video("a1234567890", "Talk")]
+            + [run.fetch.Video(v, "Upcoming") for v in premieres],
+            PLAYLIST + "2": [run.fetch.Video("b1234567890", "Two's new video")],
+        }
+
+        def captions(video_id, cookies):
+            if video_id in premieres:
+                raise run.fetch.FetchFailed(f"ERROR: [youtube] {video_id}: Premieres in 3 days")
+            return VTT
+
+        codes = []
+
+        def child(cmd, *a, **kw):
+            args = run.parse_args(cmd[4:])
+            cfg = run.config_mod.Config(
+                args.playlist_url, "", args.folder_id, "txt", "home", False, True, 60
+            )
+            result = run.sync(args, cfg, False)
+            codes.append(result.exit_code)
+            return FakeProc(result.exit_code)
+
+        self.jobs.write_text(
+            (
+                '[[job]]\nname = "One"\nfolder_id = "FOLDER0001"\nplaylist_url = "{P}1"\n'
+                '[[job]]\nname = "Two"\nfolder_id = "FOLDER0002"\nplaylist_url = "{P}2"\n'
+            ).replace("{P}", PLAYLIST),
+            encoding="utf-8",
+        )
+        with (
+            patch.object(run, "drive_service", return_value=self.drive),
+            patch.object(run, "docs_service", return_value=self.docs),
+            patch.object(run.fetch, "playlist", side_effect=lambda url, c: list(lists[url])),
+            patch.object(run.fetch, "captions", side_effect=captions),
+            patch.object(queue_mod.subprocess, "Popen", side_effect=child),
+        ):
+            rc = self.cli(queue_mod, "--apply")
+        self.assertEqual(codes, [run.EXIT_PARTIAL, run.EXIT_OK])
+        self.assertEqual(rc, queue_mod.EXIT_PARTIAL)
+        self.assertIn("b1234567890", (self.root / "two.json").read_text())
+        out = self.out.getvalue()
+        self.assertIn("RUN STOPPED AFTER REPEATED PER-VIDEO FAILURES", out)
+        self.assertNotIn("QUEUE STOPPED", out)
+        summary = out.split("QUEUE SUMMARY")[-1]
+        self.assertIn("One               6 entries   some videos failed; retried next run", summary)
+        self.assertIn("Two               1 entries   ok", summary)
+        self.assertNotIn("throttling", summary)
 
     def test_ctrl_c_stops_the_queue_with_a_summary(self):
         self.jobs.write_text(THREE_JOBS.replace("{P}", PLAYLIST), encoding="utf-8")

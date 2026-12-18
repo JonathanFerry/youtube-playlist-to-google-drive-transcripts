@@ -14,6 +14,7 @@ How a sync run works and why it is built the way it is. The
 - [Caption cleaning](#caption-cleaning)
 - [Output format](#output-format)
 - [Testing](#testing)
+- [Known limitations](#known-limitations)
 
 ## Package layout
 
@@ -167,7 +168,13 @@ the header and the name together, so the two never disagree.
   the messages that mean the playlist itself cannot be used (exit 6),
   since "503 Service Unavailable" would otherwise read as an unavailable
   playlist.
-- **A circuit breaker** stops the run (exit 2); see below.
+- **The tools** (`bootstrap`, `dedupe`, `export`, `rename-to-titles`,
+  `normalize-typography`, `convert-to-markdown`) use the same retries.
+  A temporary failure that outlasts them ends the tool with one line and
+  exit 2, as in `sync`; any other error is raised as before.
+  `convert-to-markdown` stops at the first write a full Drive refuses.
+- **A circuit breaker** stops the run (exit 2, or 4 when only per-video
+  failures tripped it); see below.
 
 ## The circuit breaker
 
@@ -204,8 +211,10 @@ The rules:
 3. A full Drive or a quota that outlasts the retries stops the run at
    once (exit 2), whatever the breaker's count.
 4. When only per-video failures tripped the breaker (every failure since
-   the last success, or in the run for the 50 ceiling), the run still
-   exits 2 but goes on to mirror renames. A systemic stop skips them.
+   the last success, or in the run for the 50 ceiling), the run exits 4,
+   as any run with failed videos does, so a queue goes on to its next
+   job, and it still mirrors renames. A systemic stop exits 2 and skips
+   them.
 5. The work order is unchanged: videos never tried come first, then
    failed ones, then ones known to have no captions or to be
    unavailable. Videos that fail on every run are therefore never in
@@ -312,3 +321,24 @@ reply was lost", which is how the retry and recovery paths are
 exercised. `examples/demo.py` runs the real
 `sync` against the same fakes, and a test checks that its output still
 matches the README.
+
+## Known limitations
+
+Both come from reading a failure's category back from its note text;
+neither loses or duplicates a transcript.
+
+- **An outdated `yt-dlp` looks per-video.** A yt-dlp error that is not
+  throttling, the network or a premiere is put in the per-video "yt-dlp
+  error" category, and that includes the usual sign of an outdated
+  yt-dlp ("Failed to extract any player response") or an unreadable
+  browser cookie store. Such a run stops on the breaker with exit 4,
+  not 2, so a queue goes on to its other jobs, and once the same videos
+  have failed the same way they are not counted, so later runs try every
+  one of them. If every run ends with "yt-dlp error about this video",
+  update yt-dlp (`yt2drive check-auth` shows the one in use).
+- **A Doc that can never be styled counts as systemic.** A styling
+  failure (`format_pending`) is put in the "Drive or other" category and
+  always counts, even when it is the same document failing again. Five
+  Docs that the Docs API refuses to style on every run stop every run
+  (exit 2) before the rename step. The run's summary lists them as
+  still needing formatting; check or remove those Docs to clear it.
