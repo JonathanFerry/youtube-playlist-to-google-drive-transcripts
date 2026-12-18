@@ -41,7 +41,7 @@ from yt2drive.pipeline.auth import drive_service
 from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 
 def wanted_name(header: str, current: str, mime: str = "") -> str | None:
@@ -166,6 +166,8 @@ def _rename_all(args) -> int:
             print(f"  ...read {i}/{len(files)}", flush=True)
         try:
             head = read_header(drive, f["id"], f.get("mimeType", ""))
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             unreadable.append((f["name"], str(exc)[:60]))
             continue
@@ -214,6 +216,8 @@ def _rename_all(args) -> int:
             done += 1
             if done % 100 == 0:
                 print(f"  renamed {done}/{len(changes)}", flush=True)
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             failed.append((old, str(exc)[:70]))
         time.sleep(delay)

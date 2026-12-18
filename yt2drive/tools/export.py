@@ -53,7 +53,7 @@ from yt2drive.pipeline.drive import MD_MIMES, read_text
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 # Characters a filesystem will not accept, plus the control range.
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -228,6 +228,8 @@ def main() -> int:
                 )
             write_atomically(target, text)
             written += 1
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             # One unexportable document must not end the export; it is
             # listed in the summary.

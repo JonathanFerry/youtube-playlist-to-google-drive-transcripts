@@ -635,12 +635,19 @@ class DriveOutage(Base):
 
     def setUp(self):
         super().setUp()
-        tools = (bootstrap, convert_to_markdown, dedupe, normalize_typography, rename_to_titles)
+        tools = (
+            bootstrap,
+            convert_to_markdown,
+            dedupe,
+            export,
+            normalize_typography,
+            rename_to_titles,
+        )
         for mod in tools:
             self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
-        for mod in (convert_to_markdown, dedupe):
+        for mod in (convert_to_markdown, dedupe, export):
             self.enterContext(patch.object(mod, "STATE_DIR", self.root))
         self.enterContext(patch.object(convert_to_markdown, "CONFIG_DIR", self.root))
         cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
@@ -672,6 +679,42 @@ class DriveOutage(Base):
                     self.assertEqual(len(err.strip().splitlines()), 1, err)
                     self.assertIn("run again later", err)
                     self.assertNotIn("Traceback", err)
+        self.assertEqual(self.drive.trashed, [])
+
+    def test_exhausted_quota_inside_a_tools_loop_stops_it_at_once(self):
+        # Each tool's per-file loop lists a failed file and goes on, but
+        # exhausted quota or a full Drive would refuse every file after
+        # it: the tool stops at the first, exit 2 in one line.
+        for n, vid in enumerate((B, C, "d1234567890")):
+            self.drive.add(f"Wrong {n}.txt", txt(f"Talk {n}", vid))
+            self.drive.add("Interview.txt", txt("Interview", A))  # untracked copies
+            self.drive.add(f"Doc {n}", txt(f"Doc {n}", vid), DOC_MIME)
+        rows = [(v, self.drive.add(f"{v}.txt", txt("T", v))) for v in (B, C, "d1234567890")]
+        self.manifest(rows, name="e.json")
+        dedupe_args = ["--manifest", "m.json", "--folder-id", "F", "--apply"]
+        loops = (
+            (rename_to_titles, "read_header", ["--folder-id", "F", "--apply"]),
+            (rename_to_titles, "rename", ["--folder-id", "F", "--apply"]),
+            (dedupe, "read_text", dedupe_args),
+            (dedupe, "still_safe", dedupe_args),
+            (normalize_typography, "audit", ["--apply"]),
+            (export, "export_one", ["--manifest", "e.json", "--out", self.root / "o", "--apply"]),
+            (bootstrap, "read_header", ["--apply"]),
+        )
+        for exhausted in (
+            resilience.QuotaExhausted("rate limited after 5 attempts"),
+            resilience.QuotaExhausted(resilience.STORAGE_FULL),
+        ):
+            for mod, name, args in loops:
+                with (
+                    self.subTest(mod.__name__, loop=name, why=str(exhausted)[:12]),
+                    patch.object(mod, name, side_effect=exhausted) as call,
+                    patch("sys.stderr", new_callable=io.StringIO) as err,
+                ):
+                    rc = self.cli(mod, *args)
+                    self.assertEqual((rc, call.call_count), (2, 1))
+                    self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+                    self.assertTrue(err.getvalue().strip().endswith(f": stopped: {exhausted}"))
         self.assertEqual(self.drive.trashed, [])
 
     def test_a_permanent_error_is_raised_as_before(self):

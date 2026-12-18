@@ -59,7 +59,7 @@ from yt2drive.pipeline.manifest import (
     manifest_name,
     manifest_path,
 )
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})")
 URL_PREFIX = "https://www.youtube.com/watch?v="
@@ -190,6 +190,8 @@ def _bootstrap(args, cfg, folder_id) -> int:
             print(f"  ...{i}/{len(files)}")
         try:
             text = read_header(drive, f["id"], f.get("mimeType", ""), max_chars=0)
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             unparsed.append((f["name"], f"read error: {exc}"))
             continue

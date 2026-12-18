@@ -172,7 +172,10 @@ the header and the name together, so the two never disagree.
   `normalize-typography`, `convert-to-markdown`) use the same retries.
   A temporary failure that outlasts them ends the tool with one line and
   exit 2, as in `sync`; any other error is raised as before.
-  `convert-to-markdown` stops at the first write a full Drive refuses.
+  Exhausted quota or a rate limit stops a tool at the first file that
+  meets it, even inside the loop that otherwise lists a failed file and
+  goes on, and `convert-to-markdown` stops at the first write a full
+  Drive refuses.
 - **A circuit breaker** stops the run (exit 2, or 4 when only per-video
   failures tripped it); see below.
 

@@ -43,7 +43,7 @@ from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 
 def _effective(own: dict, named: dict, kind: str, style_type: str) -> dict:
@@ -183,6 +183,8 @@ def _normalize(args, folder_id) -> int:
             if args.apply:
                 drive_mod.apply_typography(docs_api, f["id"])
             changed += 1
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             failed.append((f["name"], str(exc)[:90]))
 
