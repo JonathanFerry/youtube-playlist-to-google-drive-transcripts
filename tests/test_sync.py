@@ -251,6 +251,17 @@ class Sync(SyncFixture):
         self.assertEqual(self.drive.creates, 0)
         self.assertIn("review the folder", self.row()["note"])
 
+    def test_several_files_found_during_an_upload_are_a_per_video_failure(self):
+        # The create fails and the recheck finds two files for the video:
+        # the note must read as "several files", as the next run's does.
+        self.drive.fail_create = 1
+        twins = [{"id": "x1"}, {"id": "x2"}]
+        with patch.object(drive_mod, "find_uploaded", return_value=twins):
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 4)
+        note = self.row()["note"]
+        self.assertIn("review the folder", note)
+        self.assertEqual(run.failure_category(note), run.DUPLICATES)
+
     def test_text_and_markdown_still_upload_once(self):
         for f in ("txt", "md"):
             with self.subTest(f):

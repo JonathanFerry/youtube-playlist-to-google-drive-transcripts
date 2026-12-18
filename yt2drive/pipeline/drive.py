@@ -169,7 +169,7 @@ def upload_document(
                     return found[0]["id"]
                 if len(found) > 1:
                     raise AmbiguousUpload(
-                        f"{len(found)} files already created for {video_id}; "
+                        f"{len(found)} files already created for this video ({video_id}); "
                         "review the folder before retrying"
                     ) from exc
                 if check < RECHECKS - 1:
