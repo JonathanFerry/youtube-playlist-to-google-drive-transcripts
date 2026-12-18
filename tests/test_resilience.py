@@ -375,13 +375,75 @@ def test_stops_on_outage_turns_only_temporary_failures_into_exit_2(capsys):
         err = capsys.readouterr().err
         assert err.startswith("yt2drive demo: stopped: ") and err.count("\n") == 1, err
     assert "storage is full" in err
-    # Not temporary: raised as before.
+    # Not temporary, and not about a folder or file: raised as before.
     for exc in (
-        FakeHttpError(403, "Insufficient permissions", "insufficientPermissions"),
-        FakeHttpError(404, "File not found"),
+        FakeHttpError(400, "Invalid query"),
+        FakeHttpError(401, "Invalid Credentials"),
         PermissionError(errno.EACCES, "denied"),
         ValueError("a bug"),
     ):
         with pytest.raises(type(exc)):
             tool(exc)()
     assert stops_on_outage("x")(lambda: 4)() == 4
+
+
+def test_stops_on_outage_names_a_missing_or_forbidden_folder_in_one_line(capsys):
+    import pytest
+
+    from tests.fakes import FakeHttpError
+    from yt2drive.pipeline.resilience import stops_on_outage
+
+    def tool(exc):
+        def main():
+            raise exc
+
+        return stops_on_outage("yt2drive demo")(main)
+
+    missing = FakeHttpError(404, "File not found: NOSUCHFOLDER99.", "notFound")
+    denied = FakeHttpError(
+        403,
+        "The user does not have sufficient permissions for this file.",
+        "insufficientFilePermissions",
+    )
+    denied.uri = (
+        "https://www.googleapis.com/drive/v3/files?q=%27FOLDERDENIED1%27+in+parents"
+        "+and+trashed+%3D+false&fields=files%28id%29"
+    )
+    assert tool(missing)() == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1, err
+    assert err.startswith("yt2drive demo: the Drive folder or file NOSUCHFOLDER99 was not found")
+    assert "check the ID" in err
+    assert tool(denied)() == 1
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1, err
+    assert err.startswith("yt2drive demo: no permission for the Drive folder or file FOLDERDENIED1")
+    assert "share it with the signed-in account" in err
+    # A 403 rate limit is still temporary (exit 2), and a full Drive is
+    # not a permission problem (with_retry turns it into QuotaExhausted).
+    limited = FakeHttpError(403, "Rate Limit Exceeded", "userRateLimitExceeded")
+    assert tool(limited)() == 2
+    assert "stopped:" in capsys.readouterr().err
+    full = FakeHttpError(403, "The Drive storage quota has been exceeded.", "storageQuotaExceeded")
+    with pytest.raises(FakeHttpError):
+        tool(full)()
+
+
+def test_target_id_reads_the_request_then_the_message():
+    from tests.fakes import FakeHttpError
+    from yt2drive.pipeline.resilience import target_id
+
+    def error(uri="", message="Not Found"):
+        exc = FakeHttpError(404, message)
+        exc.uri = uri or None
+        return exc
+
+    base = "https://www.googleapis.com/drive/v3/files"
+    assert target_id(error(f"{base}/1AbCdEfGhIjK?fields=name")) == "1AbCdEfGhIjK"
+    assert target_id(error(f"{base}/1AbCdEfGhIjK/export?mimeType=text%2Fplain")) == "1AbCdEfGhIjK"
+    assert target_id(error("https://docs.googleapis.com/v1/documents/DOCid_12345:batchUpdate")) == (
+        "DOCid_12345"
+    )
+    assert target_id(error(f"{base}?q=%27FOLDER0001%27+in+parents")) == "FOLDER0001"
+    assert target_id(error(message="File not found: 1XyZ-abc_987.")) == "1XyZ-abc_987"
+    assert target_id(error(f"{base}?pageSize=10")) == ""

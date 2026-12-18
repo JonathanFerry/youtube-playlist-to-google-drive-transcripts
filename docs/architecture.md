@@ -171,8 +171,13 @@ the header and the name together, so the two never disagree.
 - **The tools** (`bootstrap`, `dedupe`, `export`, `rename-to-titles`,
   `normalize-typography`, `convert-to-markdown`) use the same retries.
   A temporary failure that outlasts them ends the tool with one line and
-  exit 2, as in `sync`; any other error is raised as before.
-  `convert-to-markdown` stops at the first write a full Drive refuses.
+  exit 2, as in `sync`. A folder or file that was not found (404) or
+  that the account has no permission for (403) ends it with one line
+  naming the ID, and exit 1; any other error is raised as before.
+  Exhausted quota or a rate limit stops a tool at the first file that
+  meets it, even inside the loop that otherwise lists a failed file and
+  goes on, and `convert-to-markdown` stops at the first write a full
+  Drive refuses.
 - **A circuit breaker** stops the run (exit 2, or 4 when only per-video
   failures tripped it); see below.
 

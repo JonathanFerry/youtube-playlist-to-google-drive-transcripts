@@ -920,6 +920,22 @@ class RepeatFailures(SyncFixture):
             self.drive.store[self.row(A)["drive_file_id"]]["name"], "Interview, renamed.txt"
         )
 
+    def test_quota_during_renames_after_a_per_video_stop_exits_2(self):
+        # The renames that follow a per-video stop meet exhausted quota:
+        # that is systemic, so the run exits 2 under the usual banner.
+        self.renamed_with_stuck_videos()
+        quota = run.QuotaExhausted("rate limited after 5 attempts")
+        with patch.object(run.drive_mod, "rename", side_effect=quota) as rename:
+            result = self.run_once()
+        rename.assert_called_once()
+        self.assertEqual(result.exit_code, run.EXIT_STOPPED)
+        self.assertFalse(result.per_video_stop)
+        self.assertEqual(result.stopped_early, "rate limited after 5 attempts")
+        out = self.out.getvalue()
+        self.assertIn("RUN STOPPED EARLY", out)
+        self.assertNotIn("PER-VIDEO", out)
+        self.assertEqual(self.row(A)["title"], "Interview")
+
     def test_a_premiere_countdown_is_the_same_failure_on_every_run(self):
         # yt-dlp's message changes between runs; the category does not.
         days = iter(range(99, 0, -1))

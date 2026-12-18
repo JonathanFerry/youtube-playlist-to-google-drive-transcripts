@@ -12,17 +12,19 @@ from __future__ import annotations
 import functools
 import json
 import random
+import re
 import ssl
 import sys
 import time
 from collections.abc import Callable
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httplib2
 from google.auth.exceptions import GoogleAuthError, TransportError
 from googleapiclient.errors import HttpError
 
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.exits import EXIT_STOPPED
+from yt2drive.pipeline.exits import EXIT_START, EXIT_STOPPED
 
 log = plog.get("resilience")
 
@@ -113,6 +115,53 @@ def is_storage_full(exc: Exception) -> bool:
 def is_not_found(exc: Exception) -> bool:
     """A 404: the file or folder does not exist, or this account cannot see it."""
     return _status_of(exc) == 404
+
+
+# A Drive or Docs ID in a request: files/<id>, documents/<id>:batchUpdate,
+# or '<id>' in parents in a listing's query. Drive's own messages name it
+# too ("File not found: <id>.").
+_ID = r"[A-Za-z0-9_-]{10,}"
+_ID_IN_PATH = re.compile(rf"/(?:files|documents)/({_ID})")
+_ID_IN_QUERY = re.compile(rf"'({_ID})' in parents")
+_ID_IN_MESSAGE = re.compile(rf"\b(?:file|folder)(?: not found)?:? ({_ID})", re.IGNORECASE)
+
+
+def target_id(exc: HttpError) -> str:
+    """The ID of the folder or file a failed request was about, or ""."""
+    uri = getattr(exc, "uri", None) or ""
+    parts = urlsplit(uri)
+    found = _ID_IN_PATH.search(unquote(parts.path))
+    if not found:
+        query = " ".join(parse_qs(parts.query).get("q", []))
+        found = _ID_IN_QUERY.search(query)
+    if not found:
+        found = _ID_IN_MESSAGE.search(str(getattr(exc, "reason", "") or ""))
+    return found.group(1) if found else ""
+
+
+def not_usable(exc: BaseException) -> str:
+    """Why a folder or file cannot be used, for a 404 or a missing permission; else "".
+
+    A 403 for a rate limit or a full Drive is not this: those are temporary.
+    """
+    if not isinstance(exc, HttpError) or is_temporary(exc) or is_storage_full(exc):
+        return ""
+    status = _status_of(exc)
+    if status not in (403, 404):
+        return ""
+    found = target_id(exc)
+    what = f"the Drive folder or file {found}" if found else "a Drive folder or file"
+    said = " ".join(str(getattr(exc, "reason", "") or "").split())[:100]
+    said = f": {said}" if said else ""
+    if status == 404:
+        return (
+            f"{what} was not found (HTTP 404{said}); check the ID, and that it "
+            "is shared with the signed-in account"
+        )
+    return (
+        f"no permission for {what} (HTTP 403{said}); share it with the "
+        "signed-in account, or set auth.account to a profile that has access"
+    )
 
 
 def is_network_error(exc: BaseException) -> bool:
@@ -233,9 +282,10 @@ def stops_on_outage(command: str) -> Callable[[Callable[[], int]], Callable[[], 
 
     A Drive outage, a dropped network, a rate limit or quota that outlasts
     the retries, or a full Drive, once with_retry has given up on it: the
-    same "try again later" (exit 2) that sync gives, not a traceback. Any
-    other error, such as a rejected sign-in or a missing permission, is
-    raised as before.
+    same "try again later" (exit 2) that sync gives, not a traceback. A
+    folder or file that was not found (404) or that the account has no
+    permission for (403) is a set-up problem: one line naming its ID, exit
+    1. Any other error, such as a rejected sign-in, is raised as before.
     """
 
     def decorate(main: Callable[[], int]) -> Callable[[], int]:
@@ -244,6 +294,10 @@ def stops_on_outage(command: str) -> Callable[[Callable[[], int]], Callable[[], 
             try:
                 return main()
             except API_ERRORS as exc:
+                unusable = not_usable(exc)
+                if unusable:
+                    print(f"{command}: {unusable}", file=sys.stderr)
+                    return EXIT_START
                 if not is_temporary(exc):
                     raise
                 if isinstance(exc, QuotaExhausted):

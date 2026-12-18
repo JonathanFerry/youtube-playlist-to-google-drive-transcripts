@@ -18,8 +18,9 @@ folder are counted and left alone.
 
 Exit status:
   0    done
-  1    could not start: a bad command line or config, or the token belongs
-       to another account
+  1    could not start: a bad command line or config, the token belongs
+       to another account, or the folder was not found or this account
+       has no permission for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later
@@ -43,7 +44,7 @@ from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 
 def _effective(own: dict, named: dict, kind: str, style_type: str) -> dict:
@@ -183,6 +184,8 @@ def _normalize(args, folder_id) -> int:
             if args.apply:
                 drive_mod.apply_typography(docs_api, f["id"])
             changed += 1
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             failed.append((f["name"], str(exc)[:90]))
 

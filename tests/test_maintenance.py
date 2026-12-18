@@ -631,16 +631,24 @@ def test_export_avoids_names_windows_reserves():
 
 class DriveOutage(Base):
     """A Drive outage or a dropped network is "try again later" (exit 2) in
-    every Drive tool, in one line, as in sync; other errors are unchanged."""
+    every Drive tool, in one line, as in sync; a missing or forbidden folder
+    is one line and exit 1; other errors are unchanged."""
 
     def setUp(self):
         super().setUp()
-        tools = (bootstrap, convert_to_markdown, dedupe, normalize_typography, rename_to_titles)
+        tools = (
+            bootstrap,
+            convert_to_markdown,
+            dedupe,
+            export,
+            normalize_typography,
+            rename_to_titles,
+        )
         for mod in tools:
             self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
             if hasattr(mod, "docs_service"):
                 self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
-        for mod in (convert_to_markdown, dedupe):
+        for mod in (convert_to_markdown, dedupe, export):
             self.enterContext(patch.object(mod, "STATE_DIR", self.root))
         self.enterContext(patch.object(convert_to_markdown, "CONFIG_DIR", self.root))
         cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
@@ -674,11 +682,65 @@ class DriveOutage(Base):
                     self.assertNotIn("Traceback", err)
         self.assertEqual(self.drive.trashed, [])
 
-    def test_a_permanent_error_is_raised_as_before(self):
-        denied = FakeHttpError(403, "Insufficient permissions", "insufficientPermissions")
+    def test_exhausted_quota_inside_a_tools_loop_stops_it_at_once(self):
+        # Each tool's per-file loop lists a failed file and goes on, but
+        # exhausted quota or a full Drive would refuse every file after
+        # it: the tool stops at the first, exit 2 in one line.
+        for n, vid in enumerate((B, C, "d1234567890")):
+            self.drive.add(f"Wrong {n}.txt", txt(f"Talk {n}", vid))
+            self.drive.add("Interview.txt", txt("Interview", A))  # untracked copies
+            self.drive.add(f"Doc {n}", txt(f"Doc {n}", vid), DOC_MIME)
+        rows = [(v, self.drive.add(f"{v}.txt", txt("T", v))) for v in (B, C, "d1234567890")]
+        self.manifest(rows, name="e.json")
+        dedupe_args = ["--manifest", "m.json", "--folder-id", "F", "--apply"]
+        loops = (
+            (rename_to_titles, "read_header", ["--folder-id", "F", "--apply"]),
+            (rename_to_titles, "rename", ["--folder-id", "F", "--apply"]),
+            (dedupe, "read_text", dedupe_args),
+            (dedupe, "still_safe", dedupe_args),
+            (normalize_typography, "audit", ["--apply"]),
+            (export, "export_one", ["--manifest", "e.json", "--out", self.root / "o", "--apply"]),
+            (bootstrap, "read_header", ["--apply"]),
+        )
+        for exhausted in (
+            resilience.QuotaExhausted("rate limited after 5 attempts"),
+            resilience.QuotaExhausted(resilience.STORAGE_FULL),
+        ):
+            for mod, name, args in loops:
+                with (
+                    self.subTest(mod.__name__, loop=name, why=str(exhausted)[:12]),
+                    patch.object(mod, name, side_effect=exhausted) as call,
+                    patch("sys.stderr", new_callable=io.StringIO) as err,
+                ):
+                    rc = self.cli(mod, *args)
+                    self.assertEqual((rc, call.call_count), (2, 1))
+                    self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+                    self.assertTrue(err.getvalue().strip().endswith(f": stopped: {exhausted}"))
+        self.assertEqual(self.drive.trashed, [])
+
+    def test_a_missing_or_forbidden_folder_exits_1_in_one_line(self):
+        # A mistyped folder ID (404) or one this account may not use (403)
+        # is a set-up problem: one line that names it, exit 1.
+        missing = FakeHttpError(404, "File not found: NOSUCHFOLDER99.", "notFound")
+        denied = FakeHttpError(
+            403, "Insufficient permissions for file NOSUCHFOLDER99", "insufficientPermissions"
+        )
+        says_missing = "the Drive folder or file NOSUCHFOLDER99 was not found (HTTP 404"
+        says_denied = "no permission for the Drive folder or file NOSUCHFOLDER99 (HTTP 403"
+        for fault, says in ((missing, says_missing), (denied, says_denied)):
+            for mod, args in self.commands:
+                with self.subTest(mod.__name__, status=fault.status):
+                    rc, err = self.run_with(mod, args, fault)
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(len(err.strip().splitlines()), 1, err)
+                    self.assertIn(says, err)
+                    self.assertNotIn("Traceback", err)
+
+    def test_any_other_permanent_error_is_raised_as_before(self):
+        bad = FakeHttpError(400, "Invalid Value", "invalid")
         for mod, args in self.commands:
             with self.subTest(mod.__name__), self.assertRaises(FakeHttpError):
-                self.run_with(mod, args, denied)
+                self.run_with(mod, args, bad)
 
     def test_every_drive_tool_is_covered(self):
         from yt2drive import cli

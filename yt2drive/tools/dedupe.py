@@ -31,8 +31,9 @@ config.toml for the configured profile).
 Exit status:
   0    done, or nothing to do
   1    could not start: a bad command line or config, the manifest is
-       missing, unreadable or belongs to another folder, or the token
-       belongs to another account
+       missing, unreadable or belongs to another folder, the token
+       belongs to another account, or the folder was not found or this
+       account has no permission for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later
@@ -57,7 +58,7 @@ from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.pipeline.resilience import stops_on_outage, with_retry
+from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
 
 
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
@@ -110,6 +111,8 @@ def plan(drive, docs: list[dict], tracked: dict[str, str]):
                 texts[doc["id"]] = fmt.split_document(
                     read_text(drive, doc["id"], doc.get("mimeType", ""))
                 )
+            except QuotaExhausted:
+                raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
             except Exception as exc:
                 print(f"  could not read {doc['name'][:50]}: {str(exc)[:70]}")
                 texts[doc["id"]] = None
@@ -257,6 +260,8 @@ def _dedupe(args, tracked) -> int:
             done += 1
             if done % 100 == 0:
                 print(f"  trashed {done}/{len(to_trash)}", flush=True)
+        except QuotaExhausted:
+            raise  # exhausted quota or a full Drive: stop, exit 2 (stops_on_outage)
         except Exception as exc:
             failed += 1
             print(f"  FAILED {doc['name'][:40]}: {str(exc)[:70]}")

@@ -3,6 +3,51 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-18
+
+Small fixes to the exit-code contract that 1.3.1 set out: 2 means "try
+again later", 4 means some items failed and are retried, and 1 means
+the setup needs fixing. Where the code disagreed with its own `--help`,
+the code now follows the help.
+
+### Exit codes
+What a script reading the exit status sees differently from 1.3.1.
+
+`yt2drive sync`: **2 instead of 4** when a run stopped by per-video
+failures then meets exhausted quota while mirroring renames. Quota is
+systemic, so the run ends "RUN STOPPED EARLY", as any quota stop does,
+not under the per-video banner. In a queue, this stops the queue.
+
+`yt2drive rename-to-titles`, `dedupe`, `normalize-typography`, `export`,
+`bootstrap`: **2** when quota or a rate limit runs out (or Drive is full)
+partway through the files, at the first file that meets it, with one
+line. Before, each file was tried in turn and listed as failed: exit 4,
+or 0 where the failure was in reading files (`bootstrap`, and the reads
+in `rename-to-titles` and `dedupe`).
+
+`yt2drive status`, `watchdog`: **1** for `--interval` below 1 (a usage
+error). `watchdog --interval -5` gave a traceback (also exit 1);
+`watchdog --interval 0` and `status --watch --interval 0` ran with no
+pause, and `status --interval 0` showed the snapshot (exit 0).
+
+Unchanged codes, clearer output: a Drive folder or file that was not
+found (404) or that the account has no permission for (403) still exits
+1 from the tools, now with one line naming its ID instead of a
+traceback.
+
+### Fixed
+- **A quota stop during renames is reported as one.** Renames still run
+  after a per-video stop; if they meet exhausted quota, the run now
+  says so and exits 2.
+- **The Drive tools stop at the first exhausted quota**, as their
+  `--help` and `docs/usage.md` say, instead of retrying every remaining
+  file against it. Each per-file loop lets it through to the shared
+  guard (`resilience.stops_on_outage`).
+- **A mistyped folder ID or a missing permission is one line** in every
+  tool that uses that guard, naming the folder or file ID and the likely
+  cause. Sign-in errors are handled as before.
+- **`--interval` must be 1 or more** in `status` and `watchdog`.
+
 ## [1.3.1] - 2026-12-18
 
 Fixes where 1.3.0 broke its own exit-code contract: 2 means a systemic
@@ -607,6 +652,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.3.2]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.0...v1.2.1

@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
+from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import lock
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.exits import EXIT_INTERRUPTED, EXIT_OK
@@ -313,7 +314,12 @@ def snapshot() -> None:
 def main() -> int:
     ap = args_mod.command_parser("Show progress across runs.", __doc__)
     ap.add_argument("--watch", action="store_true", help="refresh until Ctrl-C")
-    ap.add_argument("--interval", type=int, default=60, help="seconds between refreshes (60)")
+    ap.add_argument(
+        "--interval",
+        type=config_mod.positive_int,
+        default=60,
+        help="seconds between refreshes, 1 or more (60)",
+    )
     args = ap.parse_args()
 
     if not args.watch:

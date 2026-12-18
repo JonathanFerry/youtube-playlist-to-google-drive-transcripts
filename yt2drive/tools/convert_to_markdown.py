@@ -27,7 +27,9 @@ account, as for sync.
 Exit status:
   0    done
   1    could not start: a bad command line or config, no job by that name,
-       a job for another account, or the token belongs to another account
+       a job for another account, the token belongs to another account,
+       or a job's folder was not found or this account has no permission
+       for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, a full Drive (it stops at the
        first file), or a token refresh that failed on the network; one

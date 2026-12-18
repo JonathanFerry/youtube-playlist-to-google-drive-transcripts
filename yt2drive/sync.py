@@ -804,8 +804,11 @@ def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult, dry
                 e.title = wanted
             except QuotaExhausted as exc:
                 # As in the upload loop: every further rename would only
-                # retry against the same exhausted quota.
+                # retry against the same exhausted quota. Renames also run
+                # after a per-video stop; quota is systemic, so this stop
+                # replaces that one and exits 2, as any quota stop does.
                 result.stopped_early = str(exc)
+                result.per_video_stop = False
                 log.warning(f"  STOPPING renames: {exc}")
                 return
             except Exception as exc:
