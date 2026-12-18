@@ -61,6 +61,17 @@ def non_negative_int(value: str) -> int:
     return n
 
 
+def positive_int(value: str) -> int:
+    """argparse type for a count that must be at least 1, such as an interval."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {value!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {n}")
+    return n
+
+
 def folder_id_problem(value: str) -> str:
     if FOLDER_ID.fullmatch(value):
         return ""

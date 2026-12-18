@@ -34,6 +34,10 @@ def test_unknown_command(capsys):
         ["sync", "--file-format", "docx"],
         ["queue", "--bogus"],
         ["queue", "--wait-for-pid", "x"],
+        ["watchdog", "--interval", "-5"],
+        ["watchdog", "--interval", "0"],
+        ["status", "--interval", "0"],
+        ["status", "--watch", "--interval", "-1"],
         *[[name, "--bogus"] for name in sorted(yt2drive.COMMANDS) if name not in ("sync", "queue")],
     ],
     ids=" ".join,
@@ -44,6 +48,17 @@ def test_a_bad_command_line_exits_1_with_the_usage(argv, capsys):
     err = capsys.readouterr().err
     assert err.startswith(f"usage: yt2drive {argv[0]} ")
     assert f"yt2drive {argv[0]}: error: " in err
+
+
+def test_an_interval_below_one_second_is_refused_before_anything_runs(capsys):
+    # time.sleep(-5) raised a ValueError traceback; 0 would spin.
+    for argv in (["watchdog", "--interval", "-5"], ["status", "--watch", "--interval", "0"]):
+        with patch("sys.argv", ["yt2drive"]), patch("time.sleep") as sleep:
+            assert yt2drive.main(argv) == 1
+        sleep.assert_not_called()
+        err = capsys.readouterr().err
+        assert "argument --interval: must be 1 or more" in err
+        assert "Traceback" not in err
 
 
 def test_a_bad_command_line_exits_1_from_the_modules_too():

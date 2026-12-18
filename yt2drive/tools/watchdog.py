@@ -107,7 +107,10 @@ def newest_manifest_age() -> float:
 def main() -> int:
     ap = args_mod.command_parser("Alert when a run breaks, stops or stalls.", __doc__)
     ap.add_argument(
-        "--interval", type=int, default=120, help="seconds between checks (default 120)"
+        "--interval",
+        type=config_mod.positive_int,
+        default=120,
+        help="seconds between checks, 1 or more (default 120)",
     )
     ap.add_argument(
         "--stall",
