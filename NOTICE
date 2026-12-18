@@ -3,6 +3,9 @@ Copyright 2026 Jonathan Ferry
 
 https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts
 
+Designed, directed and verified by Jonathan Ferry. Most of the code was written by
+Claude Code (Anthropic's Claude) as co-author.
+
 Licensed under the Apache License, Version 2.0 (see LICENSE). If you redistribute this
 work or a derivative of it, the Apache License requires you to include this NOTICE file
 (section 4(d)).
