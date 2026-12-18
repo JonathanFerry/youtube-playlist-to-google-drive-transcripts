@@ -208,11 +208,13 @@ class CircuitBreaker:
         if not per_video:
             self._streak_systemic = self._any_systemic = True
         if self.consecutive >= self.consecutive_limit:
-            self.reason = (
-                f"{self.consecutive} consecutive failures — this looks "
-                f"systemic rather than per-video. Last: {note[:120]}"
-            )
             self.per_video_only = not self._streak_systemic
+            kind = (
+                "each about its own video"
+                if self.per_video_only
+                else "this looks systemic rather than per-video"
+            )
+            self.reason = f"{self.consecutive} consecutive failures — {kind}. Last: {note[:120]}"
         elif self.total >= self.total_limit:
             self.reason = f"{self.total} total failures in this run"
             self.per_video_only = not self._any_systemic

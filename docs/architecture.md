@@ -167,7 +167,8 @@ the header and the name together, so the two never disagree.
   the messages that mean the playlist itself cannot be used (exit 6),
   since "503 Service Unavailable" would otherwise read as an unavailable
   playlist.
-- **A circuit breaker** stops the run (exit 2); see below.
+- **A circuit breaker** stops the run (exit 2, or 4 when only per-video
+  failures tripped it); see below.
 
 ## The circuit breaker
 
@@ -204,8 +205,10 @@ The rules:
 3. A full Drive or a quota that outlasts the retries stops the run at
    once (exit 2), whatever the breaker's count.
 4. When only per-video failures tripped the breaker (every failure since
-   the last success, or in the run for the 50 ceiling), the run still
-   exits 2 but goes on to mirror renames. A systemic stop skips them.
+   the last success, or in the run for the 50 ceiling), the run exits 4,
+   as any run with failed videos does, so a queue goes on to its next
+   job, and it still mirrors renames. A systemic stop exits 2 and skips
+   them.
 5. The work order is unchanged: videos never tried come first, then
    failed ones, then ones known to have no captions or to be
    unavailable. Videos that fail on every run are therefore never in

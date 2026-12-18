@@ -335,3 +335,16 @@ def test_list_docs_survives_a_reset(monkeypatch):
     d.add("a.txt", "x")
     d.faults = {"list": [ConnectionResetError(54, "reset")]}
     assert len(list_docs(d, "F")) == 1
+
+
+def test_the_breaker_says_why_it_tripped():
+    from yt2drive.pipeline.resilience import CircuitBreaker
+
+    b = CircuitBreaker(consecutive_limit=2)
+    b.record_failure("premiere", per_video=True)
+    b.record_failure("premiere", per_video=True)
+    assert "each about its own video" in b.reason and "systemic" not in b.reason
+    b = CircuitBreaker(consecutive_limit=2)
+    b.record_failure("drive")
+    b.record_failure("premiere", per_video=True)
+    assert "looks systemic" in b.reason

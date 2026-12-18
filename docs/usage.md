@@ -81,9 +81,9 @@ header, URL, video ID and body agree; anything else is listed for you.
 |---|---|
 | 0 | Done. A video with no captions, or a private or deleted one, is a handled outcome. |
 | 1 | Could not start: a bad command line, config, a missing `yt-dlp`, the signed-in account is not the expected one, the saved token cannot be read, a Google sign-in is needed outside a terminal, or Drive refused access for a reason that is not temporary. |
-| 2 | Stopped early: circuit breaker, quota or a rate limit that ran out while uploading or renaming, a full Drive, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
+| 2 | Stopped early: the circuit breaker tripped on systemic failures (throttling, the network, Drive), quota or a rate limit that ran out while uploading or renaming, a full Drive, or a temporary failure (network, timeout, HTTP 5xx or 429, YouTube throttling) while reading the Drive folder, checking the account, listing the folder or the playlist, or refreshing the Google token. Run again later. |
 | 3 | Another run holds the folder, or is saving the same manifest file (for another folder). |
-| 4 | Finished, but some videos failed, still need formatting, or could not be renamed. The next run retries them. |
+| 4 | Finished, but some videos failed, still need formatting, or could not be renamed; or the circuit breaker stopped the run on failures that each belong to one video (premieres not yet out, other yt-dlp errors about a video), which say nothing about YouTube or Drive. The next run retries them. |
 | 5 | The manifest could not be saved, so the run stopped. |
 | 6 | This playlist, folder or manifest cannot be used: the playlist does not exist, is private, or could not be listed completely; the Drive folder was not found or the account cannot add files to it; or the manifest cannot be read or belongs to another folder. Nothing was changed. |
 | 130 | Interrupted with Ctrl-C. Finished videos are recorded; the next run resumes. |
@@ -104,7 +104,7 @@ a typo for ever.
 | 0 | Every job ran cleanly. |
 | 1 | A bad command line, or `config.toml` or `jobs.toml` is invalid or lists no jobs; no job was started. |
 | 2 | The queue stopped on a systemic failure (a job's sync exited 1, 2 or 5, or ended any other way); the jobs after it were not started. |
-| 4 | Every job ran; some finished with failed items, which the next run retries. |
+| 4 | Every job ran; in some, videos failed (or per-video failures stopped the job early), and the next run retries them. |
 | 6 | The queue ran to the end, but at least one job could not run (its sync exited 3 or 6). |
 | 130 | Interrupted with Ctrl-C; the jobs after the interrupted one were not started. |
 
@@ -168,7 +168,8 @@ on to the next job: a deleted or private playlist, a listing that did
 not finish, a folder that is missing or read-only, a manifest that
 cannot be read or belongs to another folder (sync exit 6), or another
 run holding its folder (exit 3). A job that finishes with failed items
-(exit 4) is reported and the queue goes on. Anything systemic stops the
+(exit 4) is reported and the queue goes on, including one the circuit
+breaker stopped on per-video failures alone (five new premieres, say). Anything systemic stops the
 queue: a sign-in problem, the account check, a missing `yt-dlp` or
 another start-up error (exit 1), throttling, quota or the network
 (exit 2), a manifest that cannot be saved (exit 5), or any other ending.

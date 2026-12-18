@@ -37,8 +37,8 @@ Exit status:
        no jobs; no job was started
   2    the queue stopped on a systemic failure (a job exited 1, 2 or 5,
        or ended any other way); the jobs after it were not started
-  4    every job ran; some finished with failed items, which the next run
-       retries
+  4    every job ran; in some, videos failed (or per-video failures
+       stopped the job early), and the next run retries them
   6    the queue ran to the end, but at least one job failed on its own
        (its sync exited 3 or 6); the summary names it
   130  interrupted (Ctrl-C); the jobs after the interrupted one were not
@@ -98,9 +98,9 @@ CONTINUE = {EXIT_OK, EXIT_PARTIAL, EXIT_LOCKED, EXIT_UNUSABLE}
 OUTCOMES = {
     EXIT_OK: "ok",
     EXIT_START: "could not start (configuration, sign-in or account check)",
-    EXIT_STOPPED: "stopped early (throttling, quota or network)",
+    EXIT_STOPPED: "stopped early (throttling, quota, a full Drive, the network or Drive errors)",
     EXIT_LOCKED: "another run holds its folder or manifest",
-    EXIT_PARTIAL: "finished with failures",
+    EXIT_PARTIAL: "some videos failed; retried next run",
     EXIT_UNSAVED: "manifest could not be saved",
     EXIT_UNUSABLE: "playlist, folder or manifest cannot be used",
     EXIT_INTERRUPTED: "interrupted (Ctrl-C)",
@@ -413,7 +413,7 @@ def _main() -> int:
             continue
         if code == EXIT_PARTIAL:
             log.info(
-                f"\n  {job['name']}: finished with failed items; they retry on the "
+                f"\n  {job['name']}: some videos failed; they are retried on the "
                 "next run. Continuing the queue.",
             )
         elif code in CONTINUE:
