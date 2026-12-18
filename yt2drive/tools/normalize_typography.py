@@ -18,8 +18,9 @@ folder are counted and left alone.
 
 Exit status:
   0    done
-  1    could not start: a bad command line or config, or the token belongs
-       to another account
+  1    could not start: a bad command line or config, the token belongs
+       to another account, or the folder was not found or this account
+       has no permission for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later

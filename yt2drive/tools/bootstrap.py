@@ -25,8 +25,10 @@ Read-only against Drive. Writes only manifest.json, and only with --apply.
 
 Exit status:
   0    done (with --apply, the manifest was written)
-  1    could not start: a bad command line, config, sign-in, or a manifest
-       that cannot be read or belongs to another folder
+  1    could not start: a bad command line, config, sign-in, a manifest
+       that cannot be read or belongs to another folder, or a folder that
+       was not found or this account has no permission for (one line
+       naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later

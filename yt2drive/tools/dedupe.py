@@ -31,8 +31,9 @@ config.toml for the configured profile).
 Exit status:
   0    done, or nothing to do
   1    could not start: a bad command line or config, the manifest is
-       missing, unreadable or belongs to another folder, or the token
-       belongs to another account
+       missing, unreadable or belongs to another folder, the token
+       belongs to another account, or the folder was not found or this
+       account has no permission for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later

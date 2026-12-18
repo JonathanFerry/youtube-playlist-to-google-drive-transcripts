@@ -115,7 +115,7 @@ but "try again later".
 | Code | Meaning for the tools |
 |---|---|
 | 0 | Done. |
-| 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), or `watchdog` without `pgrep`. |
+| 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), a Drive folder or file that was not found or that the account has no permission for (one line naming its ID), or `watchdog` without `pgrep`. |
 | 2 | A temporary failure: the network, a Drive outage (HTTP 5xx or 429), or a rate limit or quota that outlasted the retries, or the Google token could not be refreshed because of the network. One line, no traceback; try again later. A tool stops at the first file whose call meets exhausted quota or a rate limit, and `convert-to-markdown` at the first write a full Drive refuses, rather than trying every file. (`check-auth` reports a failed token refresh this way and lists the rest in its table.) |
 | 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`). |
 | 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash or converted. They are listed; running again retries them. |

@@ -19,7 +19,8 @@ else in the folder, such as your own notes, is left alone.
 Exit status:
   0    done
   1    could not start: a bad command line, the token belongs to another
-       account, or the folder is read-only
+       account, the folder is read-only, or it was not found or this
+       account has no permission for it (one line naming its ID)
   2    a temporary failure: the network, a Drive outage, a rate limit or
        quota that outlasted the retries, or a token refresh that failed
        on the network; one line, try again later

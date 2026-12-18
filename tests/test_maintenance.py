@@ -631,7 +631,8 @@ def test_export_avoids_names_windows_reserves():
 
 class DriveOutage(Base):
     """A Drive outage or a dropped network is "try again later" (exit 2) in
-    every Drive tool, in one line, as in sync; other errors are unchanged."""
+    every Drive tool, in one line, as in sync; a missing or forbidden folder
+    is one line and exit 1; other errors are unchanged."""
 
     def setUp(self):
         super().setUp()
@@ -717,11 +718,29 @@ class DriveOutage(Base):
                     self.assertTrue(err.getvalue().strip().endswith(f": stopped: {exhausted}"))
         self.assertEqual(self.drive.trashed, [])
 
-    def test_a_permanent_error_is_raised_as_before(self):
-        denied = FakeHttpError(403, "Insufficient permissions", "insufficientPermissions")
+    def test_a_missing_or_forbidden_folder_exits_1_in_one_line(self):
+        # A mistyped folder ID (404) or one this account may not use (403)
+        # is a set-up problem: one line that names it, exit 1.
+        missing = FakeHttpError(404, "File not found: NOSUCHFOLDER99.", "notFound")
+        denied = FakeHttpError(
+            403, "Insufficient permissions for file NOSUCHFOLDER99", "insufficientPermissions"
+        )
+        says_missing = "the Drive folder or file NOSUCHFOLDER99 was not found (HTTP 404"
+        says_denied = "no permission for the Drive folder or file NOSUCHFOLDER99 (HTTP 403"
+        for fault, says in ((missing, says_missing), (denied, says_denied)):
+            for mod, args in self.commands:
+                with self.subTest(mod.__name__, status=fault.status):
+                    rc, err = self.run_with(mod, args, fault)
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(len(err.strip().splitlines()), 1, err)
+                    self.assertIn(says, err)
+                    self.assertNotIn("Traceback", err)
+
+    def test_any_other_permanent_error_is_raised_as_before(self):
+        bad = FakeHttpError(400, "Invalid Value", "invalid")
         for mod, args in self.commands:
             with self.subTest(mod.__name__), self.assertRaises(FakeHttpError):
-                self.run_with(mod, args, denied)
+                self.run_with(mod, args, bad)
 
     def test_every_drive_tool_is_covered(self):
         from yt2drive import cli
