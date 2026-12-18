@@ -3,6 +3,61 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-18
+
+Fixes where 1.3.0 broke its own exit-code contract: 2 means a systemic
+failure that a later run is expected to get past, 4 means some items
+failed and are retried, and 1 means the setup needs fixing. The changes
+below bring the code into line with that contract, so this is a patch
+release.
+
+### Exit codes
+What a script reading the exit status sees differently from 1.3.0.
+
+`yt2drive sync`: **4 instead of 2** when the circuit breaker is tripped
+by per-video failures alone, such as five new premieres in a row. The
+run still stops there and still mirrors renames, as in 1.3.0. A stop
+with any systemic failure in the streak (throttling, the network, Drive)
+still exits 2.
+
+`yt2drive queue`: a job stopped that way no longer stops the queue; the
+jobs after it run. The queue exits 4 if nothing else went wrong.
+
+`yt2drive bootstrap`, `dedupe`, `export`, `rename-to-titles`,
+`normalize-typography`, `convert-to-markdown`: **2 instead of 1** (a
+traceback) when Drive is down or the network drops and the retries run
+out, with a one-line message. A permanent error, such as a rejected
+sign-in or a missing permission, is unchanged.
+
+`yt2drive convert-to-markdown`: **2 instead of 4** when the Drive
+account's storage is full. It stops at the first write Drive refuses
+instead of trying every file.
+
+### Fixed
+- **Per-video failures no longer stop the queue.** A breaker trip caused
+  only by failures that each belong to one video exited 2, which the
+  queue reads as systemic, so it skipped every later playlist, and could
+  do so month after month. The run now ends "RUN STOPPED AFTER REPEATED
+  PER-VIDEO FAILURES" (exit 4), and the breaker's message no longer
+  calls such a stop systemic.
+- **The queue summary names the cause.** A job with failed videos reads
+  "some videos failed; retried next run", and a stopped job "stopped
+  early (throttling, quota, a full Drive, the network or Drive errors)".
+- **The Drive tools answer an outage in one line** (exit 2), from one
+  shared guard (`resilience.stops_on_outage`), instead of a traceback.
+- **A full Drive stops `convert-to-markdown`** at the first refused write,
+  as 1.3.0's notes said it did.
+- **Several files found for one video during an upload** are recorded as
+  the "several files" (per-video) failure they are. The note's wording
+  did not match the category, so in the run it happened the breaker
+  counted it as a Drive error.
+
+### Changed
+- The README no longer quotes test and line counts, which went stale.
+- `docs/architecture.md` has a "Known limitations" section: an outdated
+  yt-dlp is read as per-video failures, and a Doc that can never be
+  styled counts as systemic on every run.
+
 ## [1.3.0] - 2026-12-17
 
 1.2.1 changed exit codes and began refusing some configurations that
@@ -552,6 +607,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.3.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.1.0...v1.2.0
