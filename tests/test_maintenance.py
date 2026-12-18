@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import sys
@@ -11,7 +12,7 @@ from contextlib import redirect_stdout
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from tests.fakes import DOC_MIME
+from tests.fakes import DOC_MIME, FakeHttpError
 from tests.support import (
     FID,
     PLAYLIST,
@@ -23,12 +24,13 @@ from tests.support import (
     txt,
 )
 from yt2drive import queue as queue_mod
-from yt2drive.pipeline import config
+from yt2drive.pipeline import config, resilience
 from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import manifest as mf
 from yt2drive.tools import (
     audit,
+    bootstrap,
     convert_to_markdown,
     dedupe,
     dedupe_all,
@@ -397,6 +399,32 @@ class Maintenance(Base):
         self.assertEqual(rc, 0)
         self.assertEqual([f["name"] for f in self.drive.live(FID)], ["One.md"])
 
+    def test_convert_stops_at_the_first_write_a_full_drive_refuses(self):
+        m = mf.Manifest(self.root / "manifest.json", FID)
+        for n in range(5):
+            vid = f"v{n:010d}"
+            m.record(
+                mf.Entry(
+                    vid,
+                    mf.COMPLETED,
+                    f"T{n}",
+                    self.drive.add(f"T{n}.txt", txt(f"T{n}", vid), folder=FID),
+                )
+            )
+        m.save()
+        cfg = config.Config(PLAYLIST, "", FID, "txt", "home", False, True, 60)
+        full = resilience.QuotaExhausted(resilience.STORAGE_FULL)
+        with (
+            patch.object(config, "load", return_value=cfg),
+            patch.object(convert_to_markdown.time, "sleep"),
+            patch.object(convert_to_markdown, "replace_content", side_effect=full) as write,
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+        ):
+            rc = self.cli(convert_to_markdown, "--apply")
+        self.assertEqual((rc, write.call_count), (2, 1))  # 2: try again later
+        self.assertIn("storage is full", err.getvalue())
+        self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+
     def test_batch_tools_check_jobs_first(self):
 
         jobs = self.root / "jobs.toml"
@@ -599,3 +627,73 @@ def test_export_avoids_names_windows_reserves():
     # Names that only start with a reserved word are unchanged.
     for title in ("Conference", "Null hypothesis", "COM10", "Console wars"):
         assert export.safe_filename(title, A, shared=False) == f"{title}.txt"
+
+
+class DriveOutage(Base):
+    """A Drive outage or a dropped network is "try again later" (exit 2) in
+    every Drive tool, in one line, as in sync; other errors are unchanged."""
+
+    def setUp(self):
+        super().setUp()
+        tools = (bootstrap, convert_to_markdown, dedupe, normalize_typography, rename_to_titles)
+        for mod in tools:
+            self.enterContext(patch.object(mod, "drive_service", return_value=self.drive))
+            if hasattr(mod, "docs_service"):
+                self.enterContext(patch.object(mod, "docs_service", return_value=self.docs))
+        for mod in (convert_to_markdown, dedupe):
+            self.enterContext(patch.object(mod, "STATE_DIR", self.root))
+        self.enterContext(patch.object(convert_to_markdown, "CONFIG_DIR", self.root))
+        cfg = config.Config(PLAYLIST, "", "F", "txt", "home", False, True, 60)
+        self.enterContext(patch.object(config, "load", return_value=cfg))
+        self.enterContext(patch.object(bootstrap, "playlist_titles", return_value={}))
+        self.manifest([(A, self.drive.add("Interview.txt", txt("Interview", A)))], name="m.json")
+        self.manifest([], name="manifest.json")
+        self.commands = (
+            (bootstrap, ["--apply"]),
+            (convert_to_markdown, ["--apply"]),
+            (dedupe, ["--manifest", "m.json", "--folder-id", "F", "--apply"]),
+            (normalize_typography, ["--apply"]),
+            (rename_to_titles, ["--folder-id", "F", "--apply"]),
+        )
+
+    def run_with(self, mod, args, fault):
+        self.drive.faults = {m: [fault for _ in range(50)] for m in ("get", "list")}
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            rc = self.cli(mod, *args)
+        self.drive.faults = {}
+        return rc, err.getvalue()
+
+    def test_an_outage_or_a_dropped_network_exits_2_in_one_line(self):
+        for fault in (FakeHttpError(503, "backend error"), OSError(51, "Network is unreachable")):
+            for mod, args in self.commands:
+                with self.subTest(mod.__name__, fault=type(fault).__name__):
+                    rc, err = self.run_with(mod, args, fault)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(len(err.strip().splitlines()), 1, err)
+                    self.assertIn("run again later", err)
+                    self.assertNotIn("Traceback", err)
+        self.assertEqual(self.drive.trashed, [])
+
+    def test_a_permanent_error_is_raised_as_before(self):
+        denied = FakeHttpError(403, "Insufficient permissions", "insufficientPermissions")
+        for mod, args in self.commands:
+            with self.subTest(mod.__name__), self.assertRaises(FakeHttpError):
+                self.run_with(mod, args, denied)
+
+    def test_every_drive_tool_is_covered(self):
+        from yt2drive import cli
+        from yt2drive.pipeline import resilience
+
+        guard = resilience.stops_on_outage("x")(lambda: 0).__code__
+        for name, (module, _) in cli.COMMANDS.items():
+            mod = importlib.import_module(module)
+            # sync answers an outage itself; check-auth reports every
+            # failure in its own table.
+            if not hasattr(mod, "drive_service") or name in ("sync", "check-auth"):
+                continue
+            with self.subTest(name):
+                layers, fn = [], mod.main
+                while fn is not None:
+                    layers.append(fn.__code__)
+                    fn = getattr(fn, "__wrapped__", None)
+                self.assertIn(guard, layers)

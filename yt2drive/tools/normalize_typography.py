@@ -20,8 +20,9 @@ Exit status:
   0    done
   1    could not start: a bad command line or config, or the token belongs
        to another account
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, or a token refresh that failed
+       on the network; one line, try again later
   3    another run holds the folder
   4    finished, but a document could not be checked or styled; run again
        to retry
@@ -42,7 +43,7 @@ from yt2drive.pipeline.auth import docs_service, drive_service
 from yt2drive.pipeline.drive import DOC_MIME, list_docs
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import stops_on_outage, with_retry
 
 
 def _effective(own: dict, named: dict, kind: str, style_type: str) -> dict:
@@ -128,6 +129,7 @@ def audit(docs_api, file_id: str) -> list[str]:
 
 
 @plog.handles_ctrl_c("yt2drive normalize-typography")
+@stops_on_outage("yt2drive normalize-typography")
 def main() -> int:
     ap = args_mod.command_parser("Apply the house typography to Google Docs.", __doc__)
     ap.add_argument("--apply", action="store_true", help="restyle (default: dry run)")

@@ -9,16 +9,20 @@ accurate for resuming instead of filling with failed entries.
 
 from __future__ import annotations
 
+import functools
 import json
 import random
 import ssl
+import sys
 import time
+from collections.abc import Callable
 
 import httplib2
 from google.auth.exceptions import GoogleAuthError, TransportError
 from googleapiclient.errors import HttpError
 
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.exits import EXIT_STOPPED
 
 log = plog.get("resilience")
 
@@ -222,3 +226,38 @@ class CircuitBreaker:
     @property
     def tripped(self) -> bool:
         return bool(self.reason)
+
+
+def stops_on_outage(command: str) -> Callable[[Callable[[], int]], Callable[[], int]]:
+    """Make a Drive tool's main() answer a temporary failure in one line, exit 2.
+
+    A Drive outage, a dropped network, a rate limit or quota that outlasts
+    the retries, or a full Drive, once with_retry has given up on it: the
+    same "try again later" (exit 2) that sync gives, not a traceback. Any
+    other error, such as a rejected sign-in or a missing permission, is
+    raised as before.
+    """
+
+    def decorate(main: Callable[[], int]) -> Callable[[], int]:
+        @functools.wraps(main)
+        def run() -> int:
+            try:
+                return main()
+            except API_ERRORS as exc:
+                if not is_temporary(exc):
+                    raise
+                if isinstance(exc, QuotaExhausted):
+                    why = str(exc)
+                else:
+                    status = _status_of(exc)
+                    cause = f"HTTP {status}" if status else f"{type(exc).__name__}: {exc}"
+                    why = (
+                        f"Google could not be reached ({cause}); this looks temporary "
+                        "(network or a Drive outage), run again later"
+                    )
+                print(f"{command}: stopped: {' '.join(why.split())}", file=sys.stderr)
+                return EXIT_STOPPED
+
+        return run
+
+    return decorate

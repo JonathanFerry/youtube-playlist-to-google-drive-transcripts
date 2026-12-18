@@ -348,3 +348,40 @@ def test_the_breaker_says_why_it_tripped():
     b.record_failure("drive")
     b.record_failure("premiere", per_video=True)
     assert "looks systemic" in b.reason
+
+
+def test_stops_on_outage_turns_only_temporary_failures_into_exit_2(capsys):
+    import errno
+
+    import pytest
+
+    from tests.fakes import FakeHttpError
+    from yt2drive.pipeline.resilience import STORAGE_FULL, QuotaExhausted, stops_on_outage
+
+    def tool(exc):
+        def main():
+            raise exc
+
+        return stops_on_outage("yt2drive demo")(main)
+
+    for exc in (
+        FakeHttpError(503, "backend error"),
+        FakeHttpError(429, "slow down"),
+        OSError(errno.ENETUNREACH, "Network is unreachable"),
+        TimeoutError("timed out"),
+        QuotaExhausted(STORAGE_FULL),
+    ):
+        assert tool(exc)() == 2
+        err = capsys.readouterr().err
+        assert err.startswith("yt2drive demo: stopped: ") and err.count("\n") == 1, err
+    assert "storage is full" in err
+    # Not temporary: raised as before.
+    for exc in (
+        FakeHttpError(403, "Insufficient permissions", "insufficientPermissions"),
+        FakeHttpError(404, "File not found"),
+        PermissionError(errno.EACCES, "denied"),
+        ValueError("a bug"),
+    ):
+        with pytest.raises(type(exc)):
+            tool(exc)()
+    assert stops_on_outage("x")(lambda: 4)() == 4

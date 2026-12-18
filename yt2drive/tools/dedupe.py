@@ -33,8 +33,9 @@ Exit status:
   1    could not start: a bad command line or config, the manifest is
        missing, unreadable or belongs to another folder, or the token
        belongs to another account
-  2    the Google token could not be refreshed because of the network;
-       nothing was changed; try again later
+  2    a temporary failure: the network, a Drive outage, a rate limit or
+       quota that outlasted the retries, or a token refresh that failed
+       on the network; one line, try again later
   3    another run holds this folder
   4    finished, but a read or a move to Trash failed; run again to retry
   130  interrupted (Ctrl-C)
@@ -56,7 +57,7 @@ from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.manifest import ManifestError, manifest_name, read_data
 from yt2drive.pipeline.paths import STATE_DIR
-from yt2drive.pipeline.resilience import with_retry
+from yt2drive.pipeline.resilience import stops_on_outage, with_retry
 
 
 def load_tracked(manifest_path: Path, folder_id: str) -> dict[str, str]:
@@ -173,6 +174,7 @@ def still_safe(drive, doc: dict, keeper: dict, folder_id: str) -> str:
 
 
 @plog.handles_ctrl_c("yt2drive dedupe")
+@stops_on_outage("yt2drive dedupe")
 def main() -> int:
     ap = args_mod.command_parser("Move verified duplicate transcripts to Trash.", __doc__)
     ap.add_argument(

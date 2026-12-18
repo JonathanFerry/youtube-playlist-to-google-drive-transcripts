@@ -116,7 +116,7 @@ but "try again later".
 |---|---|
 | 0 | Done. |
 | 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), or `watchdog` without `pgrep`. |
-| 2 | The Google token could not be refreshed because of the network; nothing was changed. Try again later. (`check-auth` also reports it this way.) |
+| 2 | A temporary failure: the network, a Drive outage (HTTP 5xx or 429), or a rate limit or quota that outlasted the retries, or the Google token could not be refreshed because of the network. One line, no traceback; try again later. `convert-to-markdown` also stops with 2 at the first write a full Drive refuses. (`check-auth` reports a failed token refresh this way and lists the rest in its table.) |
 | 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`). |
 | 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash or converted. They are listed; running again retries them. |
 | 5 | `bootstrap --apply` could not save the manifest. |
