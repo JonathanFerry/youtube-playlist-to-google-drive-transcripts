@@ -203,8 +203,8 @@ case "$*" in
   *)
     while [ "$1" != "-o" ]; do shift; done
     out=$(echo "$2" | sed "s/%(id)s/${last##*=}/")
-    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\norig\\n' > "$out.en-orig.vtt"
-    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\nmanual\\n' > "$out.en.vtt"
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\norig\\n\\n' > "$out.en-orig.vtt"
+    printf 'WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\nmanual\\n\\n' > "$out.en.vtt"
     ;;
 esac
 """
@@ -279,6 +279,9 @@ if "--print-to-file" in args:
     i = args.index("--print-to-file", i + 1)
     assert args[i + 1] == "%(automatic_captions.en.0.url)s"
     Path(args[i + 2]).write_text(video.get("en_url", "https://x/?kind=asr&lang=en") + "\\n")
+    i = args.index("--print-to-file", i + 1)
+    assert args[i + 1] == "%(duration)s"
+    Path(args[i + 2]).write_text(video.get("duration", "NA") + "\\n")
 wanted = []
 for pattern in args[args.index("--sub-lang") + 1].split(","):
     wanted += [x for x in available if re.fullmatch(pattern, x, re.I) and x not in wanted]
@@ -289,7 +292,7 @@ for lang in wanted:
     kind = "manual" if lang in manual else "auto"
     Path(f"{out}.{lang}.vtt").write_text(
         "WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n"
-        + video.get("text", {}).get(lang, f"{kind} {lang}") + "\\n"
+        + video.get("text", {}).get(lang, f"{kind} {lang}") + "\\n\\n"
     )
 """
 
@@ -471,3 +474,79 @@ def test_caption_requests_ask_for_utf8():
     cmd, kwargs = call.call_args[0][0], call.call_args[1]
     assert cmd[cmd.index("--encoding") + 1] == "utf-8"
     assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"
+
+
+def _track(*minutes: int, end: str = "\n\n") -> str:
+    """A VTT with one ten-second cue at the start of each of the minutes."""
+    cues = [f"00:{m:02d}:00.000 --> 00:{m:02d}:10.000\nsaid in minute {m}" for m in minutes]
+    return "WEBVTT\n\n" + "\n\n".join(cues) + end
+
+
+WHOLE = _track(*range(10))
+FIRST_PART = _track(*range(6))
+MID_LINE = _track(*range(10))[:-9]
+
+
+@pytest.mark.parametrize(
+    ("vtt", "duration", "cut"),
+    [
+        (WHOLE, 600, False),
+        (WHOLE, 611, False),  # the last word at 550 s: 90%
+        (WHOLE, 612, True),
+        (FIRST_PART, 600, True),
+        (MID_LINE, 600, True),
+        (MID_LINE, 0, True),
+        (FIRST_PART, 0, False),  # a live stream: the length is not known
+        (_track(*range(9), 2), 540, False),  # cues out of order: the latest end counts
+        ("WEBVTT\n\n", 600, True),
+    ],
+)
+def test_a_cut_track_is_recognised(vtt, duration, cut):
+    assert bool(fetch._cut_short(vtt, duration)) is cut
+
+
+@pytest.mark.parametrize(
+    ("sent", "want", "downloads"),
+    [
+        ([WHOLE], WHOLE, 1),
+        ([FIRST_PART, WHOLE], WHOLE, 2),
+        ([MID_LINE, WHOLE], WHOLE, 2),
+        ([FIRST_PART, FIRST_PART], FIRST_PART, 2),  # music to the end: nothing is missing
+        ([MID_LINE, FIRST_PART, WHOLE], WHOLE, 3),
+        ([MID_LINE, FIRST_PART, FIRST_PART], FIRST_PART, 3),
+        ([MID_LINE, FIRST_PART, _track(0, 1)], None, 3),
+    ],
+)
+def test_a_cut_track_is_downloaded_again(sent, want, downloads, monkeypatch):
+    waits = []
+    left = list(sent)
+
+    def download(video_id, cookies_browser):
+        vtt = left.pop(0)
+        return vtt, fetch._cut_short(vtt, 600)
+
+    monkeypatch.setattr(fetch, "_download", download)
+    monkeypatch.setattr(fetch.time, "sleep", waits.append)
+    if want is None:
+        with pytest.raises(fetch.FetchFailed, match="incomplete"):
+            real_captions("aaaaaaaaaaa")
+    else:
+        assert real_captions("aaaaaaaaaaa") == want
+    assert len(sent) - len(left) == downloads
+    assert waits == [fetch.AGAIN_AFTER] * (downloads - 1)
+
+
+@POSIX_STAND_IN
+def test_the_videos_length_comes_from_ytdlp(tmp_path, monkeypatch):
+    import json
+    import os
+    import sys
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP)
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    for duration, why in [("1", ""), ("60", "end at 1s of a video of 60s"), ("NA", "")]:
+        video = {"manual": [], "auto": AUTO, "duration": duration}
+        (tmp_path / "tracks.json").write_text(json.dumps(video))
+        assert fetch._download("aaaaaaaaaaa", "")[1] == why

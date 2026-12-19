@@ -3,6 +3,15 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.5] - 2026-12-19
+
+### Fixed
+- `sync` saved a transcript as finished when YouTube had sent only the
+  first part of its captions, and never looked at it again. Captions that
+  break off in the middle of a line, or end well before the video does,
+  are now downloaded again before they are used. If no two downloads
+  agree, the video is tried again on the next run.
+
 ## [1.4.4] - 2026-12-19
 
 ### Fixed
@@ -737,6 +746,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.4.5]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.1...v1.4.2

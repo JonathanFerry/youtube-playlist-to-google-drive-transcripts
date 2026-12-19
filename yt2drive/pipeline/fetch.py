@@ -13,11 +13,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.clean import in_capitals, vtt_to_text
+from yt2drive.pipeline.clean import in_capitals, parse_cues, vtt_to_text
 from yt2drive.pipeline.format import VIDEO_ID
 
 log = plog.get("fetch")
@@ -260,6 +261,13 @@ HUMAN_ORDER = ("en", "en-US", "en-GB")
 COMPLETE = 0.8
 TRACKS_FILE = "tracks.json"
 AUTO_EN_FILE = "auto-en.txt"  # the address of the automatic "en" track
+DURATION_FILE = "duration.txt"  # the video's length in seconds
+# YouTube now and then sends only the first part of a track, and yt-dlp reports
+# success. Whole tracks end with a blank line, at 95% of the video or later in
+# nearly every case; one that does not is downloaded again before it is used.
+REACHES = 0.9
+DOWNLOADS = 3
+AGAIN_AFTER = 5  # seconds
 
 
 def _lang(path: Path, video_id: str) -> str:
@@ -293,6 +301,14 @@ def _en_is_translated(tmpdir: Path) -> bool:
     except OSError:
         return False
     return "tlang=" in address
+
+
+def _duration(tmpdir: Path) -> float:
+    """The video's length in seconds, or 0 when yt-dlp did not say."""
+    try:
+        return float((tmpdir / DURATION_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # ValueError: "NA", a live stream
+        return 0.0
 
 
 def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Path:
@@ -347,8 +363,42 @@ def _human_rank(lang: str) -> tuple[int, str]:
     return len(HUMAN_ORDER), lang
 
 
+def _cut_short(vtt: str, duration: float) -> str:
+    """Why a track may be only the first part of itself, or ""."""
+    if not vtt.endswith("\n\n"):
+        return "break off in the middle of a line"
+    end = max((c.end for c in parse_cues(vtt)), default=0.0)
+    if end < REACHES * duration:
+        return f"end at {end:.0f}s of a video of {duration:.0f}s"
+    return ""
+
+
 def captions(video_id: str, cookies_browser: str = "") -> str:
-    """Return the raw English VTT for a video.
+    """Return the raw English VTT for a video, whole.
+
+    A track that looks cut short is downloaded again. It is used when a
+    second download is the same, since some captions do stop early (music
+    at the end, say). Raises FetchFailed when no two downloads agree, so
+    the video is tried again on the next run, and whatever _download raises.
+    """
+    vtt, why = _download(video_id, cookies_browser)
+    for _ in range(DOWNLOADS - 1):
+        if not why:
+            return vtt
+        log.debug(f"{video_id}: the captions {why}; downloading them again")
+        time.sleep(AGAIN_AFTER)
+        before = vtt
+        vtt, why = _download(video_id, cookies_browser)
+        if why and vtt == before:
+            log.info(f"        the captions {why}; a second download is the same, so they are used")
+            return vtt
+    if why:
+        raise FetchFailed(f"captions came back incomplete {DOWNLOADS} times")
+    return vtt
+
+
+def _download(video_id: str, cookies_browser: str) -> tuple[str, str]:
+    """One download of a video's English VTT, and why it may be cut short ("" if whole).
 
     Requests the English tracks in SUB_LANGS and returns the one
     choose_track picks: a track written by a person when there is a good
@@ -376,6 +426,9 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             "--print-to-file",
             "%(automatic_captions.en.0.url)s",
             str(tmpdir / AUTO_EN_FILE),
+            "--print-to-file",
+            "%(duration)s",
+            str(tmpdir / DURATION_FILE),
             "-o",
             str(tmpdir / "%(id)s"),
             "--",
@@ -415,4 +468,5 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             last = proc.stderr.strip().splitlines() or ["no reason given"]
             raise FetchFailed(f"human captions not downloaded: {last[-1][:160]}")
         chosen = choose_track(files, video_id, human)
-        return chosen.read_text(encoding="utf-8", errors="replace")
+        vtt = chosen.read_text(encoding="utf-8", errors="replace")
+        return vtt, _cut_short(vtt, _duration(tmpdir))
