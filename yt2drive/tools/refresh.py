@@ -18,7 +18,9 @@ A file is left as it is, and listed, when:
   - it is not exactly what this tool writes (a person changed the header,
     or added a note or a paragraph), or it is a Google Doc
   - it was not made from captions
-  - the new text is much shorter than the old (less than 80%)
+  - the new text looks worse, on a second download too: much shorter than
+    the old (less than 80%), a passage of the old one missing, or all in
+    capitals where the old one is not (as some TV captions are)
 A word corrected by hand inside the text cannot be told from the original
 and is lost; before each file is overwritten, its old text is saved in the
 refresh-backup folder beside the manifests.
@@ -47,6 +49,7 @@ Exit status:
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -88,6 +91,7 @@ from yt2drive.tools.convert_to_markdown import load_jobs
 
 BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
+PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
 
 CHANGED, SAME, GONE, LOOK = "changed", "same", "gone", "look"
@@ -157,19 +161,64 @@ def back_up(job: str, entry: Entry, text: str, markdown: bool) -> Path:
     return path
 
 
-def refresh_one(drive, job: str, entry: Entry, cookies: str, apply: bool, on_throttle=None):
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", re.sub(r"['\u2019]", "", text.lower()))
+
+
+def lost_passage(old: str, new: str) -> str:
+    """The start of the first passage of old that new does not have, or "".
+
+    Two fetches of one track, or an automatic and a human-written track,
+    differ in single words all through; only PASSAGE words in a row with
+    no three of them together anywhere in new count. An incomplete
+    download ends in such a passage.
+    """
+    a, b = _words(old), _words(new)
+    known = set(zip(b, b[1:], b[2:], strict=False))
+    run = 0
+    for i, three in enumerate(zip(a, a[1:], a[2:], strict=False)):
+        run = 0 if three in known else run + 1
+        if run == PASSAGE:
+            return " ".join(a[i - PASSAGE + 1 : i - PASSAGE + 9])
+    return ""
+
+
+def in_capitals(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return sum(c.isupper() for c in letters) > len(letters) / 2
+
+
+def looks_worse(old: str, new: str) -> str:
+    """Why new must not replace old, or ""."""
+    before, words = len(old.split()), len(new.split())
+    if not words or words < SHORTEST * before:
+        return f"the new text is much shorter: {before} -> {words} words"
+    if in_capitals(new) and not in_capitals(old):
+        return "the new captions are all in capitals"
+    lost = lost_passage(old, new)
+    return f'the new text lacks the passage "{lost}..."' if lost else ""
+
+
+def refresh_one(
+    drive, job: str, entry: Entry, cookies: str, apply: bool, on_throttle=None, pause: float = 0.0
+):
     """(outcome, detail, words) for one transcript: changed, same, gone or look."""
     f, fields, body, why = current_text(drive, entry)
     if why:
         return LOOK, why, 0
-    try:
-        vtt = sync.fetch_captions_with_backoff(entry.video_id, cookies, on_throttle)
-    except (fetch.NoCaptions, fetch.Unavailable) as exc:
-        return GONE, str(exc), 0
-    new, stats = vtt_to_text(vtt)
-    words, before = stats["words"], len(body.split())
-    if words < SHORTEST * before or not words:
-        return LOOK, f"the new text is much shorter: {before} -> {words} words", 0
+    for _ in range(2):  # YouTube sometimes sends part of a track; the next try is whole
+        try:
+            vtt = sync.fetch_captions_with_backoff(entry.video_id, cookies, on_throttle)
+        except (fetch.NoCaptions, fetch.Unavailable) as exc:
+            return GONE, str(exc), 0
+        new = vtt_to_text(vtt)[0]
+        why = looks_worse(body, new)
+        if not why:
+            break
+        time.sleep(pause)
+    if why:
+        return LOOK, why, 0
+    words, before = len(new.split()), len(body.split())
     if new == body:
         return SAME, f"{words} words", words
     if apply:
@@ -218,7 +267,13 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
         began = time.monotonic()
         try:
             outcome, detail, words = refresh_one(
-                drive, job["name"], entry, cfg.cookies_from_browser, apply, on_throttle
+                drive,
+                job["name"],
+                entry,
+                cfg.cookies_from_browser,
+                apply,
+                on_throttle,
+                pace["delay"],
             )
         except (fetch.RateLimited, QuotaExhausted) as exc:
             raise Stopped(str(exc)) from exc

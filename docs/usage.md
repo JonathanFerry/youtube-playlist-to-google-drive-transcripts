@@ -94,8 +94,8 @@ when the text differs, so links keep working. It goes at the pace of
 minutes. The manifest records what is done, so a stopped run carries on.
 
 Files that are not exactly what the tool writes (a note added, a header
-changed), Google Docs, and texts that would come out much shorter are left
-alone and listed. A word corrected by hand inside a transcript is not
+changed), Google Docs, and texts that would come out worse (much shorter, a
+passage missing, all in capitals) are left alone and listed. A word corrected by hand inside a transcript is not
 noticed and is replaced; every old text is first saved in
 `refresh-backup/` beside the manifests, which you can delete once you are
 happy with the result.

@@ -154,6 +154,46 @@ class Refresh(Base):
                 self.assertEqual(self.cli(refresh, "--apply"), 0 if written else 4)
                 self.assertEqual(self.drive.store[fid]["content"] != before, written)
 
+    def test_captions_in_capitals_do_not_replace_ordinary_ones(self):
+        fid = self.add(A, "one two three")
+        self.track((A, fid))
+        self.captions[A] = vtt("ONE TWO THREE FOUR")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("all in capitals", self.out.getvalue())
+        self.assertIn("one two three", self.drive.store[fid]["content"])
+        # Text that was in capitals already can still be brought up to date.
+        self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
+
+    def test_a_lost_passage_keeps_the_old_text(self):
+        old = [f"w{n}" for n in range(1000)]
+        n = refresh.PASSAGE
+        lost = refresh.lost_passage
+        self.assertEqual(
+            lost(" ".join(old), " ".join(old[: -n - 2])), "w956 w957 w958 w959 w960 w961 w962 w963"
+        )
+        self.assertIn("w498", lost(" ".join(old), " ".join(old[:500] + old[500 + n :])))
+        self.assertEqual(lost(" ".join(old), " ".join(old[: -n // 2])), "")
+        # One word in four heard differently is another track, not a loss.
+        other = [w if i % 4 else "x" for i, w in enumerate(old)]
+        self.assertEqual(lost(" ".join(old), " ".join(other)), "")
+        self.assertEqual(lost("It\u2019s THE end", "its the end"), "")
+
+    def test_an_incomplete_download_is_tried_once_more(self):
+        old = " ".join(f"w{n}" for n in range(1000))
+        fid = self.add(A, old)
+        self.track((A, fid))
+        part, whole = vtt(old[:4000]), vtt(old + " end")
+        answers = [part, whole]
+        with patch.object(fetch, "captions", lambda *_: answers.pop(0)):
+            self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertTrue(self.drive.store[fid]["content"].endswith("w999 end\n"))
+        self.track((A, fid))
+        before = self.drive.store[fid]["content"]
+        answers = [part, part, whole]
+        with patch.object(fetch, "captions", lambda *_: answers.pop(0)):
+            self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertEqual((len(answers), self.drive.store[fid]["content"]), (1, before))
+
     def test_a_video_that_is_gone_keeps_its_transcript_and_goes_last(self):
         a, b = self.add(A, "one two"), self.add(B, "one two")
         self.track((A, a), (B, b))

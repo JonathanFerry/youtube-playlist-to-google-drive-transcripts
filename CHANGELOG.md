@@ -15,8 +15,8 @@ Transcripts made by an earlier version can be brought up to date.
   videos added after it. It is a dry run by default, goes at the pace
   set in `config.toml`, carries on where a stopped run left off, and
   saves each old text in `refresh-backup/` first. It leaves alone, and
-  lists, files a person has added to or whose new text would be much
-  shorter. See [usage](docs/usage.md#bringing-old-transcripts-up-to-date).
+  lists, files a person has added to or whose new text would be worse:
+  much shorter, a passage missing, or all in capitals. See [usage](docs/usage.md#bringing-old-transcripts-up-to-date).
 - The manifest records which caption rules made each transcript
   (`text_rules`). Manifests from earlier versions need no change.
 
