@@ -1,0 +1,358 @@
+"""yt2drive refresh: transcripts made again in place, and the ones it must leave."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.support import FID, PLAYLIST, A, B, Base, C, txt
+from yt2drive import sync
+from yt2drive.pipeline import clean, config, fetch, resilience
+from yt2drive.pipeline import format as fmt
+from yt2drive.pipeline import manifest as mf
+from yt2drive.tools import refresh
+
+MD = "text/markdown"
+
+
+def vtt(*lines):
+    cues = (
+        f"00:00:{i:02d}.000 --> 00:00:{i + 1:02d}.000\n{line}\n" for i, line in enumerate(lines)
+    )
+    return "WEBVTT\n\n" + "\n".join(cues)
+
+
+class Refresh(Base):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(refresh, "drive_service", return_value=self.drive))
+        self.enterContext(patch.object(refresh, "STATE_DIR", self.root))
+        self.enterContext(patch("yt2drive.tools.convert_to_markdown.CONFIG_DIR", self.root))
+        self.enterContext(patch.object(fetch, "ytdlp_path", return_value="yt-dlp"))
+        self.cfg = config.Config(PLAYLIST, "", "F", "md", "home", False, True, 20)
+        self.enterContext(patch.object(config, "load", return_value=self.cfg))
+        self.captions = {}
+        self.fetched = []
+        self.enterContext(patch.object(fetch, "captions", self.fetch))
+
+    def fetch(self, vid, cookies=""):
+        self.fetched.append(vid)
+        answer = self.captions[vid]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def add(self, vid, body, builder=fmt.build_markdown, mime=MD, text=None, title="Talk: one"):
+        name = fmt.normalize_title(title) + (".md" if mime == MD else ".txt")
+        return self.drive.add(name, text or txt(title, vid, body, builder), mime)
+
+    def track(self, *rows, name="manifest.json"):
+        self.manifest(rows, name=name)
+
+    def entries(self, name="manifest.json"):
+        return json.loads((self.root / name).read_text())["entries"]
+
+    def test_a_changed_transcript_is_rewritten_in_the_same_file(self):
+        fid = self.add(A, "we said no to it")
+        before = dict(self.drive.store[fid])
+        self.track((A, fid))
+        self.captions[A] = vtt("we said no,", "no to it")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        after = self.drive.store[fid]
+        self.assertEqual(
+            after["content"], txt("Talk: one", A, "we said no, no to it", fmt.build_markdown)
+        )
+        self.assertEqual((after["name"], after["mimeType"]), (before["name"], MD))
+        self.assertEqual((len(self.drive.store), self.drive.trashed), (1, []))
+        entry = self.entries()[A]
+        self.assertEqual((entry["text_rules"], entry["word_count"]), (clean.TEXT_RULES, 6))
+        # The old text is kept beside the manifest, readable by this user only.
+        saved = self.root / "refresh-backup" / "manifest" / f"{A}.md"
+        self.assertEqual(saved.read_text(encoding="utf-8"), before["content"])
+        # Nothing is left to do, so a second run downloads nothing.
+        self.fetched.clear()
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertEqual(self.fetched, [])
+
+    def test_a_text_file_stays_a_text_file(self):
+        fid = self.add(A, "one two three", fmt.build_document, "text/plain")
+        self.track((A, fid))
+        self.captions[A] = vtt("one two three four")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        f = self.drive.store[fid]
+        self.assertEqual(
+            (f["content"], f["mimeType"]), (txt("Talk: one", A, "one two three four"), "text/plain")
+        )
+
+    def test_an_unchanged_transcript_is_marked_and_not_written(self):
+        fid = self.add(A, "one two three")
+        self.track((A, fid))
+        stamp = self.drive.store[fid]["modifiedTime"]
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertEqual(self.drive.store[fid]["modifiedTime"], stamp)
+        self.assertEqual(self.entries()[A]["text_rules"], clean.TEXT_RULES)
+        self.assertFalse((self.root / "refresh-backup").exists())
+
+    def test_a_dry_run_changes_nothing_and_fetches_only_when_asked(self):
+        fid = self.add(A, "one two")
+        self.track((A, fid))
+        files, saved = dict(self.drive.store[fid]), self.entries()
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh), 0)
+        self.assertEqual(self.fetched, [])
+        self.assertIn("manifest: 1 to refresh", self.out.getvalue())
+        self.assertEqual(self.cli(refresh, "--fetch"), 0)
+        self.assertEqual(self.fetched, [A])
+        self.assertIn("2 -> 3 words", self.out.getvalue())
+        self.assertEqual((self.drive.store[fid], self.entries()), (files, saved))
+
+    def test_what_a_person_may_have_changed_is_left_and_listed(self):
+        good = txt("Talk: one", A, "one two three", fmt.build_markdown)
+        cases = {
+            "a paragraph added": good + "\nMy note.\n",
+            "a header field added": good.replace("Words:", "Tags: mine\nWords:"),
+            "a title changed": good.replace("# Talk: one", "# My title"),
+            "a word added to the text": good.replace("two", "two and"),
+            "no header": "one two three",
+            "another video's header": good.replace(A, B),
+            "made by bootstrap": good.replace(fmt.SOURCE_CAPTIONS, "other"),
+        }
+        self.captions[A] = vtt("one two three four")
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.drive.store.clear()
+                self.fetched.clear()
+                fid = self.add(A, "", text=text)
+                self.track((A, fid))
+                self.assertEqual(self.cli(refresh, "--apply"), 4)
+                self.assertEqual(self.drive.store[fid]["content"], text)
+                self.assertEqual(self.fetched, [])
+                self.assertEqual(self.entries()[A]["text_rules"], 0)
+                self.assertIn("not refreshed", self.entries()[A]["note"])
+
+    def test_trashed_files_and_google_docs_are_left(self):
+        doc = self.add(A, "one", mime="application/vnd.google-apps.document")
+        gone = self.add(B, "one")
+        self.drive.store[gone]["trashed"] = True
+        self.track((A, doc), (B, gone))
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("Google Docs are not refreshed", self.out.getvalue())
+        self.assertIn("in the Trash", self.out.getvalue())
+        self.assertEqual(self.fetched, [])
+
+    def test_a_much_shorter_or_empty_text_is_not_written(self):
+        old = " ".join(f"w{n}" for n in range(10))
+        for new, written in ((7, False), (0, False), (8, True)):
+            with self.subTest(words=new):
+                fid = self.add(A, old)
+                before = self.drive.store[fid]["content"]
+                self.track((A, fid))
+                self.captions[A] = vtt(" ".join(f"w{n}" for n in range(new)))
+                self.assertEqual(self.cli(refresh, "--apply"), 0 if written else 4)
+                self.assertEqual(self.drive.store[fid]["content"] != before, written)
+
+    def test_captions_in_capitals_do_not_replace_ordinary_ones(self):
+        fid = self.add(A, "one two three")
+        self.track((A, fid))
+        self.captions[A] = vtt("ONE TWO THREE FOUR")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("all in capitals", self.out.getvalue())
+        self.assertIn("one two three", self.drive.store[fid]["content"])
+        # Text that was in capitals already can still be brought up to date.
+        self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
+
+    def test_unpunctuated_captions_do_not_replace_punctuated_ones(self):
+        fid = self.add(A, "We said: no, to it. And then, we left.")
+        self.track((A, fid))
+        self.captions[A] = vtt("we said no to it and then we left")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("lost the punctuation", self.out.getvalue())
+        self.assertIn("We said: no,", self.drive.store[fid]["content"])
+
+    def test_an_edit_made_during_the_download_is_kept(self):
+        fid = self.add(A, "one two three")
+        self.track((A, fid))
+
+        def slow(vid, cookies=""):
+            self.drive.store[fid]["content"] += "\nMy note.\n"
+            return vtt("one two three four")
+
+        with patch.object(fetch, "captions", side_effect=slow):
+            self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("My note.", self.drive.store[fid]["content"])
+        self.assertIn("while its captions", self.entries()[A]["note"])
+
+    def test_files_deleted_from_drive_are_listed_and_do_not_stop_the_run(self):
+        rows = [(f"v{n:010d}", f"missing{n}") for n in range(6)]
+        fid = self.add(A, "one two")
+        self.track(*rows, (A, fid))
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("no longer in Drive", self.out.getvalue())
+        self.assertEqual(self.entries()[A]["text_rules"], clean.TEXT_RULES)
+
+    def test_a_lost_passage_keeps_the_old_text(self):
+        old = [f"w{n}" for n in range(1000)]
+        n = refresh.PASSAGE
+        lost = refresh.lost_passage
+        self.assertEqual(
+            lost(" ".join(old), " ".join(old[: -n - 2])), "w956 w957 w958 w959 w960 w961 w962 w963"
+        )
+        self.assertIn("w498", lost(" ".join(old), " ".join(old[:500] + old[500 + n :])))
+        self.assertEqual(lost(" ".join(old), " ".join(old[: -n // 2])), "")
+        # One word in four heard differently is another track, not a loss.
+        other = [w if i % 4 else "x" for i, w in enumerate(old)]
+        self.assertEqual(lost(" ".join(old), " ".join(other)), "")
+        self.assertEqual(lost("It\u2019s THE end", "its the end"), "")
+
+    def test_an_incomplete_download_is_tried_once_more(self):
+        old = " ".join(f"w{n}" for n in range(1000))
+        fid = self.add(A, old)
+        self.track((A, fid))
+        part, whole = vtt(old[:4000]), vtt(old + " end")
+        answers = [part, whole]
+        with patch.object(fetch, "captions", lambda *_: answers.pop(0)):
+            self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertTrue(self.drive.store[fid]["content"].endswith("w999 end\n"))
+        self.track((A, fid))
+        before = self.drive.store[fid]["content"]
+        answers = [part, part, whole]
+        with patch.object(fetch, "captions", lambda *_: answers.pop(0)):
+            self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertEqual((len(answers), self.drive.store[fid]["content"]), (1, before))
+
+    def test_a_video_that_is_gone_keeps_its_transcript_and_goes_last(self):
+        a, b = self.add(A, "one two"), self.add(B, "one two")
+        self.track((A, a), (B, b))
+        self.captions = {A: fetch.Unavailable("private video"), B: vtt("one two three")}
+        self.assertEqual(self.cli(refresh, "--apply", "--limit", "1"), 0)
+        self.assertEqual(self.entries()[A]["status"], mf.COMPLETED)
+        self.assertIn("private video", self.entries()[A]["note"])
+        self.assertIn("one two", self.drive.store[a]["content"])
+        self.assertEqual(self.cli(refresh, "--apply", "--limit", "1"), 0)
+        self.assertEqual(self.fetched, [A, B])
+        self.assertIn("one two three", self.drive.store[b]["content"])
+
+    def test_throttling_stops_the_run_and_the_next_one_carries_on(self):
+        ids = {v: self.add(v, "one two") for v in (A, B, C)}
+        self.track(*ids.items())
+        self.captions = {
+            A: vtt("one two three"),
+            B: fetch.RateLimited("429"),
+            C: vtt("one two three"),
+        }
+        self.assertEqual(self.cli(refresh, "--apply"), 2)
+        self.assertEqual(
+            [self.entries()[v]["text_rules"] for v in (A, B, C)], [clean.TEXT_RULES, 0, 0]
+        )
+        self.fetched.clear()
+        self.captions[B] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertEqual(self.fetched, [B, C])
+
+    def test_failures_in_a_row_stop_the_run(self):
+        rows = [(f"v{n:010d}", self.add(f"v{n:010d}", "one two")) for n in range(8)]
+        self.track(*rows)
+        self.captions = {v: fetch.FetchFailed("connection reset") for v, _ in rows}
+        self.assertEqual(self.cli(refresh, "--apply"), 2)
+        self.assertEqual(len(self.fetched), 5)
+
+    def test_one_failure_is_listed_and_tried_again(self):
+        ids = {v: self.add(v, "one two") for v in (A, B)}
+        self.track(*ids.items())
+        self.captions = {A: fetch.FetchFailed("odd answer"), B: vtt("one two three")}
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertEqual(self.entries()[A]["note"], "")
+
+    def test_a_full_drive_stops_at_the_first_write(self):
+        ids = {v: self.add(v, "one two") for v in (A, B)}
+        self.track(*ids.items())
+        self.captions = dict.fromkeys(ids, vtt("one two three"))
+        full = resilience.QuotaExhausted(resilience.STORAGE_FULL)
+        with patch.object(refresh, "replace_content", side_effect=full) as write:
+            self.assertEqual(self.cli(refresh, "--apply"), 2)
+        self.assertEqual(write.call_count, 1)
+        self.assertIn("storage is full", self.out.getvalue())
+
+    def test_a_write_whose_record_was_lost_is_found_done(self):
+        fid = self.add(A, "one two")
+        self.track((A, fid))
+        self.captions[A] = vtt("one two three")
+        with patch.object(mf.Manifest, "save", side_effect=mf.ManifestSaveError("disk full")):
+            self.assertEqual(self.cli(refresh, "--apply"), 5)
+        with patch.object(refresh, "replace_content") as write:
+            self.assertEqual(self.cli(refresh, "--apply"), 0)
+        write.assert_not_called()
+
+    def test_each_old_text_is_saved_and_none_is_replaced(self):
+        entry = mf.Entry(A, mf.COMPLETED)
+        paths = [refresh.back_up("Job", entry, t, True) for t in ("one", "two", "one")]
+        self.assertEqual([p.name for p in paths], [f"{A}.md", f"{A}.2.md", f"{A}.md"])
+        self.assertEqual([p.read_text() for p in paths], ["one", "two", "one"])
+
+    def test_requests_are_paced_and_slow_down_when_throttled(self):
+        ids = {v: self.add(v, "one two") for v in (A, B, C)}
+        self.track(*ids.items())
+        self.captions = dict.fromkeys(ids, vtt("one two"))
+        answers = [fetch.RateLimited("429")]
+
+        def flaky(vid, cookies=""):
+            if vid == B and answers:
+                raise answers.pop()
+            return self.captions[vid]
+
+        with (
+            patch.object(fetch, "captions", flaky),
+            patch.object(refresh.time, "monotonic", return_value=0.0),
+            patch.object(refresh.time, "sleep") as sleep,
+        ):
+            self.assertEqual(self.cli(refresh, "--apply"), 0)
+        waits = [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual((waits[0], waits[-1]), (3.0, 4.5))  # 20 a minute, then 1.5 times slower
+
+    def test_jobs_accounts_and_locks_are_checked_first(self):
+        (self.root / "jobs.toml").write_text(
+            f'[[job]]\nname = "One"\nfolder_id = "{FID}"\nplaylist_url = "{PLAYLIST}"\n'
+            f'[[job]]\nname = "Two"\nfolder_id = "{FID}2"\nplaylist_url = "{PLAYLIST}2"\n',
+            encoding="utf-8",
+        )
+        fid = self.add(A, "one two")
+        self.manifest([(A, fid)], folder=FID, name="one.json")
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--job", "nine"), 1)
+        self.assertEqual(self.cli(refresh), 4)  # Two has no manifest
+        self.assertIn("two.json is missing", self.out.getvalue())
+        with refresh.FolderLock(FID, "one.json"):
+            self.assertEqual(self.cli(refresh, "--apply", "--job", "one"), 3)
+        with patch.object(fetch, "ytdlp_path", return_value=None):
+            self.assertEqual(self.cli(refresh, "--apply", "--job", "one"), 1)
+        with patch.object(refresh.auth, "refuse_wrong_account", return_value="wrong account"):
+            self.assertEqual(self.cli(refresh, "--apply", "--job", "one"), 1)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(self.cli(refresh, "--apply", "--job", "one"), 0)
+        text = (self.root / "jobs.toml").read_text()
+        (self.root / "jobs.toml").write_text(text + 'account = "other"\n')
+        self.assertEqual(self.cli(refresh), 1)
+
+    def test_sync_records_the_rules_it_used(self):
+        self.captions[A] = vtt("one two three")
+        entry, _ = sync.process_one(fetch.Video(A, "Talk"), self.cfg, self.drive, self.docs, False)
+        self.assertEqual((entry.status, entry.text_rules), (mf.COMPLETED, clean.TEXT_RULES))
+
+
+def test_changed_caption_rules_need_a_new_number():
+    # A digest of what the cleaner makes of the sample tracks. If a change
+    # to clean.py alters it, raise clean.TEXT_RULES, so `refresh` finds the
+    # transcripts made before the change, and put the new pair here.
+    texts = [
+        clean.vtt_to_text(p.read_text(encoding="utf-8"))[0]
+        for p in sorted((Path(__file__).parent / "data").glob("*.vtt"))
+    ]
+    texts.append(clean.vtt_to_text(vtt("&gt;&gt; no, no", "no, not yet", "[Music]"))[0])
+    digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
+    assert (clean.TEXT_RULES, digest) == (1, "5695ab301fabb31b")

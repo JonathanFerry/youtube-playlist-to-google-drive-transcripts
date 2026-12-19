@@ -147,7 +147,7 @@ directory and run `yt2drive queue`; see [usage](usage.md#several-playlists).
 
 Give each account a profile name (`[auth] account`) and its email
 (`[auth] email`). A run, and every tool that changes Drive (`dedupe`,
-`rename-to-titles`, `normalize-typography`, `convert-to-markdown`), then
+`rename-to-titles`, `normalize-typography`, `convert-to-markdown`, `refresh`), then
 refuses to start if the saved token belongs to a different account (exit
 1, a set-up problem, for the run and the tools alike). Each profile keeps its own token, so switching is a
 config change and switching back does not prompt again.

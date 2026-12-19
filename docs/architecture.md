@@ -86,7 +86,10 @@ flowchart LR
 ## The manifest
 
 One JSON file per destination folder, keyed by YouTube video ID. Each
-entry records a status and, once uploaded, the Drive file ID.
+entry records a status and, once uploaded, the Drive file ID. A finished
+entry also records which version of the caption rules made its text
+(`text_rules`), so `refresh` can find the transcripts made with older
+ones.
 
 | Status | Meaning | Next run |
 |---|---|---|
@@ -169,7 +172,7 @@ the header and the name together, so the two never disagree.
   since "503 Service Unavailable" would otherwise read as an unavailable
   playlist.
 - **The tools** (`bootstrap`, `dedupe`, `export`, `rename-to-titles`,
-  `normalize-typography`, `convert-to-markdown`) use the same retries.
+  `normalize-typography`, `convert-to-markdown`, `refresh`) use the same retries.
   A temporary failure that outlasts them ends the tool with one line and
   exit 2, as in `sync`. A folder or file that was not found (404) or
   that the account has no permission for (403) ends it with one line
@@ -268,12 +271,20 @@ regional English, such as `en-CA`). The automatic `en` track is asked
 for last because YouTube often refuses it with 429, and a refused track
 stops yt-dlp from fetching the rest. In the same call yt-dlp writes the
 video's `subtitles` field, the tracks a person wrote, before it
-downloads anything. One file is then chosen in this order:
+downloads anything. English tracks that YouTube machine-translates from
+a person's captions in another language (`en-ar`, `en-de`) are left out
+with `--extractor-args youtube:skip=translated_subs`. One file is then
+chosen in this order:
 
 1. A track written by a person: `en`, `en-US`, `en-GB`, then any other
    `en-*` from A to Z.
-2. Otherwise the automatic captions: `en`, then the first file by name
-   (`en-orig`).
+2. Otherwise the automatic captions: `en-orig`, the speech as
+   recognised, then `en`, then the first file by name. On a video with
+   dubbed audio, `en` can be another language's captions translated back
+   into English.
+
+If a person's English track exists but its download fails, the video is
+retried later instead of using the automatic captions.
 
 If yt-dlp wrote no track list, every file is ranked as in step 2.
 

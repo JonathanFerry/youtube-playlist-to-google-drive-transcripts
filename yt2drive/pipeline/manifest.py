@@ -150,6 +150,7 @@ class Entry:
     processed_at: str = ""
     last_seen_in_playlist: str = ""
     note: str = ""
+    text_rules: int = 0  # clean.TEXT_RULES when the text was made; 0: before it was recorded
 
     def to_dict(self) -> dict:
         return asdict(self)

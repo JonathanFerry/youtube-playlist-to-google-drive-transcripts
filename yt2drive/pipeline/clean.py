@@ -27,6 +27,12 @@ import html
 import re
 from dataclasses import dataclass, field
 
+# Raise this when a change here, or to which captions are used (fetch.py),
+# changes the text of a transcript: `yt2drive refresh` makes again those
+# recorded with a lower number. 1: from 1.3.0's rolling-caption cleaner on
+# (a transcript made before then has none recorded).
+TEXT_RULES = 1
+
 SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished line
 
 TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")

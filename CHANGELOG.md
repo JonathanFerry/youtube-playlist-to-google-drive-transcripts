@@ -3,6 +3,35 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-19
+
+Transcripts made by an earlier version can be brought up to date.
+
+### Added
+- **`yt2drive refresh`** fetches the captions of finished videos again
+  and, where the text comes out different, overwrites the same Drive
+  file, so links keep working. Until now a fix to the caption cleaner,
+  such as 1.3.0's for spoken repeats and misplaced lines, reached only
+  videos added after it. It is a dry run by default, goes at the pace
+  set in `config.toml`, carries on where a stopped run left off, and
+  saves each old text in `refresh-backup/` first. It leaves alone, and
+  lists, files a person has added to or whose new text would be worse:
+  much shorter, a passage or the punctuation missing, or all in
+  capitals. See [usage](docs/usage.md#bringing-old-transcripts-up-to-date).
+- The manifest records which caption rules made each transcript
+  (`text_rules`). Manifests from earlier versions need no change.
+
+### Fixed
+- **No more machine translations in place of the speech.** Two kinds of
+  video could get English that YouTube had translated back from another
+  language: a video with dubbed audio, whose automatic `en` captions can
+  come from a dub (`en-orig`, the speech as recognised, is now used),
+  and a video with human captions in other languages, whose English
+  translations were requested and, when refused, kept the real English
+  track from being fetched (they are no longer requested).
+- When a person's English captions exist but their download fails, the
+  video is retried later instead of using the automatic ones.
+
 ## [1.3.2] - 2026-12-18
 
 Small fixes to the exit-code contract that 1.3.1 set out: 2 means "try

@@ -226,7 +226,7 @@ def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
     assert fetch.ytdlp_path() == str(script)
     videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
     assert videos == [fetch.Video("aaaaaaaaaaa", "First"), fetch.Video("bbbbbbbbbbb", "Second")]
-    assert "manual" in real_captions("aaaaaaaaaaa")  # the en track wins over en-orig
+    assert "orig" in real_captions("aaaaaaaaaaa")  # the speech as recognised
 
 
 # Stand-in for yt-dlp's caption download. It reads the video's tracks
@@ -246,6 +246,8 @@ vid = args[-1].rsplit("=", 1)[-1]
 out = args[args.index("-o") + 1].replace("%(id)s", vid)
 manual, auto = video["manual"], [x for x in video["auto"] if x not in video["manual"]]
 available = manual + auto
+if "youtube:skip=translated_subs" not in args:
+    available += video.get("translated", [])
 if "--print-to-file" in args:
     i = args.index("--print-to-file")
     assert args[i + 1] == "%(subtitles)j"
@@ -256,7 +258,8 @@ for pattern in args[args.index("--sub-lang") + 1].split(","):
     wanted += [x for x in available if re.fullmatch(pattern, x, re.I) and x not in wanted]
 for lang in wanted:
     if lang == video.get("fail"):
-        sys.exit("ERROR: Unable to download video subtitles for 'en': HTTP Error 429")
+        error = video.get("error", "HTTP Error 429")
+        sys.exit(f"ERROR: Unable to download video subtitles for 'en': {error}")
     kind = "manual" if lang in manual else "auto"
     Path(f"{out}.{lang}.vtt").write_text(
         f"WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n{kind} {lang}\\n"
@@ -272,13 +275,18 @@ TRACK_CASES = {
     "en-US before en-GB": ({"manual": ["en-GB", "en-US"], "auto": AUTO}, "manual en-US"),
     "en-GB before other en-*": ({"manual": ["en-AU", "en-GB"], "auto": AUTO}, "manual en-GB"),
     "other en-* from A to Z": ({"manual": ["en-IE", "en-AU"], "auto": AUTO}, "manual en-AU"),
-    "only automatic: en": ({"manual": [], "auto": AUTO}, "auto en"),
+    "only automatic: en-orig": ({"manual": [], "auto": AUTO}, "auto en-orig"),
+    "automatic en without en-orig": ({"manual": [], "auto": ["ar-orig", "en"]}, "auto en"),
+    "translations of a person's captions are not requested": (
+        {"manual": ["ar", "en"], "auto": AUTO, "translated": ["en-ar"], "fail": "en-ar"},
+        "manual en",
+    ),
     "automatic en refused: en-orig": ({"manual": [], "auto": AUTO, "fail": "en"}, "auto en-orig"),
     "person en-GB survives a refused en": (
         {"manual": ["en-GB"], "auto": AUTO, "fail": "en"},
         "manual en-GB",
     ),
-    "a person's other language is ignored": ({"manual": ["es"], "auto": AUTO}, "auto en"),
+    "a person's other language is ignored": ({"manual": ["es"], "auto": AUTO}, "auto en-orig"),
 }
 
 
@@ -298,19 +306,41 @@ def test_track_choice(video, want, tmp_path, monkeypatch):
     assert want in real_captions("aaaaaaaaaaa")
 
 
+@POSIX_STAND_IN
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [("HTTP Error 429", fetch.RateLimited), ("HTTP Error 503", fetch.FetchFailed)],
+)
+def test_a_human_track_that_did_not_arrive_is_retried_later(error, kind, tmp_path, monkeypatch):
+    import json
+    import os
+    import sys
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP)
+    script.chmod(0o755)
+    (tmp_path / "tracks.json").write_text(
+        json.dumps({"manual": ["en"], "auto": ["en-orig"], "fail": "en", "error": error})
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    with pytest.raises(kind):
+        real_captions("aaaaaaaaaaa")
+
+
 def test_automatic_track_order_ignores_path_case_rules(tmp_path):
-    # Windows paths sort without case ("en-orig" < "en-US"); the choice
+    # Windows paths sort without case ("en-gb" < "en-US"); the choice
     # follows the file names as strings on every platform.
-    files = [PureWindowsPath(f"aaaaaaaaaaa.{x}.vtt") for x in ("en-orig", "en-US")]
+    files = [PureWindowsPath(f"aaaaaaaaaaa.{x}.vtt") for x in ("en-gb", "en-US")]
     assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
 
 
 def test_choose_track_without_a_track_list(tmp_path):
-    # When yt-dlp says nothing about who wrote the tracks, "en" wins,
-    # then the first file by name.
+    # When yt-dlp says nothing about who wrote the tracks, "en-orig" wins,
+    # then "en", then the first file by name.
     files = [tmp_path / f"aaaaaaaaaaa.{x}.vtt" for x in ("en-US", "en-orig", "en")]
-    assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en.vtt"
-    assert fetch.choose_track(files[:2], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
+    assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-orig.vtt"
+    assert fetch.choose_track(files[::2], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en.vtt"
+    assert fetch.choose_track(files[:1], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"
     assert fetch.choose_track(files, "aaaaaaaaaaa", {"en-US"}).name == "aaaaaaaaaaa.en-US.vtt"
 
 
