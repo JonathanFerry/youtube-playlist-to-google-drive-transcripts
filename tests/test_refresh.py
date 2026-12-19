@@ -164,6 +164,14 @@ class Refresh(Base):
         # Text that was in capitals already can still be brought up to date.
         self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
 
+    def test_a_long_passage_broken_up_by_everyday_phrases_counts_as_lost(self):
+        kept = " ".join(f"w{n}" for n in range(3000)) + " you know what I mean"
+        end = " ".join(
+            f"x{n}" + (" you know what I mean" if n % 37 == 36 else "") for n in range(300)
+        )
+        self.assertIn("lacks the passage", refresh.looks_worse(f"{kept} {end}", kept))
+        self.assertEqual(refresh.looks_worse(kept, f"{kept} {end}"), "")
+
     def test_captions_stuck_on_a_phrase_do_not_replace_good_ones(self):
         phrase = "and then we send one more message "
         old = "this is what we said at first " + phrase * 2 + "and that was it"

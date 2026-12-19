@@ -12,6 +12,8 @@ All notable changes to this project. Versions follow
 - On a video with dubbed audio, the English track can be a dub's captions
   translated into English. It is no longer used, also when it is the only
   one: the video then counts as having no English captions.
+- `refresh` now notices a long missing passage that has everyday phrases
+  in it; before, such phrases could hide the loss.
 - `refresh` leaves a transcript alone when the new captions are stuck on
   one phrase, repeated over and over.
 - Formatting typed into captions as text (`<i>`, `<b>`) is removed.

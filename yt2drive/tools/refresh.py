@@ -93,6 +93,7 @@ from yt2drive.tools.convert_to_markdown import load_jobs
 BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
 PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
+STRETCH, MISSING = 200, 0.9  # so does this many in a row with this share not found
 LOOPED = 5  # times running that a phrase of six words or more must repeat to count as stuck
 PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
@@ -179,15 +180,23 @@ def lost_passage(old: str, new: str) -> str:
     Two fetches of one track, or an automatic and a human-written track,
     differ in single words all through; only PASSAGE words in a row with
     no three of them together anywhere in new count. An incomplete
-    download ends in such a passage.
+    download ends in such a passage. Everyday phrases turn up elsewhere
+    and break up a long one, so a STRETCH of words nearly all missing
+    counts as well.
     """
     a, b = _words(old), _words(new)
     known = set(zip(b, b[1:], b[2:], strict=False))
-    run = 0
+    run = gone = 0
+    missing: list[bool] = []
     for i, three in enumerate(zip(a, a[1:], a[2:], strict=False)):
-        run = 0 if three in known else run + 1
+        missing.append(three not in known)
+        gone += missing[i] - (missing[i - STRETCH] if i >= STRETCH else 0)
+        run = run + 1 if missing[i] else 0
         if run == PASSAGE:
             return " ".join(a[i - PASSAGE + 1 : i - PASSAGE + 9])
+        if gone >= STRETCH * MISSING:
+            start = max(i - STRETCH + 1, 0)
+            return " ".join(a[start : start + 8])
     return ""
 
 
