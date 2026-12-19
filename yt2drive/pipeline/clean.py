@@ -15,7 +15,11 @@ Paris") is kept.
 
 Rolling auto-captions are recognised by the inline word timings
 (<00:00:01.234>) in their cue text. Any other track, such as captions
-written by a person, keeps every line of every cue, in order.
+written by a person, keeps every line of every cue, in order, with two
+exceptions. A cue given again with the same times and text is drawn twice
+on the screen, not said twice. And live television captions grow: each cue
+shows the lines of the one before, scrolled, with a word or a line added.
+In a track made that way, only what each cue adds is kept.
 
 Cue identifiers (the optional line before a timing line) are not text
 and are dropped; a number inside a cue's text is speech and is kept.
@@ -32,9 +36,11 @@ from dataclasses import dataclass, field
 # recorded with a lower number. 1: from 1.3.0's rolling-caption cleaner on
 # (a transcript made before then has none recorded). 2: typed formatting
 # tags and English translated from a dub are gone (1.4.1), and a word that
-# starts with a dot keeps the space before it (1.4.2).
-TEXT_RULES = 2
+# starts with a dot keeps the space before it (1.4.2). 3: captions that grow
+# word by word, and cues given more than once, no longer repeat (1.4.3).
+TEXT_RULES = 3
 
+GROWING_CUES = 8  # a track with fewer pairs of cues is too short to call growing
 SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished line
 
 TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")
@@ -128,11 +134,59 @@ def _rolling(cues: list[Cue]) -> list[str]:
     return [c.newest for c in cues if c.newest and c.end - c.start > SNAPSHOT]
 
 
+def _distinct(cues: list[Cue]) -> list[Cue]:
+    """The cues without those given again with the same times and text."""
+    seen = set()
+    out = []
+    for c in cues:
+        key = (c.start, c.end, tuple(c.lines))
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def _carried(before: list[str], now: list[str]) -> int:
+    """How many lines of the last cue this one still shows, its last line
+    perhaps longer by now."""
+    n = min(len(before), len(now))
+    while n:
+        old, new = before[-n:], now[:n]
+        longer = new[-1] == old[-1] or new[-1].startswith(old[-1] + " ")
+        if old[:-1] == new[:-1] and longer:
+            break
+        n -= 1
+    return n
+
+
+def _growing(cues: list[Cue]) -> list[str] | None:
+    """The lines of a track whose cues grow, each once; None for any other track.
+
+    One cue that opens with the line before it is speech ("No." - "No. Never.").
+    Only a track where most cues carry on the last one is made this way.
+    """
+    shown = [c.lines for c in cues if c.lines]
+    pairs = list(zip(shown, shown[1:], strict=False))
+    if len(pairs) < GROWING_CUES:
+        return None
+    if sum(a != b and _carried(a, b) > 0 for a, b in pairs) <= len(pairs) / 2:
+        return None
+    out = list(shown[0])
+    for before, now in pairs:
+        n = _carried(before, now)
+        out[len(out) - n :] = now
+    return out
+
+
 def vtt_to_text(vtt: str) -> tuple[str, dict]:
     """Return (prose, stats). Stats are for reporting, not control flow."""
     cues = parse_cues(vtt)
     raw = [t for c in cues for t in c.lines]
-    kept = _rolling(cues) if any(c.timed for c in cues) else raw
+    if any(c.timed for c in cues):
+        kept = _rolling(cues)
+    else:
+        cues = _distinct(cues)
+        kept = _growing(cues) or [t for c in cues for t in c.lines]
     body = WS.sub(" ", " ".join(kept)).strip()
     body = PUNCT_SPACE.sub(r"\1", body)
     return body, {

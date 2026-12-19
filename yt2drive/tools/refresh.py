@@ -19,8 +19,9 @@ A file is left as it is, and listed, when:
     or added a note or a paragraph), or it is a Google Doc
   - it was not made from captions
   - the new text looks worse, on a second download too: much shorter than
-    the old (less than 80%), a passage of the old one missing, or all in
-    capitals where the old one is not (as some TV captions are)
+    the old (less than 80%) unless the old one repeats itself, a passage of
+    the old one missing, or all in capitals where the old one is not
+    (as some TV captions are)
 A word corrected by hand inside the text cannot be told from the original
 and is lost; before each file is overwritten, its old text is saved in the
 refresh-backup folder beside the manifests.
@@ -94,6 +95,7 @@ BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
 PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
 STRETCH, MISSING = 200, 0.9  # so does this many in a row with this share not found
+REPEATED = 1 / 3  # an old text with this share of its phrases said before has lines in it twice
 LOOPED = 5  # times running that a phrase of six words or more must repeat to count as stuck
 PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
@@ -225,10 +227,19 @@ def loops(text: str) -> str:
     return ""
 
 
+def repeats(text: str) -> float:
+    """The share of a text's eight-word phrases that it has already said."""
+    ws = _words(text)
+    phrases = [tuple(ws[i : i + 8]) for i in range(len(ws) - 7)]
+    return 1 - len(set(phrases)) / len(phrases) if phrases else 0.0
+
+
 def looks_worse(old: str, new: str) -> str:
     """Why new must not replace old, or ""."""
     before, words = len(old.split()), len(new.split())
-    if not words or words < SHORTEST * before:
+    # An old text that has its lines several times over should get shorter;
+    # what it says is still looked for below.
+    if not words or (words < SHORTEST * before and repeats(old) < REPEATED):
         return f"the new text is much shorter: {before} -> {words} words"
     if in_capitals(new) and not in_capitals(old):
         return "the new captions are all in capitals"

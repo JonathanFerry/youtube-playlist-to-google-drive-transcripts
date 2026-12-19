@@ -181,6 +181,14 @@ class Refresh(Base):
         # A chant or a chorus of few words is speech.
         self.assertEqual(refresh.looks_worse(old, old + " let them through" * 8), "")
 
+    def test_a_text_that_has_its_lines_twice_may_get_shorter(self):
+        lines = [" ".join(f"w{n}x{k}" for k in range(9)) for n in range(40)]
+        new = " ".join(lines)
+        old = " ".join(f"{line} {line} {line}" for line in lines)
+        self.assertEqual(refresh.looks_worse(old, new), "")
+        self.assertIn("lacks the passage", refresh.looks_worse(old, " ".join(lines[:20])))
+        self.assertIn("much shorter", refresh.looks_worse(new, " ".join(lines[:20])))
+
     def test_unpunctuated_captions_do_not_replace_punctuated_ones(self):
         fid = self.add(A, "We said: no, to it. And then, we left.")
         self.track((A, fid))
@@ -393,5 +401,9 @@ def test_changed_caption_rules_need_a_new_number():
     ]
     texts.append(clean.vtt_to_text(vtt("&gt;&gt; no, no", "no, not yet", "[Music]"))[0])
     texts.append(clean.vtt_to_text(vtt("&lt;i&gt;so&lt;/i&gt; , the .env file"))[0])
+    growing = [
+        " ".join("a caption that grows by one word each time".split()[:n]) for n in range(1, 10)
+    ]
+    texts.append(clean.vtt_to_text(vtt(*growing, growing[-1]))[0])
     digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
-    assert (clean.TEXT_RULES, digest) == (2, "be84d23ede96bdc0")
+    assert (clean.TEXT_RULES, digest) == (3, "f38897716b995d27")

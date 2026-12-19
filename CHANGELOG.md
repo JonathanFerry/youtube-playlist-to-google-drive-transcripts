@@ -3,6 +3,17 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.3] - 2026-12-19
+
+### Fixed
+- Live television captions that grow word by word ("NEWS", "NEWS
+  REPORTER", ...) came out with every step in the text. Each word is now
+  kept once.
+- A caption given several times at the same moment is kept once.
+- `refresh` accepts a much shorter text when the old one repeats itself
+  like this, if nothing that was said is missing. It fetches the captions
+  of every finished video once more.
+
 ## [1.4.2] - 2026-12-19
 
 ### Fixed
@@ -711,6 +722,8 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.4.3]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.2...v1.4.3
+[1.4.2]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.1...v1.3.2

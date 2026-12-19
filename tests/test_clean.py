@@ -191,3 +191,47 @@ def test_formatting_typed_as_text_is_removed():
         "\n00:00:03.000 --> 00:00:05.000\nif a &lt; b and c &gt; d\n"
     )
     assert vtt_to_text(vtt)[0] == "Still here now if a < b and c > d"
+
+
+def _vtt(cues):
+    return "WEBVTT\n\n" + "\n\n".join(
+        f"00:{n // 60:02}:{n % 60:02}.000 --> 00:{n // 60:02}:{n % 60:02}.900\n" + "\n".join(lines)
+        for n, lines in cues
+    )
+
+
+SPEECH = [
+    "The river rose again last night,",
+    "and the old bridge was closed",
+    "The river was closed, no no no,",
+    "until the water fell.",
+]
+
+
+def test_captions_that_grow_word_by_word_are_kept_once():
+    shown, cues = [], []
+    for line in SPEECH:
+        words = line.split()
+        for k in range(1, len(words) + 1):
+            cues.append([*shown, " ".join(words[:k])])
+        shown = [*shown, line][-2:]
+        cues.append(shown)  # the top line scrolls away, nothing is added
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == " ".join(SPEECH)
+
+
+def test_captions_that_scroll_by_whole_lines_are_kept_once():
+    lines = [f"line {n} of what was said" for n in range(12)]
+    cues = [lines[max(n - 2, 0) : n + 1] for n in range(12)]
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == " ".join(lines)
+
+
+def test_a_few_captions_that_open_with_the_last_one_are_speech():
+    cues = [[f"Question {n}?"] for n in range(12)]
+    cues[4:6] = [["No."], ["No.", "Never."]]
+    want = " ".join(line for cue in cues for line in cue)
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == want
+
+
+def test_a_cue_given_several_times_at_one_time_is_kept_once():
+    cues = [(0, ["It is true."]), (0, ["It is true."]), (0, ["So it is."]), (5, ["It is true."])]
+    assert clean.vtt_to_text(_vtt(cues))[0] == "It is true. So it is. It is true."
