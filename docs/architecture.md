@@ -299,7 +299,10 @@ timed cues and reads that layout rather than comparing text: it keeps
 the last line of each rolling cue and skips the ~10 ms snapshots. Because no words are
 matched against other words, speech the speaker really repeats ("no,
 no") is kept. Rolling auto-captions are recognised by their inline word
-timings; other tracks keep every line of every cue.
+timings; other tracks keep every line of every cue, except a cue given
+again with the same times and text. Live television captions, where each
+cue shows the last one with a word or a line added, keep only what each
+cue adds.
 
 ## Output format
 
