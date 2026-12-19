@@ -93,6 +93,8 @@ from yt2drive.tools.convert_to_markdown import load_jobs
 BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
 PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
+STRETCH, MISSING = 200, 0.9  # so does this many in a row with this share not found
+LOOPED = 5  # times running that a phrase of six words or more must repeat to count as stuck
 PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
 
@@ -178,15 +180,23 @@ def lost_passage(old: str, new: str) -> str:
     Two fetches of one track, or an automatic and a human-written track,
     differ in single words all through; only PASSAGE words in a row with
     no three of them together anywhere in new count. An incomplete
-    download ends in such a passage.
+    download ends in such a passage. Everyday phrases turn up elsewhere
+    and break up a long one, so a STRETCH of words nearly all missing
+    counts as well.
     """
     a, b = _words(old), _words(new)
     known = set(zip(b, b[1:], b[2:], strict=False))
-    run = 0
+    run = gone = 0
+    missing: list[bool] = []
     for i, three in enumerate(zip(a, a[1:], a[2:], strict=False)):
-        run = 0 if three in known else run + 1
+        missing.append(three not in known)
+        gone += missing[i] - (missing[i - STRETCH] if i >= STRETCH else 0)
+        run = run + 1 if missing[i] else 0
         if run == PASSAGE:
             return " ".join(a[i - PASSAGE + 1 : i - PASSAGE + 9])
+        if gone >= STRETCH * MISSING:
+            start = max(i - STRETCH + 1, 0)
+            return " ".join(a[start : start + 8])
     return ""
 
 
@@ -200,6 +210,21 @@ def punctuation(text: str) -> float:
     return len(re.findall(r"[^\W_][.,?!]", text)) / max(len(text.split()), 1)
 
 
+def loops(text: str) -> str:
+    """The first phrase of six to twenty words said LOOPED times running, or "".
+
+    Captions made by speech recognition can get stuck on a sentence.
+    """
+    ws = _words(text)
+    for n in range(6, 21):
+        run = 0
+        for i in range(len(ws) - n):
+            run = run + 1 if ws[i] == ws[i + n] else 0
+            if run == n * (LOOPED - 1):
+                return " ".join(ws[i + 1 : i + 1 + n])
+    return ""
+
+
 def looks_worse(old: str, new: str) -> str:
     """Why new must not replace old, or ""."""
     before, words = len(old.split()), len(new.split())
@@ -209,6 +234,9 @@ def looks_worse(old: str, new: str) -> str:
         return "the new captions are all in capitals"
     if punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
         return "the new captions have lost the punctuation"
+    stuck = loops(new)
+    if stuck and not loops(old):
+        return f'the new captions repeat "{stuck}" over and over'
     lost = lost_passage(old, new)
     return f'the new text lacks the passage "{lost}..."' if lost else ""
 
@@ -280,6 +308,7 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
         pace["delay"] = min(pace["delay"] * 1.5, 60.0)
 
     breaker = CircuitBreaker()
+    throttled = False  # whether the video before this one was refused with a 429
     for i, entry in enumerate(todo, 1):
         began = time.monotonic()
         try:
@@ -292,8 +321,15 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
                 on_throttle,
                 pace["delay"],
             )
-        except (fetch.RateLimited, QuotaExhausted) as exc:
+        except QuotaExhausted as exc:
             raise Stopped(str(exc)) from exc
+        except fetch.RateLimited as exc:
+            # YouTube can refuse one video for hours while it serves the
+            # others: only a second one in a row means it is throttling.
+            if throttled:
+                raise Stopped(str(exc)) from exc
+            throttled = True
+            outcome, detail, words = "error", "YouTube refused its captions (429)", 0
         except Exception as exc:
             prefix = f"{sync.FETCH_FAILED}: " if isinstance(exc, fetch.FetchFailed) else ""
             outcome, detail, words = "error", f"{prefix}{str(exc)[:160]}", 0
@@ -302,6 +338,7 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
             )
         else:
             breaker.record_success()
+            throttled = False
         counts[outcome] += 1
         print(f"  [{i}/{len(todo)}] {outcome:7} {entry.title[:50]}: {detail}", flush=True)
         if outcome in (LOOK, "error"):

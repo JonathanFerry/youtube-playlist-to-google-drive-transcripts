@@ -37,6 +37,8 @@ SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished lin
 
 TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")
 ANY_TAG = re.compile(r"<[^>]+>")
+# Markup typed into the captions as text ("&lt;i&gt;"): seen once unescaped.
+TYPED_TAG = re.compile(r"</?(?:i|b|u|font)(?:\s[^<>]*)?>", re.I)
 TIMESTAMP = r"(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})"
 CUE_TIMING = re.compile(TIMESTAMP + r"\s+-->\s+" + TIMESTAMP)
 # A leading speaker label: "[JOHN]", "- [Man]:", "[Speaker 2]". Only a
@@ -67,7 +69,7 @@ def _seconds(h, m, s, ms) -> float:
 def _clean_line(raw: str) -> str:
     s = TIMING_TAG.sub("", raw)
     s = ANY_TAG.sub("", s)
-    s = html.unescape(s)
+    s = TYPED_TAG.sub("", html.unescape(s))
     s = NONSPEECH.sub("", s)
     s = SPEAKER_MARK.sub("", s)
     s = TURN_MARK.sub("", s)

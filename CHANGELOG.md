@@ -3,6 +3,21 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.1] - 2026-12-19
+
+### Fixed
+- `refresh` no longer stops for good at a video whose captions YouTube
+  keeps refusing: it lists the video and goes on. Two in a row still
+  stop the run.
+- On a video with dubbed audio, the English track can be a dub's captions
+  translated into English. It is no longer used, also when it is the only
+  one: the video then counts as having no English captions.
+- `refresh` now notices a long missing passage that has everyday phrases
+  in it; before, such phrases could hide the loss.
+- `refresh` leaves a transcript alone when the new captions are stuck on
+  one phrase, repeated over and over.
+- Formatting typed into captions as text (`<i>`, `<b>`) is removed.
+
 ## [1.4.0] - 2026-12-19
 
 Transcripts made by an earlier version can be brought up to date.
@@ -681,6 +696,8 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.4.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.2...v1.4.0
 [1.3.2]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.2.1...v1.3.0

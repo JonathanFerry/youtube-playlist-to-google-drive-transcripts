@@ -164,6 +164,23 @@ class Refresh(Base):
         # Text that was in capitals already can still be brought up to date.
         self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
 
+    def test_a_long_passage_broken_up_by_everyday_phrases_counts_as_lost(self):
+        kept = " ".join(f"w{n}" for n in range(3000)) + " you know what I mean"
+        end = " ".join(
+            f"x{n}" + (" you know what I mean" if n % 37 == 36 else "") for n in range(300)
+        )
+        self.assertIn("lacks the passage", refresh.looks_worse(f"{kept} {end}", kept))
+        self.assertEqual(refresh.looks_worse(kept, f"{kept} {end}"), "")
+
+    def test_captions_stuck_on_a_phrase_do_not_replace_good_ones(self):
+        phrase = "and then we send one more message "
+        old = "this is what we said at first " + phrase * 2 + "and that was it"
+        stuck = old.replace(phrase * 2, phrase * 9)
+        self.assertIn("over and over", refresh.looks_worse(old, stuck))
+        self.assertEqual(refresh.looks_worse(stuck, stuck + "so"), "")
+        # A chant or a chorus of few words is speech.
+        self.assertEqual(refresh.looks_worse(old, old + " let them through" * 8), "")
+
     def test_unpunctuated_captions_do_not_replace_punctuated_ones(self):
         fid = self.add(A, "We said: no, to it. And then, we left.")
         self.track((A, fid))
@@ -242,16 +259,28 @@ class Refresh(Base):
         self.captions = {
             A: vtt("one two three"),
             B: fetch.RateLimited("429"),
-            C: vtt("one two three"),
+            C: fetch.RateLimited("429"),
         }
         self.assertEqual(self.cli(refresh, "--apply"), 2)
         self.assertEqual(
             [self.entries()[v]["text_rules"] for v in (A, B, C)], [clean.TEXT_RULES, 0, 0]
         )
         self.fetched.clear()
-        self.captions[B] = vtt("one two three")
+        self.captions[B] = self.captions[C] = vtt("one two three")
         self.assertEqual(self.cli(refresh, "--apply"), 0)
-        self.assertEqual(self.fetched, [B, C])
+        self.assertEqual(self.fetched, [C, B])
+
+    def test_one_video_youtube_keeps_refusing_does_not_hold_up_the_rest(self):
+        ids = {v: self.add(v, "one two") for v in (A, B, C)}
+        self.track(*ids.items())
+        self.captions = dict.fromkeys(ids, vtt("one two three"))
+        self.captions[A] = fetch.RateLimited("429")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertEqual(
+            [self.entries()[v]["text_rules"] for v in (A, B, C)],
+            [0, clean.TEXT_RULES, clean.TEXT_RULES],
+        )
+        self.assertIn("refused its captions", self.entries()[A]["note"])
 
     def test_failures_in_a_row_stop_the_run(self):
         rows = [(f"v{n:010d}", self.add(f"v{n:010d}", "one two")) for n in range(8)]

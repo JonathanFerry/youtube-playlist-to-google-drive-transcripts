@@ -253,6 +253,9 @@ if "--print-to-file" in args:
     assert args[i + 1] == "%(subtitles)j"
     body = json.dumps({x: [{"ext": "vtt"}] for x in manual}) if manual else "NA"
     Path(args[i + 2]).write_text(body + "\\n")
+    i = args.index("--print-to-file", i + 1)
+    assert args[i + 1] == "%(automatic_captions.en.0.url)s"
+    Path(args[i + 2]).write_text(video.get("en_url", "https://x/?kind=asr&lang=en") + "\\n")
 wanted = []
 for pattern in args[args.index("--sub-lang") + 1].split(","):
     wanted += [x for x in available if re.fullmatch(pattern, x, re.I) and x not in wanted]
@@ -325,6 +328,35 @@ def test_a_human_track_that_did_not_arrive_is_retried_later(error, kind, tmp_pat
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
     with pytest.raises(kind):
         real_captions("aaaaaaaaaaa")
+
+
+@POSIX_STAND_IN
+@pytest.mark.parametrize(
+    ("tracks", "want"),
+    [
+        ({"auto": ["en"]}, None),
+        ({"auto": ["en"], "fail": "en"}, None),  # YouTube refuses such a track for hours
+        ({"auto": ["en-orig", "en"]}, "en-orig"),
+        ({"auto": ["en-orig"], "fail": "en-orig"}, fetch.RateLimited),
+        ({"manual": ["en"], "auto": []}, "en"),
+    ],
+)
+def test_english_translated_from_a_dub_is_no_caption(tracks, want, tmp_path, monkeypatch):
+    import json
+    import os
+    import sys
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP.replace("for 'en'", "for '{lang}'"))
+    script.chmod(0o755)
+    url = "https://x/?kind=asr&lang=ar&tlang=en"
+    (tmp_path / "tracks.json").write_text(json.dumps({"manual": [], "en_url": url, **tracks}))
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    if isinstance(want, str):
+        assert want in real_captions("aaaaaaaaaaa")
+    else:
+        with pytest.raises(want or fetch.NoCaptions):
+            real_captions("aaaaaaaaaaa")
 
 
 def test_automatic_track_order_ignores_path_case_rules(tmp_path):
