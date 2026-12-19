@@ -280,6 +280,7 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
         pace["delay"] = min(pace["delay"] * 1.5, 60.0)
 
     breaker = CircuitBreaker()
+    throttled = False  # whether the video before this one was refused with a 429
     for i, entry in enumerate(todo, 1):
         began = time.monotonic()
         try:
@@ -292,8 +293,15 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
                 on_throttle,
                 pace["delay"],
             )
-        except (fetch.RateLimited, QuotaExhausted) as exc:
+        except QuotaExhausted as exc:
             raise Stopped(str(exc)) from exc
+        except fetch.RateLimited as exc:
+            # YouTube can refuse one video for hours while it serves the
+            # others: only a second one in a row means it is throttling.
+            if throttled:
+                raise Stopped(str(exc)) from exc
+            throttled = True
+            outcome, detail, words = "error", "YouTube refused its captions (429)", 0
         except Exception as exc:
             prefix = f"{sync.FETCH_FAILED}: " if isinstance(exc, fetch.FetchFailed) else ""
             outcome, detail, words = "error", f"{prefix}{str(exc)[:160]}", 0
@@ -302,6 +310,7 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
             )
         else:
             breaker.record_success()
+            throttled = False
         counts[outcome] += 1
         print(f"  [{i}/{len(todo)}] {outcome:7} {entry.title[:50]}: {detail}", flush=True)
         if outcome in (LOOK, "error"):

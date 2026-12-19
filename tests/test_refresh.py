@@ -242,16 +242,28 @@ class Refresh(Base):
         self.captions = {
             A: vtt("one two three"),
             B: fetch.RateLimited("429"),
-            C: vtt("one two three"),
+            C: fetch.RateLimited("429"),
         }
         self.assertEqual(self.cli(refresh, "--apply"), 2)
         self.assertEqual(
             [self.entries()[v]["text_rules"] for v in (A, B, C)], [clean.TEXT_RULES, 0, 0]
         )
         self.fetched.clear()
-        self.captions[B] = vtt("one two three")
+        self.captions[B] = self.captions[C] = vtt("one two three")
         self.assertEqual(self.cli(refresh, "--apply"), 0)
-        self.assertEqual(self.fetched, [B, C])
+        self.assertEqual(self.fetched, [C, B])
+
+    def test_one_video_youtube_keeps_refusing_does_not_hold_up_the_rest(self):
+        ids = {v: self.add(v, "one two") for v in (A, B, C)}
+        self.track(*ids.items())
+        self.captions = dict.fromkeys(ids, vtt("one two three"))
+        self.captions[A] = fetch.RateLimited("429")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertEqual(
+            [self.entries()[v]["text_rules"] for v in (A, B, C)],
+            [0, clean.TEXT_RULES, clean.TEXT_RULES],
+        )
+        self.assertIn("refused its captions", self.entries()[A]["note"])
 
     def test_failures_in_a_row_stop_the_run(self):
         rows = [(f"v{n:010d}", self.add(f"v{n:010d}", "one two")) for n in range(8)]

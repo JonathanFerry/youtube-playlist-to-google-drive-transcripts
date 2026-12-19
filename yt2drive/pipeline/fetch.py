@@ -253,6 +253,7 @@ SUB_LANGS = "en-orig,en-US,en-GB,en-.*,en"
 # Human-written tracks in order of preference; other en-* follow, A to Z.
 HUMAN_ORDER = ("en", "en-US", "en-GB")
 TRACKS_FILE = "tracks.json"
+AUTO_EN_FILE = "auto-en.txt"  # the address of the automatic "en" track
 
 
 def _lang(path: Path, video_id: str) -> str:
@@ -276,6 +277,16 @@ def _human_langs(tmpdir: Path) -> set[str] | None:
     except ValueError:
         return set()  # "NA": the video has no human-written tracks
     return set(tracks) if isinstance(tracks, dict) else set()
+
+
+def _en_is_translated(tmpdir: Path) -> bool:
+    """Whether the automatic "en" track is another language's captions
+    (those of a dub, say) translated into English by YouTube."""
+    try:
+        address = (tmpdir / AUTO_EN_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return "tlang=" in address
 
 
 def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Path:
@@ -331,6 +342,9 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             "--print-to-file",
             "%(subtitles)j",
             str(tmpdir / TRACKS_FILE),
+            "--print-to-file",
+            "%(automatic_captions.en.0.url)s",
+            str(tmpdir / AUTO_EN_FILE),
             "-o",
             str(tmpdir / "%(id)s"),
             "--",
@@ -342,6 +356,13 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
             raise FetchFailed(f"yt-dlp timed out after {TIMEOUT}s") from None
 
         files = sorted(tmpdir.glob("*.vtt"), key=lambda f: f.name)
+        human = _human_langs(tmpdir)
+        if "en" not in (human or ()) and _en_is_translated(tmpdir):
+            # Not what was said. YouTube often refuses it with a 429 too,
+            # which then says nothing about the next video.
+            files = [f for f in files if _lang(f, video_id) != "en"]
+            if not files and (proc.returncode == 0 or "for 'en':" in proc.stderr):
+                raise NoCaptions("only English captions translated from another language")
         if not files:
             if _is_rate_limited(proc.stderr):
                 raise RateLimited("YouTube is throttling caption requests")
@@ -353,7 +374,6 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
                 raise FetchFailed(last[-1][:160] if last else f"yt-dlp exited {proc.returncode}")
             raise NoCaptions("no English caption track")
 
-        human = _human_langs(tmpdir)
         wanted = {x for x in human or () if x == "en" or x.startswith("en-")}
         got = {_lang(f, video_id) for f in files}
         if wanted and not wanted & got and proc.returncode != 0:
