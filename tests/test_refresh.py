@@ -197,6 +197,20 @@ class Refresh(Base):
         self.assertIn("lost the punctuation", self.out.getvalue())
         self.assertIn("We said: no,", self.drive.store[fid]["content"])
 
+    def test_a_transcript_in_capitals_gives_way_to_ordinary_captions(self):
+        # Live television captions have punctuation; the automatic ones that replace them may not.
+        fid = self.add(A, "WE SAID: NO, TO IT. THEN, WE LEFT.")
+        self.track((A, fid))
+        self.captions[A] = vtt("we said no to it and then we left")
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertIn("we said no to it", self.drive.store[fid]["content"])
+
+    def test_captions_of_part_of_a_video_give_way_to_those_of_all_of_it(self):
+        start = "Hello, and welcome. Tonight, we debate."
+        whole = "hello and welcome tonight we debate " + " ".join(f"w{n}" for n in range(60))
+        self.assertEqual(refresh.looks_worse(start, whole), "")
+        self.assertIn("lost the punctuation", refresh.looks_worse(start, whole[:35]))
+
     def test_an_edit_made_during_the_download_is_kept(self):
         fid = self.add(A, "one two three")
         self.track((A, fid))
@@ -406,4 +420,4 @@ def test_changed_caption_rules_need_a_new_number():
     ]
     texts.append(clean.vtt_to_text(vtt(*growing, growing[-1]))[0])
     digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
-    assert (clean.TEXT_RULES, digest) == (3, "f38897716b995d27")
+    assert (clean.TEXT_RULES, digest) == (4, "f38897716b995d27")

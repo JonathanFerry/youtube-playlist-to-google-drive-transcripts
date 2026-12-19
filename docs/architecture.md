@@ -277,7 +277,11 @@ with `--extractor-args youtube:skip=translated_subs`. One file is then
 chosen in this order:
 
 1. A track written by a person: `en`, `en-US`, `en-GB`, then any other
-   `en-*` from A to Z.
+   `en-*` from A to Z. Television channels upload the closed captions
+   of the broadcast, typed live: in capitals, and often with many words
+   left out. Other tracks cover only the start of a video. So a person's
+   track that is in capitals, or has under 80% of the words of the
+   automatic one, is passed over when there is an automatic one.
 2. Otherwise the automatic captions: `en-orig`, the speech as
    recognised, then `en`, then the first file by name. On a video with
    dubbed audio, or in another language, `en` can be captions
