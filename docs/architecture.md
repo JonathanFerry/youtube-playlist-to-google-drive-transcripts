@@ -99,13 +99,23 @@ ones.
 | `no_captions` | No English caption track | retried |
 | `unavailable` | Private, deleted or region-blocked | retried |
 | `failed` | Unexpected error | retried |
+| `skipped` | Left out for good by a person, who sets this in the file | skipped |
 
-Only `completed` suppresses reprocessing, so a video that gains captions
-or becomes public later is picked up automatically. A save writes a
+Only `completed` and `skipped` suppress reprocessing, so a video that
+gains captions or becomes public later is picked up automatically. A save writes a
 temporary file in the same directory, flushes it, and replaces the old
 file in one step; if that fails, the last good manifest is left as it
-was and the run stops with exit 5. Manifests carry a schema number, and
-a manifest with unknown keys from a newer version still loads.
+was and the run stops with exit 5.
+
+A manifest is checked each time a command reads it, and a wrong one is
+refused whole, untouched (exit 6 in `sync`): a schema number this version
+does not know, an entry filed under another video's ID, an unknown status,
+or a value of the wrong type. Guessing at those could upload a file twice
+or lose track of it. Keys this version does not know are ignored, and
+manifests from before the schema number was recorded load as they are. One
+thing is repaired instead: an entry marked `completed` without a Drive file
+counts as failed and is done again. If the file is in the folder after all,
+it is found by its video ID and not uploaded twice.
 
 ## Telling videos apart
 
@@ -297,12 +307,22 @@ retried later instead of using the automatic captions.
 
 Now and then YouTube sends only the first part of a track, and yt-dlp
 reports success. Whole tracks end with a blank line, nearly always at
-95% of the video or later. So a track that breaks off in the middle of a
-line, or ends before 90% of the video, is downloaded again, up to twice.
-It is used when a second download is the same, since some captions do
-stop early (music at the end, say); the run then says so. If no two
-downloads agree, the video is recorded as `failed` and tried again on
-the next run.
+95% of the video or later. A track that does not is downloaded again, up
+to twice:
+
+- **One of the two signs alone is a doubt.** Some captions do stop early
+  (music at the end, say), and a file can be written without the blank
+  line. The track is used when a second download is the same, and the run
+  says so.
+- **Both signs together, or a track that stops inside a timing line or a
+  tag, mean that it is cut.** It is never used, also when it comes back
+  the same each time.
+
+If no download can be used, the video is recorded as `failed` and tried
+again on the next run. What cannot be noticed is a track cut exactly
+between two captions that comes back the same twice: it looks like one
+that stops early. `refresh --short` looks for those afterwards (see
+[usage](usage.md#bringing-old-transcripts-up-to-date)).
 
 If yt-dlp wrote no track list, every file is ranked as in step 2.
 
@@ -312,12 +332,15 @@ YouTube's automatic captions roll: each cue shows the line already
 shown and then the new line, and a ~10 ms cue between them shows the
 finished line again, so naive concatenation repeats most sentences two
 or three times. `yt2drive/pipeline/clean.py` parses the WebVTT into
-timed cues and reads that layout rather than comparing text: it keeps
-the last line of each rolling cue and skips the ~10 ms snapshots. Because no words are
-matched against other words, speech the speaker really repeats ("no,
-no") is kept. Rolling auto-captions are recognised by their inline word
-timings; other tracks keep every line of every cue, except a cue given
-again with the same times and text. Live television captions, where each
+timed cues and reads that layout: the last line of a rolling cue is
+always new, so speech the speaker really repeats ("no, no") is kept, and
+the lines above it are dropped only when the cue before showed them.
+
+Inline word timings alone do not make a track rolling, because a person
+can time captions too. A timed track rolls when most of its cues open
+with the line already on the screen; in YouTube's own tracks, all of them
+do. Other tracks keep every line of every cue, except a cue given again
+with the same times and text. Live television captions, where each
 cue shows the last one with a word or a line added, keep only what each
 cue adds.
 

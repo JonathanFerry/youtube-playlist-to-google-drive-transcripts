@@ -183,6 +183,7 @@ def entry(vid, status, note="", seen="2026-12-02", title=None):
         "status": status,
         "title": title or f"Video {vid}",
         "note": note,
+        "drive_file_id": f"file-{vid}" if status == "completed" else "",
         "last_seen_in_playlist": seen,
     }
 

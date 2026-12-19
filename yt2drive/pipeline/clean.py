@@ -7,19 +7,20 @@ word. Between cues a ~10 ms cue shows the finished line again, followed
 by a blank line. Naive concatenation repeats most sentences two or three
 times.
 
-The cleaner reads that layout instead of comparing text: from each
-rolling cue it keeps only the last line, the one that is new, and it
-skips the ~10 ms snapshot cues. No words are matched against other
-words, so speech the speaker really repeats ("no no", "in Paris, in
-Paris") is kept.
+The cleaner reads that layout: the last line of a rolling cue is new,
+whatever it says, so speech the speaker really repeats ("no no", "in
+Paris, in Paris") is kept. The lines above it are dropped only when the
+cue before did show them.
 
-Rolling auto-captions are recognised by the inline word timings
-(<00:00:01.234>) in their cue text. Any other track, such as captions
-written by a person, keeps every line of every cue, in order, with two
-exceptions. A cue given again with the same times and text is drawn twice
-on the screen, not said twice. And live television captions grow: each cue
-shows the lines of the one before, scrolled, with a word or a line added.
-In a track made that way, only what each cue adds is kept.
+Inline word timings (<00:00:01.234>) alone do not make a track rolling:
+a person can time captions too, and then each cue's lines are all new. A
+timed track rolls when most of its cues open with the line on the screen.
+Any other track, such as captions written by a person, keeps every line
+of every cue, in order, with two exceptions. A cue given again with the
+same times and text is drawn twice on the screen, not said twice. And
+live television captions grow: each cue shows the lines of the one
+before, scrolled, with a word or a line added. In a track made that way,
+only what each cue adds is kept.
 
 Cue identifiers (the optional line before a timing line) are not text
 and are dropped; a number inside a cue's text is speech and is kept.
@@ -39,6 +40,8 @@ from dataclasses import dataclass, field
 # starts with a dot keeps the space before it (1.4.2). 3: captions that grow
 # word by word, and cues given more than once, no longer repeat (1.4.3).
 # 4: a broadcaster's live captions give way to the automatic ones (1.4.4).
+# Not raised for 1.4.6, which changes only tracks that are timed but do not
+# roll: rare, and `yt2drive refresh --short` finds what they left out.
 TEXT_RULES = 4
 
 GROWING_CUES = 8  # a track with fewer pairs of cues is too short to call growing
@@ -124,15 +127,28 @@ def _cue_from_block(block: list[str]) -> Cue | None:
     return None
 
 
-def _rolling(cues: list[Cue]) -> list[str]:
-    """The new line of each rolling cue, in order.
+def _rolling(cues: list[Cue]) -> list[str] | None:
+    """The lines of a rolling track, each once; None for any other track.
 
-    A rolling cue is [line already shown, new line], so only its last
-    line is new. A snapshot cue (~10 ms, or ending in a blank line) only
-    repeats a finished line and is skipped. A new line that cleans to
-    nothing, such as "[Music]", adds nothing.
+    A rolling cue is the line or lines already shown, then a new one. Its
+    last line is new even when it repeats the one above. A snapshot cue
+    (~10 ms, or ending in a blank line) has no new line. A line is dropped
+    only when the cue before showed it, so nothing else can be lost.
     """
-    return [c.newest for c in cues if c.newest and c.end - c.start > SNAPSHOT]
+    shown: list[str] = []
+    out: list[str] = []
+    carried = fresh = 0  # cues with lines above the new one: shown before, or not
+    for c in cues:
+        new = bool(c.newest) and c.end - c.start > SNAPSHOT
+        could = len(c.lines) - new
+        n = min(could, len(shown))
+        while n and shown[-n:] != c.lines[:n]:
+            n -= 1
+        if could:
+            carried, fresh = carried + (n > 0), fresh + (n == 0)
+        out += c.lines[n:]
+        shown = c.lines or shown
+    return out if carried > fresh else None
 
 
 def _distinct(cues: list[Cue]) -> list[Cue]:
@@ -188,9 +204,8 @@ def vtt_to_text(vtt: str) -> tuple[str, dict]:
     """Return (prose, stats). Stats are for reporting, not control flow."""
     cues = parse_cues(vtt)
     raw = [t for c in cues for t in c.lines]
-    if any(c.timed for c in cues):
-        kept = _rolling(cues)
-    else:
+    kept = _rolling(cues) if any(c.timed for c in cues) else None
+    if kept is None:
         cues = _distinct(cues)
         kept = _growing(cues) or [t for c in cues for t in c.lines]
     body = WS.sub(" ", " ".join(kept)).strip()

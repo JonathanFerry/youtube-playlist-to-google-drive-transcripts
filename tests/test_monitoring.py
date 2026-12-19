@@ -58,7 +58,10 @@ def test_status_shows_locks_and_the_active_manifest(state):
             {
                 "entry_count": 2,
                 "updated_at": "2026-12-16T10:11:12+00:00",
-                "entries": {"a": {"status": "completed"}, "b": {"status": "failed"}},
+                "entries": {
+                    "a": {"status": "completed", "drive_file_id": "d1"},
+                    "b": {"status": "failed"},
+                },
             }
         )
     )

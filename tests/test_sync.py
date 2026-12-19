@@ -94,6 +94,42 @@ class Sync(SyncFixture):
         self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
         self.assertEqual(self.row()["title"], "Interview")
 
+    def write(self, schema=1, **entry):
+        row = {"video_id": A, "status": "completed", "title": "Interview", **entry}
+        data = {"schema": schema, "folder_id": "F", "entries": {A: row}}
+        (self.root / "m.json").write_text(json.dumps(data))
+
+    def test_a_video_marked_completed_without_a_file_is_done_again(self):
+        self.write(drive_file_id="")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual(self.drive.creates, 1)
+        self.assertEqual(self.row()["drive_file_id"], self.drive.live()[0]["id"])
+        self.assertEqual((self.row()["status"], self.row()["note"]), ("completed", ""))
+
+    def test_a_completed_entry_that_lost_its_file_id_finds_the_file_again(self):
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        fid = self.row()["drive_file_id"]
+        self.write(drive_file_id="")
+        run.fetch.captions.reset_mock()
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        self.assertEqual((self.drive.creates, self.row()["drive_file_id"]), (1, fid))
+        run.fetch.captions.assert_not_called()
+
+    def test_a_manifest_of_a_newer_version_stops_the_run_untouched(self):
+        self.write(schema=999, drive_file_id="")
+        before = (self.root / "m.json").read_bytes()
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_UNUSABLE)
+        self.assertIn("update yt2drive", self.out.getvalue())
+        self.assertEqual((self.root / "m.json").read_bytes(), before)
+        self.assertEqual(self.drive.creates, 0)
+        run.fetch.captions.assert_not_called()
+
+    def test_a_skipped_video_is_never_fetched(self):
+        self.write(status="skipped", note="left out by hand")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+        run.fetch.captions.assert_not_called()
+        self.assertEqual((self.drive.creates, self.row()["status"]), (0, "skipped"))
+
     def test_dropped_connections_are_retried(self):
         self.drive.faults = {
             "get": [ConnectionResetError(54, "reset")],

@@ -235,3 +235,81 @@ def test_a_few_captions_that_open_with_the_last_one_are_speech():
 def test_a_cue_given_several_times_at_one_time_is_kept_once():
     cues = [(0, ["It is true."]), (0, ["It is true."]), (0, ["So it is."]), (5, ["It is true."])]
     assert clean.vtt_to_text(_vtt(cues))[0] == "It is true. So it is. It is true."
+
+
+# Captions with inline timings that do not roll: each cue's lines are all new.
+
+
+def test_both_lines_of_a_timed_caption_are_kept():
+    vtt = (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nThe first line.\n"
+        "<00:00:02.000>And the second line.\n"
+    )
+    assert clean.vtt_to_text(vtt)[0] == "The first line. And the second line."
+
+
+def test_a_timed_track_that_does_not_roll_keeps_every_line():
+    cues = [[f"So this is line {n},", f"and <00:00:{n:02}.500>this is the next."] for n in range(9)]
+    # One cue that opens with the line before it is an answer said again.
+    cues[4:6] = [["Was it there?", "<00:00:04.500>No."], ["No.", "<00:00:05.500>Never."]]
+    want = " ".join(clean._clean_line(line) for cue in cues for line in cue)
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == want
+
+
+def test_one_timed_cue_does_not_change_how_the_others_are_read():
+    cues = [[f"first line {n} of the talk", f"second line {n} of the talk"] for n in range(50)]
+    want = " ".join(line for cue in cues for line in cue)
+    cues[25][1] = "second <00:00:25.500>line 25 of the talk"
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == want
+
+
+def _three_line_rolling(lines):
+    """As a broadcaster's captions roll: two lines stay on the screen above the new one."""
+    cues = []
+    for n, line in enumerate(lines):
+        first, *rest = line.split()
+        shown = lines[max(n - 2, 0) : n]
+        cues += [
+            [*shown, f"{first}<00:00:00.500> {' '.join(rest)}"],
+            [*lines[max(n - 1, 0) : n + 1], " "],
+        ]
+    return _vtt(enumerate(cues))
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [SPEECH * 2, ["is it true", "no", "no", "no", "it is not"]],
+    ids=["speech", "said thrice"],
+)
+def test_three_line_rolling_captions_are_kept_once(lines):
+    assert clean.vtt_to_text(_three_line_rolling(lines))[0] == " ".join(lines)
+
+
+def test_a_line_the_last_cue_did_not_show_is_kept_in_rolling_captions():
+    vtt = make_rolling.rolling(["we took the train", "to the old town", "and then home"])
+    last = "\n\n00:01:00.000 --> 00:01:04.000\nAn hour later\nit<00:01:02.000><c> was dark</c>\n\n"
+    want = "we took the train to the old town and then home An hour later it was dark"
+    assert clean.vtt_to_text(vtt.rstrip("\n") + last)[0] == want
+
+
+def test_a_rolling_track_of_one_line_is_not_doubled():
+    vtt = (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \nthank<00:00:01.000><c> you</c>\n\n"
+        "00:00:02.000 --> 00:00:02.010\nthank you\n \n\n"
+    )
+    assert clean.vtt_to_text(vtt)[0] == "thank you"
+
+
+def test_when_it_is_not_clear_that_a_track_rolls_every_line_is_kept():
+    cues = [["Was it there?", "<00:00:00.500>No."], ["No.", "<00:00:01.500>Never."]]
+    assert clean.vtt_to_text(_vtt(enumerate(cues)))[0] == "Was it there? No. No. Never."
+
+
+def test_a_rolling_line_is_kept_once_across_an_empty_cue_and_a_bare_snapshot():
+    vtt = (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n \nwe<00:00:01.000><c> took</c>\n\n"
+        "00:00:02.000 --> 00:00:02.010\nwe took\n\n"  # no blank second line
+        "00:00:02.010 --> 00:00:03.000\n \n \n\n"
+        "00:00:03.000 --> 00:00:04.000\nwe took\nthe<00:00:03.500><c> train</c>\n\n"
+    )
+    assert clean.vtt_to_text(vtt)[0] == "we took the train"

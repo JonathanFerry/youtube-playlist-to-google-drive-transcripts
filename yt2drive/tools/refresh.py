@@ -19,9 +19,9 @@ A file is left as it is, and listed, when:
     or added a note or a paragraph), or it is a Google Doc
   - it was not made from captions
   - the new text looks worse, on a second download too: much shorter than
-    the old (less than 80%) unless the old one repeats itself, a passage of
-    the old one missing, or all in capitals where the old one is not
-    (as some TV captions are)
+    the old (less than 80%) unless the old one repeats itself, only the
+    first part of the old one, a passage of the old one missing, or all in
+    capitals where the old one is not (as some TV captions are)
 A word corrected by hand inside the text cannot be told from the original
 and is lost; before each file is overwritten, its old text is saved in the
 refresh-backup folder beside the manifests.
@@ -30,6 +30,19 @@ refresh-backup folder beside the manifests.
     yt2drive refresh --fetch --limit 5            # dry run that compares 5
     yt2drive refresh --apply --job FirstPlaylist
     yt2drive refresh --apply
+
+Before 1.4.5, captions that YouTube sent only in part could be recorded as
+finished, with the current rules, so a plain refresh passes them by. With
+--short it looks instead at the transcripts, whatever their rules, that
+have few words for the length of their video: fewer than 120 a minute, or
+the number given. Those cut to half are nearly always among them; a higher
+number finds smaller losses and downloads more (--short 1000 is all of
+them). The videos' lengths come from the playlist's listing, so videos no
+longer in the playlist are not judged, only counted.
+
+    yt2drive refresh --short                      # how many look too short
+    yt2drive refresh --short --fetch              # dry run that compares them
+    yt2drive refresh --short --apply
 
 Without a jobs.toml, the folder in config.toml and manifest.json are used.
 
@@ -97,6 +110,7 @@ PASSAGE = 40  # old words in a row, none of them found in the new text, that cou
 STRETCH, MISSING = 200, 0.9  # so does this many in a row with this share not found
 REPEATED = 1 / 3  # an old text with this share of its phrases said before has lines in it twice
 LOOPED = 5  # times running that a phrase of six words or more must repeat to count as stuck
+WORDS_A_MINUTE = 120  # people say 150 to 190; under this a transcript may have lost a part
 PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
 
@@ -116,6 +130,25 @@ def outdated(manifest: Manifest) -> list[Entry]:
         if e.status == COMPLETED and e.drive_file_id and e.text_rules < TEXT_RULES
     ]
     return sorted(todo, key=lambda e: e.note.startswith(NOTE))
+
+
+def too_short(manifest: Manifest, durations: dict[str, float], wpm: int) -> list[Entry]:
+    """The finished transcripts with fewer than wpm words for each minute of
+    their video, the shortest for their video first."""
+
+    def rate(e: Entry) -> float:
+        return e.word_count * 60 / max(durations[e.video_id], 1.0)
+
+    todo = [
+        e
+        for e in manifest.entries.values()
+        if e.status == COMPLETED
+        and e.drive_file_id
+        and e.source != "asr"
+        and e.video_id in durations
+        and rate(e) < wpm
+    ]
+    return sorted(todo, key=rate)
 
 
 def rebuild(fields: dict, body: str, title: str, markdown: bool) -> str:
@@ -247,7 +280,12 @@ def looks_worse(old: str, new: str) -> str:
     if stuck and not loops(old):
         return f'the new captions repeat "{stuck}" over and over'
     lost = lost_passage(old, new)
-    return f'the new text lacks the passage "{lost}..."' if lost else ""
+    if lost:
+        return f'the new text lacks the passage "{lost}..."'
+    a, b = _words(old), _words(new)
+    if len(b) < len(a) and b[:-1] == a[: len(b) - 1]:  # the last word may be cut too
+        return f"the new text is only the first part of the old one: {before} -> {words} words"
+    return ""
 
 
 def refresh_one(
@@ -285,8 +323,9 @@ def refresh_one(
     return CHANGED, f"{before} -> {words} words", words
 
 
-def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> dict:
-    """Refresh one job's transcripts. Raises Stopped on a systemic failure."""
+def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int, short: int = 0) -> dict:
+    """Refresh one job's transcripts: the outdated ones or, with short, those
+    under that many words a minute. Raises Stopped on a systemic failure."""
     counts = {CHANGED: 0, SAME: 0, GONE: 0, LOOK: 0, "error": 0}
     result: dict = {"counts": counts, "problems": []}
     name = f"{job['name'].lower()}.json"
@@ -299,11 +338,27 @@ def run_job(drive, job: dict, cfg, apply: bool, compare: bool, limit: int) -> di
         result["problems"].append((name, "", str(exc).splitlines()[0]))
         return result
 
-    todo = outdated(manifest)
+    what = "to refresh"
+    if short:
+        try:
+            lengths = fetch.durations(job["playlist_url"], cfg.cookies_from_browser)
+        except (fetch.RateLimited, fetch.FetchFailed) as exc:
+            raise Stopped(str(exc)) from exc
+        except (fetch.Unavailable, fetch.PlaylistIncomplete) as exc:
+            print(f"\n{job['name']}: SKIPPED — {exc}", flush=True)
+            result["problems"].append((name, "", str(exc).splitlines()[0]))
+            return result
+        todo = too_short(manifest, lengths, short)
+        unknown = sum(
+            e.status == COMPLETED and e.video_id not in lengths for e in manifest.entries.values()
+        )
+        what = f"under {short} words a minute ({unknown} not judged: no length in the playlist)"
+    else:
+        todo = outdated(manifest)
     total = len(todo)
     todo = todo[:limit] if limit > 0 else todo
     print(
-        f"\n{job['name']}: {total} to refresh"
+        f"\n{job['name']}: {total} {what}"
         + (f", the first {len(todo)} now" if len(todo) < total else ""),
         flush=True,
     )
@@ -379,6 +434,16 @@ def main() -> int:
     ap.add_argument(
         "--limit", type=config_mod.non_negative_int, default=0, help="first N files per job"
     )
+    ap.add_argument(
+        "--short",
+        type=config_mod.non_negative_int,
+        nargs="?",
+        const=WORDS_A_MINUTE,
+        default=0,
+        metavar="WPM",
+        help="instead, the transcripts with fewer than WPM words for each minute of "
+        f"video ({WORDS_A_MINUTE} if not given): their captions may have come cut short",
+    )
     args = ap.parse_args()
 
     jobs = load_jobs()
@@ -395,7 +460,7 @@ def main() -> int:
             "run them separately"
         )
         return EXIT_START
-    if (args.apply or args.fetch) and not fetch.ytdlp_path():
+    if (args.apply or args.fetch or args.short) and not fetch.ytdlp_path():
         print(fetch.YTDLP_MISSING)
         return EXIT_START
 
@@ -413,7 +478,7 @@ def main() -> int:
     for job in jobs:
         try:
             with FolderLock(job["folder_id"], f"{job['name'].lower()}.json"):
-                res = run_job(drive, job, cfg, args.apply, args.fetch, args.limit)
+                res = run_job(drive, job, cfg, args.apply, args.fetch, args.limit, args.short)
         except AlreadyRunning as exc:
             print(f"\n{job['name']}: REFUSING — {exc}")
             return EXIT_LOCKED
