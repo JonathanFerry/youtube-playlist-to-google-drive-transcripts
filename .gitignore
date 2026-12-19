@@ -45,6 +45,7 @@ cookies*.txt
 *.log
 ALERT.txt
 /export/
+/refresh-backup/
 /report.md
 
 # Caption downloads (the synthetic test fixtures are committed)

@@ -86,7 +86,10 @@ flowchart LR
 ## The manifest
 
 One JSON file per destination folder, keyed by YouTube video ID. Each
-entry records a status and, once uploaded, the Drive file ID.
+entry records a status and, once uploaded, the Drive file ID. A finished
+entry also records which version of the caption rules made its text
+(`text_rules`), so `refresh` can find the transcripts made with older
+ones.
 
 | Status | Meaning | Next run |
 |---|---|---|
@@ -169,7 +172,7 @@ the header and the name together, so the two never disagree.
   since "503 Service Unavailable" would otherwise read as an unavailable
   playlist.
 - **The tools** (`bootstrap`, `dedupe`, `export`, `rename-to-titles`,
-  `normalize-typography`, `convert-to-markdown`) use the same retries.
+  `normalize-typography`, `convert-to-markdown`, `refresh`) use the same retries.
   A temporary failure that outlasts them ends the tool with one line and
   exit 2, as in `sync`. A folder or file that was not found (404) or
   that the account has no permission for (403) ends it with one line

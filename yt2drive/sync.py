@@ -59,7 +59,7 @@ from yt2drive.pipeline import drive as drive_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import docs_service, drive_service
-from yt2drive.pipeline.clean import vtt_to_text
+from yt2drive.pipeline.clean import TEXT_RULES, vtt_to_text
 from yt2drive.pipeline.exits import (
     EXIT_LOCKED,
     EXIT_OK,
@@ -201,6 +201,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
 
     base.title = title
     base.source, base.word_count = "captions", stats["words"]
+    base.text_rules = TEXT_RULES
     if dry_run:
         base.status = COMPLETED
         return base, stats

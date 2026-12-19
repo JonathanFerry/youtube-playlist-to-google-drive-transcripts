@@ -26,6 +26,7 @@ yt2drive export                copy transcripts to a local folder
 yt2drive rename-to-titles      name files from their header title
 yt2drive normalize-typography  restyle Google Docs
 yt2drive convert-to-markdown   turn tracked .txt files into .md
+yt2drive refresh               make finished transcripts again, in place
 ```
 
 `yt2drive <command> --help` lists each command's flags. Without an
@@ -72,6 +73,32 @@ header, URL, video ID and body agree; anything else is listed for you.
 | `rename-to-titles --apply` | none | folder files | renames files |
 | `normalize-typography --apply` | none | Docs | restyles Docs |
 | `convert-to-markdown --apply` | none | tracked .txt files | rewrites them as .md (same file ID; Drive keeps the old revision) |
+| `refresh --fetch` (dry run) | none | captions, tracked files | none |
+| `refresh --apply` | manifest, lock, old texts in `refresh-backup/` | captions, tracked files | rewrites changed transcripts (same file ID; Drive keeps the old revision) |
+
+## Bringing old transcripts up to date
+
+`sync` never goes back to a finished video, so a release that improves how
+captions are cleaned changes only the videos after it. `refresh` applies
+it to the ones already in Drive:
+
+```bash
+yt2drive refresh                                   # how many transcripts, per job
+yt2drive refresh --fetch --limit 5                 # compare five of each, change nothing
+yt2drive refresh --apply --job FirstPlaylist
+```
+
+It fetches each video's captions again and overwrites the same Drive file
+when the text differs, so links keep working. It goes at the pace of
+`rate_limit_per_minute`: at 20 a minute, 1,000 transcripts take about 50
+minutes. The manifest records what is done, so a stopped run carries on.
+
+Files that are not exactly what the tool writes (a note added, a header
+changed), Google Docs, and texts that would come out much shorter are left
+alone and listed. A word corrected by hand inside a transcript is not
+noticed and is replaced; every old text is first saved in
+`refresh-backup/` beside the manifests, which you can delete once you are
+happy with the result.
 
 ## Exit status
 
@@ -116,17 +143,17 @@ but "try again later".
 |---|---|
 | 0 | Done. |
 | 1 | Could not start: a bad command line or config, a refusal (the token belongs to another account, a job for another account, no job by that name, a manifest that is missing, unreadable or for another folder, a read-only folder), a Drive folder or file that was not found or that the account has no permission for (one line naming its ID), or `watchdog` without `pgrep`. |
-| 2 | A temporary failure: the network, a Drive outage (HTTP 5xx or 429), or a rate limit or quota that outlasted the retries, or the Google token could not be refreshed because of the network. One line, no traceback; try again later. A tool stops at the first file whose call meets exhausted quota or a rate limit, and `convert-to-markdown` at the first write a full Drive refuses, rather than trying every file. (`check-auth` reports a failed token refresh this way and lists the rest in its table.) |
-| 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`). |
-| 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash or converted. They are listed; running again retries them. |
-| 5 | `bootstrap --apply` could not save the manifest. |
+| 2 | A temporary failure: the network, a Drive outage (HTTP 5xx or 429), or a rate limit or quota that outlasted the retries, or the Google token could not be refreshed because of the network. One line, no traceback; try again later. A tool stops at the first file whose call meets exhausted quota or a rate limit, and `convert-to-markdown` at the first write a full Drive refuses, rather than trying every file. `refresh` also stops here when YouTube throttles it or failures look systemic. (`check-auth` reports a failed token refresh this way and lists the rest in its table.) |
+| 3 | Another run holds the folder or manifest (`bootstrap`, `dedupe`, `rename-to-titles`, `normalize-typography`, `convert-to-markdown`, `refresh`). |
+| 4 | Finished, but some items failed or need attention: a file not renamed, restyled, exported, moved to Trash, converted or refreshed. They are listed; running again retries them. |
+| 5 | `bootstrap --apply` or `refresh --apply` could not save the manifest. |
 | 130 | Interrupted with Ctrl-C. |
 
 `dedupe-all` stops at the first folder whose `dedupe` does not exit 0 and
 exits with that code. Each command's `--help` ends with its own list.
 
 Ctrl-C exits 130 with a one-line message, not a traceback, from every
-command (all 13 `yt2drive` commands) however it is started:
+command (all 14 `yt2drive` commands) however it is started:
 `yt2drive <command>`, `python -m yt2drive <command>`, `python -m
 yt2drive.sync`, `python -m yt2drive.queue` and `python -m
 yt2drive.tools.<tool>`. `status --watch` and

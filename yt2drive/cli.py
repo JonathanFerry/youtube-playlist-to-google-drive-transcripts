@@ -34,6 +34,7 @@ COMMANDS = {
         "yt2drive.tools.convert_to_markdown",
         "turn tracked .txt files into .md",
     ),
+    "refresh": ("yt2drive.tools.refresh", "make finished transcripts again, in place"),
 }
 
 
