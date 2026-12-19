@@ -291,6 +291,15 @@ chosen in this order:
 If a person's English track exists but its download fails, the video is
 retried later instead of using the automatic captions.
 
+Now and then YouTube sends only the first part of a track, and yt-dlp
+reports success. Whole tracks end with a blank line, nearly always at
+95% of the video or later. So a track that breaks off in the middle of a
+line, or ends before 90% of the video, is downloaded again, up to twice.
+It is used when a second download is the same, since some captions do
+stop early (music at the end, say); the run then says so. If no two
+downloads agree, the video is recorded as `failed` and tried again on
+the next run.
+
 If yt-dlp wrote no track list, every file is ranked as in step 2.
 
 ## Caption cleaning
