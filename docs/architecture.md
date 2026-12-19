@@ -44,6 +44,7 @@ yt2drive/               the package (the only thing pip installs)
     rename_to_titles      names from each file's header title
     normalize_typography  restyle Google Docs
     convert_to_markdown   turn tracked .txt files into .md in place
+    refresh               bring older transcripts up to date
 
 examples/demo.py        the offline demonstration
 tests/                  offline tests and the in-memory Drive they use
@@ -121,8 +122,11 @@ creator can rename a video at any time. So:
   from YouTube makes its transcript the only surviving copy, so removal
   is never mirrored; `delete_removed = true` is refused.
 - The only command that removes anything is `dedupe`, and it only moves
-  to Trash a file that is an exact copy of a transcript the manifest
-  tracks.
+  to Trash a file with the same video ID and the same transcript, word
+  for word, as one the manifest tracks. The headers are not compared, so
+  a note you added to a copy's header goes to Trash with it.
+- A transcript you move out of its folder, or put in Trash, counts as
+  missing: the next run says so and makes it again.
 
 Each file's header records the title, video ID and URL it was made from.
 Tools that work on a folder without a manifest (`bootstrap`,

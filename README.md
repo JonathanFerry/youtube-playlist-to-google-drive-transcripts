@@ -145,7 +145,9 @@ Details: [docs/architecture.md](docs/architecture.md).
   document on each attempt and pin the revision they were computed from.
 - **The file header is the source of truth for the title.** File names
   can lose characters on a trip through a local disk; the header keeps
-  the exact title, video ID and URL. Tools that work without a manifest
+  the full title (only its spacing is tidied, and the look-alike
+  characters that download tools put in file names are turned back),
+  video ID and URL. Tools that work without a manifest
   (`bootstrap`, `rename-to-titles`) read it, and a sync rename updates
   the header and the file name together so they cannot disagree.
 - **No browser on token refresh.** A network failure while refreshing
@@ -156,7 +158,7 @@ Details: [docs/architecture.md](docs/architecture.md).
 - **Append-only by design.** A video pulled from YouTube leaves its
   transcript as the only copy, so removal is never mirrored and the
   config option to do so is refused. The one cleanup command only moves
-  verified exact copies to Trash.
+  to Trash a copy whose transcript is the same, word for word.
 - **Tested offline against fakes.** `tests/fakes.py`
   is an in-memory Drive and Docs that enforces the API rules the code
   relies on and can fail on cue (including "committed, reply lost"). The
