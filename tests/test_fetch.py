@@ -288,7 +288,8 @@ for lang in wanted:
         sys.exit(f"ERROR: Unable to download video subtitles for 'en': {error}")
     kind = "manual" if lang in manual else "auto"
     Path(f"{out}.{lang}.vtt").write_text(
-        f"WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n{kind} {lang}\\n"
+        "WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n"
+        + video.get("text", {}).get(lang, f"{kind} {lang}") + "\\n"
     )
 """
 
@@ -313,6 +314,26 @@ TRACK_CASES = {
         "manual en-GB",
     ),
     "a person's other language is ignored": ({"manual": ["es"], "auto": AUTO}, "auto en-orig"),
+    "live captions in capitals lose to the automatic ones": (
+        {"manual": ["en-x1", "en-US"], "auto": AUTO, "text": {"en-US": "LIVE CAPTIONS, TYPED."}},
+        "auto en-orig",
+    ),
+    "so do captions that leave out many words": (
+        {"manual": ["en"], "auto": AUTO, "text": {"en": "seven " * 7, "en-orig": "ten " * 10}},
+        "ten ten",
+    ),
+    "captions without the ums are kept": (
+        {"manual": ["en"], "auto": AUTO, "text": {"en": "eight " * 8, "en-orig": "ten " * 10}},
+        "eight eight",
+    ),
+    "capitals are better than nothing": (
+        {"manual": ["en"], "auto": [], "text": {"en": "LIVE CAPTIONS, TYPED."}},
+        "LIVE CAPTIONS",
+    ),
+    "capitals in both: the person's": (
+        {"manual": ["en"], "auto": ["en-orig"], "text": {"en": "TYPED LIVE", "en-orig": "HEARD"}},
+        "TYPED LIVE",
+    ),
 }
 
 
@@ -393,6 +414,8 @@ def test_choose_track_without_a_track_list(tmp_path):
     # When yt-dlp says nothing about who wrote the tracks, "en-orig" wins,
     # then "en", then the first file by name.
     files = [tmp_path / f"aaaaaaaaaaa.{x}.vtt" for x in ("en-US", "en-orig", "en")]
+    for f in files:
+        f.write_text("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nso it begins\n")
     assert fetch.choose_track(files, "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-orig.vtt"
     assert fetch.choose_track(files[::2], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en.vtt"
     assert fetch.choose_track(files[:1], "aaaaaaaaaaa", None).name == "aaaaaaaaaaa.en-US.vtt"

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yt2drive.pipeline import log as plog
+from yt2drive.pipeline.clean import in_capitals, vtt_to_text
 from yt2drive.pipeline.format import VIDEO_ID
 
 log = plog.get("fetch")
@@ -254,6 +255,9 @@ NO_TRANSLATIONS = ["--extractor-args", "youtube:skip=translated_subs"]
 SUB_LANGS = "en-orig,en-US,en-GB,en-.*,en"
 # Human-written tracks in order of preference; other en-* follow, A to Z.
 HUMAN_ORDER = ("en", "en-US", "en-GB")
+# A person's track with fewer words than this share of the automatic one
+# leaves out too much of what was said.
+COMPLETE = 0.8
 TRACKS_FILE = "tracks.json"
 AUTO_EN_FILE = "auto-en.txt"  # the address of the automatic "en" track
 
@@ -295,7 +299,8 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     """The caption file to use, by a fixed order.
 
     1. A human-written English track: en, en-US, en-GB, then any other
-       en-* from A to Z.
+       en-* from A to Z. Not when it is a broadcaster's live captions
+       and there is an automatic track (see _is_broadcast).
     2. Otherwise an automatic one: en-orig, then en, then the rest by
        file name. en-orig is the speech as recognised. On a video with
        dubbed audio, en can be another language's captions translated
@@ -306,10 +311,34 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     """
     by_lang = {_lang(f, video_id): f for f in files}
     written = [x for x in by_lang if x in (human or ()) and (x == "en" or x.startswith("en-"))]
+    automatic = [f for f in files if _lang(f, video_id) not in (human or ())]
     if written:
-        return by_lang[min(written, key=_human_rank)]
+        chosen = by_lang[min(written, key=_human_rank)]
+        if not automatic or not _is_broadcast(chosen, _best_automatic(automatic, video_id)):
+            return chosen
+    return _best_automatic(automatic or files, video_id)
+
+
+def _best_automatic(files: list[Path], video_id: str) -> Path:
+    by_lang = {_lang(f, video_id): f for f in files}
     # By name as a plain string: Windows paths compare without case.
     return by_lang.get("en-orig") or by_lang.get("en") or min(files, key=lambda f: f.name)
+
+
+def _is_broadcast(written: Path, automatic: Path) -> bool:
+    """Whether a track listed as a person's is worse than the automatic one.
+
+    Television channels upload the closed captions of the broadcast, typed
+    live: in capitals, and often with many words left out. A track that
+    only sums up what is said is short as well.
+    """
+    person, speech = (
+        vtt_to_text(f.read_text(encoding="utf-8", errors="replace"))[0]
+        for f in (written, automatic)
+    )
+    if in_capitals(person) and not in_capitals(speech):
+        return True
+    return len(person.split()) < COMPLETE * len(speech.split())
 
 
 def _human_rank(lang: str) -> tuple[int, str]:
@@ -322,8 +351,8 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
     """Return the raw English VTT for a video.
 
     Requests the English tracks in SUB_LANGS and returns the one
-    choose_track picks: a track written by a person when there is one,
-    else the automatic captions. Raises NoCaptions when
+    choose_track picks: a track written by a person when there is a good
+    one, else the automatic captions. Raises NoCaptions when
     yt-dlp succeeds but no English track exists, Unavailable when YouTube
     says the video itself is gone or restricted, RateLimited when it is
     throttling, and FetchFailed for anything else.

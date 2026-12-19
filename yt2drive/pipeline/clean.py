@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 # tags and English translated from a dub are gone (1.4.1), and a word that
 # starts with a dot keeps the space before it (1.4.2). 3: captions that grow
 # word by word, and cues given more than once, no longer repeat (1.4.3).
-TEXT_RULES = 3
+# 4: a broadcaster's live captions give way to the automatic ones (1.4.4).
+TEXT_RULES = 4
 
 GROWING_CUES = 8  # a track with fewer pairs of cues is too short to call growing
 SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished line
@@ -176,6 +177,11 @@ def _growing(cues: list[Cue]) -> list[str] | None:
         n = _carried(before, now)
         out[len(out) - n :] = now
     return out
+
+
+def in_capitals(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return sum(c.isupper() for c in letters) > len(letters) / 2
 
 
 def vtt_to_text(vtt: str) -> tuple[str, dict]:

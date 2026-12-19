@@ -61,7 +61,7 @@ from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
-from yt2drive.pipeline.clean import TEXT_RULES, vtt_to_text
+from yt2drive.pipeline.clean import TEXT_RULES, in_capitals, vtt_to_text
 from yt2drive.pipeline.drive import DOC_MIME, FORMATS, MD_MIMES, download_text, replace_content
 from yt2drive.pipeline.exits import (
     EXIT_LOCKED,
@@ -202,11 +202,6 @@ def lost_passage(old: str, new: str) -> str:
     return ""
 
 
-def in_capitals(text: str) -> bool:
-    letters = [c for c in text if c.isalpha()]
-    return sum(c.isupper() for c in letters) > len(letters) / 2
-
-
 def punctuation(text: str) -> float:
     """Sentence marks per word."""
     return len(re.findall(r"[^\W_][.,?!]", text)) / max(len(text.split()), 1)
@@ -241,9 +236,11 @@ def looks_worse(old: str, new: str) -> str:
     # what it says is still looked for below.
     if not words or (words < SHORTEST * before and repeats(old) < REPEATED):
         return f"the new text is much shorter: {before} -> {words} words"
-    if in_capitals(new) and not in_capitals(old):
+    shouted = in_capitals(old)
+    if in_capitals(new) and not shouted:
         return "the new captions are all in capitals"
-    if punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
+    # Captions in capitals are a broadcaster's, with punctuation but not all the words.
+    if not shouted and punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
         return "the new captions have lost the punctuation"
     stuck = loops(new)
     if stuck and not loops(old):
