@@ -11,8 +11,11 @@ All notable changes to this project. Versions follow
   preferred to YouTube's automatic ones, and these channels upload their
   live broadcast captions as such. The automatic captions are now used
   when a person's are in capitals or have under 80% of the words.
-- `refresh` replaces a transcript in capitals even when the better
-  captions have no punctuation. It fetches the captions of every
+- A video whose person-written captions cover only part of it, such as
+  the introduction to a long debate, came out cut short. The same rule
+  now catches it.
+- `refresh` replaces a transcript in capitals or of part of a video even
+  when the better captions have no punctuation. It fetches the captions of every
   finished video once more.
 
 ## [1.4.3] - 2026-12-19

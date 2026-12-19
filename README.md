@@ -203,7 +203,7 @@ own, and the tests again from the source distribution.
 - **Uses existing captions; does not transcribe audio.** It asks for
   every English track and prefers one written by a person (`en`,
   `en-US`, `en-GB`, then other `en-*`) over YouTube's automatic
-  captions, unless it is in capitals or leaves out many words, as the
+  captions, unless it is in capitals or lacks many of the words, as the
   live captions of television channels do; see [Caption track choice](docs/architecture.md#caption-track-choice).
   A video without one is recorded as "no captions" and retried later.
   So is a video in another language, unless a person wrote English

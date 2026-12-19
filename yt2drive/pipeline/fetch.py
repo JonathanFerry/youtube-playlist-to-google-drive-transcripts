@@ -300,7 +300,7 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
 
     1. A human-written English track: en, en-US, en-GB, then any other
        en-* from A to Z. Not when it is a broadcaster's live captions
-       and there is an automatic track (see _is_broadcast).
+       or incomplete, and there is an automatic track (see _falls_short).
     2. Otherwise an automatic one: en-orig, then en, then the rest by
        file name. en-orig is the speech as recognised. On a video with
        dubbed audio, en can be another language's captions translated
@@ -314,7 +314,7 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     automatic = [f for f in files if _lang(f, video_id) not in (human or ())]
     if written:
         chosen = by_lang[min(written, key=_human_rank)]
-        if not automatic or not _is_broadcast(chosen, _best_automatic(automatic, video_id)):
+        if not automatic or not _falls_short(chosen, _best_automatic(automatic, video_id)):
             return chosen
     return _best_automatic(automatic or files, video_id)
 
@@ -325,12 +325,12 @@ def _best_automatic(files: list[Path], video_id: str) -> Path:
     return by_lang.get("en-orig") or by_lang.get("en") or min(files, key=lambda f: f.name)
 
 
-def _is_broadcast(written: Path, automatic: Path) -> bool:
+def _falls_short(written: Path, automatic: Path) -> bool:
     """Whether a track listed as a person's is worse than the automatic one.
 
     Television channels upload the closed captions of the broadcast, typed
-    live: in capitals, and often with many words left out. A track that
-    only sums up what is said is short as well.
+    live: in capitals, and often with many words left out. A person's
+    track can also cover the start of a video only, or sum up what is said.
     """
     person, speech = (
         vtt_to_text(f.read_text(encoding="utf-8", errors="replace"))[0]

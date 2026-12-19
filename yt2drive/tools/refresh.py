@@ -236,11 +236,12 @@ def looks_worse(old: str, new: str) -> str:
     # what it says is still looked for below.
     if not words or (words < SHORTEST * before and repeats(old) < REPEATED):
         return f"the new text is much shorter: {before} -> {words} words"
-    shouted = in_capitals(old)
-    if in_capitals(new) and not shouted:
+    if in_capitals(new) and not in_capitals(old):
         return "the new captions are all in capitals"
-    # Captions in capitals are a broadcaster's, with punctuation but not all the words.
-    if not shouted and punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
+    # Captions in capitals, and those that cover part of a video, were typed by
+    # a person, so with punctuation. All the words without it are better.
+    partial = in_capitals(old) or before < SHORTEST * words
+    if not partial and punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
         return "the new captions have lost the punctuation"
     stuck = loops(new)
     if stuck and not loops(old):

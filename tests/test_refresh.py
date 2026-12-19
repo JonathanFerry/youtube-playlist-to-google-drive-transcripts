@@ -205,6 +205,12 @@ class Refresh(Base):
         self.assertEqual(self.cli(refresh, "--apply"), 0)
         self.assertIn("we said no to it", self.drive.store[fid]["content"])
 
+    def test_captions_of_part_of_a_video_give_way_to_those_of_all_of_it(self):
+        start = "Hello, and welcome. Tonight, we debate."
+        whole = "hello and welcome tonight we debate " + " ".join(f"w{n}" for n in range(60))
+        self.assertEqual(refresh.looks_worse(start, whole), "")
+        self.assertIn("lost the punctuation", refresh.looks_worse(start, whole[:35]))
+
     def test_an_edit_made_during_the_download_is_kept(self):
         fid = self.add(A, "one two three")
         self.track((A, fid))
