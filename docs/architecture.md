@@ -271,12 +271,20 @@ regional English, such as `en-CA`). The automatic `en` track is asked
 for last because YouTube often refuses it with 429, and a refused track
 stops yt-dlp from fetching the rest. In the same call yt-dlp writes the
 video's `subtitles` field, the tracks a person wrote, before it
-downloads anything. One file is then chosen in this order:
+downloads anything. English tracks that YouTube machine-translates from
+a person's captions in another language (`en-ar`, `en-de`) are left out
+with `--extractor-args youtube:skip=translated_subs`. One file is then
+chosen in this order:
 
 1. A track written by a person: `en`, `en-US`, `en-GB`, then any other
    `en-*` from A to Z.
-2. Otherwise the automatic captions: `en`, then the first file by name
-   (`en-orig`).
+2. Otherwise the automatic captions: `en-orig`, the speech as
+   recognised, then `en`, then the first file by name. On a video with
+   dubbed audio, `en` can be another language's captions translated back
+   into English.
+
+If a person's English track exists but YouTube refuses it with 429, the
+video is retried later instead of using the automatic captions.
 
 If yt-dlp wrote no track list, every file is ranked as in step 2.
 

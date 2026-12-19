@@ -242,6 +242,13 @@ def _why(stderr: str) -> str:
 # track aborts the rest, so "en" goes last and everything else is already
 # on disk when it fails. "en-.*" (a regex) asks for any other regional
 # English track a person wrote, such as en-CA or en-AU.
+#
+# When a person wrote captions in other languages, yt-dlp also offers each
+# of them machine-translated into English, named en-ar, en-de and so on,
+# which "en-.*" would match too. NO_TRANSLATIONS leaves them out: they are
+# not what was said, and dozens of them in a row end in a 429 before the
+# real English track is reached.
+NO_TRANSLATIONS = ["--extractor-args", "youtube:skip=translated_subs"]
 SUB_LANGS = "en-orig,en-US,en-GB,en-.*,en"
 # Human-written tracks in order of preference; other en-* follow, A to Z.
 HUMAN_ORDER = ("en", "en-US", "en-GB")
@@ -276,8 +283,10 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
 
     1. A human-written English track: en, en-US, en-GB, then any other
        en-* from A to Z.
-    2. Otherwise an automatic one: en, then the rest by file name
-       (en-orig before en-US).
+    2. Otherwise an automatic one: en-orig, then en, then the rest by
+       file name. en-orig is the speech as recognised. On a video with
+       dubbed audio, en can be another language's captions translated
+       back into English.
 
     When yt-dlp did not say which tracks are human-written (`human` is
     None), every file is ranked as in step 2.
@@ -286,9 +295,8 @@ def choose_track(files: list[Path], video_id: str, human: set[str] | None) -> Pa
     written = [x for x in by_lang if x in (human or ()) and (x == "en" or x.startswith("en-"))]
     if written:
         return by_lang[min(written, key=_human_rank)]
-    # By name as a plain string: Windows paths compare without case, which
-    # would put en-orig before en-US there but not on macOS or Linux.
-    return by_lang.get("en") or min(files, key=lambda f: f.name)
+    # By name as a plain string: Windows paths compare without case.
+    return by_lang.get("en-orig") or by_lang.get("en") or min(files, key=lambda f: f.name)
 
 
 def _human_rank(lang: str) -> tuple[int, str]:
@@ -312,6 +320,7 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
     with tempfile.TemporaryDirectory(prefix="tp-") as tmp:
         tmpdir = Path(tmp)
         cmd = _base_cmd(cookies_browser) + [
+            *NO_TRANSLATIONS,
             "--skip-download",
             "--write-sub",
             "--write-auto-sub",
@@ -344,5 +353,12 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
                 raise FetchFailed(last[-1][:160] if last else f"yt-dlp exited {proc.returncode}")
             raise NoCaptions("no English caption track")
 
-        chosen = choose_track(files, video_id, _human_langs(tmpdir))
+        human = _human_langs(tmpdir)
+        wanted = {x for x in human or () if x == "en" or x.startswith("en-")}
+        got = {_lang(f, video_id) for f in files}
+        if wanted and not wanted & got and _is_rate_limited(proc.stderr):
+            # A person's English track exists but was refused. Try again
+            # later rather than settle for the automatic captions.
+            raise RateLimited("YouTube is throttling caption requests")
+        chosen = choose_track(files, video_id, human)
         return chosen.read_text(encoding="utf-8", errors="replace")
