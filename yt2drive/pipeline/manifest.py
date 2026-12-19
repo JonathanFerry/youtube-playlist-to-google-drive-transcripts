@@ -12,9 +12,18 @@ Statuses:
   no_captions     - video has no captions; retried on later runs
   unavailable     - private, deleted, or region-blocked; retried on later runs
   failed          - unexpected error; retried on later runs
+  skipped         - left out for good; no command sets this, only a person
+                    who edits the manifest
 
-Only 'completed' suppresses reprocessing. Everything else is retryable,
-so a video that becomes available later is picked up automatically.
+Only 'completed' and 'skipped' suppress reprocessing. Everything else is
+retryable, so a video that becomes available later is picked up
+automatically.
+
+A manifest is checked when it is read. One from a newer version, or with
+an entry that is damaged or filed under another video's ID, is refused
+whole: guessing could upload files twice or lose track of them. An entry
+marked completed without a Drive file is queued again; if its file is in
+the folder after all, sync finds it by the video ID it carries.
 
 Saving is atomic: the new state goes to a temporary file in the same
 directory, is flushed to disk, and replaces the old file in one step. If
@@ -29,7 +38,7 @@ import json
 import os
 import re
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import MISSING, asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -51,6 +60,9 @@ FORMAT_PENDING = "format_pending"
 NO_CAPTIONS = "no_captions"
 UNAVAILABLE = "unavailable"
 FAILED = "failed"
+SKIPPED = "skipped"
+STATUSES = (COMPLETED, FORMAT_PENDING, NO_CAPTIONS, UNAVAILABLE, FAILED, SKIPPED)
+NO_FILE = "marked completed without a Drive file; queued again"
 
 
 def _replace(src: Path, dst: Path) -> None:
@@ -118,9 +130,11 @@ NOT_A_MANIFEST = "not a manifest"
 def read_data(path: Path) -> dict:
     """The contents of the manifest file at path, checked to be a manifest.
 
-    For the commands that only read a manifest. Raises ManifestError, with
-    a one-line message, when the file cannot be read, is not JSON, or is
-    not a manifest: a JSON object whose entries are objects.
+    Every command reads a manifest through here. Raises ManifestError, with
+    a one-line message, when the file cannot be read, is not JSON, is not a
+    manifest (a JSON object whose entries are objects), or is one this
+    version cannot rely on (see _problem). An entry marked completed without
+    a Drive file comes back as failed, so it is done again.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -132,6 +146,12 @@ def read_data(path: Path) -> dict:
             f"Manifest {path} is unreadable: {NOT_A_MANIFEST}, expected a JSON object "
             "whose entries are objects"
         )
+    problem = _problem(data)
+    if problem:
+        raise ManifestError(f"Manifest {path} is unreadable: {problem}")
+    for e in entries.values():
+        if e.get("status") == COMPLETED and not e.get("drive_file_id"):
+            e["status"], e["note"] = FAILED, NO_FILE
     return data
 
 
@@ -156,12 +176,37 @@ class Entry:
         return asdict(self)
 
 
-ENTRY_FIELDS = {f.name for f in fields(Entry)}
+ENTRY_FIELDS = {f.name: type(f.default) if f.default != MISSING else str for f in fields(Entry)}
+
+
+def _problem(data: dict) -> str:
+    """Why this version cannot rely on a manifest's contents, or "".
+
+    Manifests from before the schema was recorded have no number; keys this
+    version does not know are no problem.
+    """
+    schema = data.get("schema", SCHEMA)
+    if type(schema) is not int or not 1 <= schema <= SCHEMA:
+        return (
+            f"its schema is {schema!r} and this version reads {SCHEMA}; "
+            "if a newer yt2drive wrote it, update yt2drive"
+        )
+    if not isinstance(data.get("folder_id", ""), str):
+        return "its folder_id is not text"
+    for vid, e in data.get("entries", {}).items():
+        for key, kind in ENTRY_FIELDS.items():
+            if key in e and type(e[key]) is not kind:
+                return f"entry {vid}: {key} is {e[key]!r}, expected {kind.__name__}"
+        if e.get("video_id", vid) != vid:
+            return f"entry {vid} is about another video, {e['video_id']}"
+        if "status" in e and e["status"] not in STATUSES:
+            return f"entry {vid}: unknown status {e['status']!r}"
+    return ""
 
 
 def _entry(raw: dict) -> Entry:
     """An Entry from its saved form; keys this version does not know are skipped."""
-    unknown = set(raw) - ENTRY_FIELDS
+    unknown = set(raw) - set(ENTRY_FIELDS)
     if unknown:
         log.debug(f"ignoring unknown manifest keys {sorted(unknown)} for {raw.get('video_id')}")
     return Entry(**{k: v for k, v in raw.items() if k in ENTRY_FIELDS})
@@ -211,6 +256,13 @@ class Manifest:
         m.folder_id = stored_folder or folder_id
         m.created_at = data.get("created_at", m.created_at)
         m.entries = entries
+        lost = [e.video_id for e in entries.values() if e.status == FAILED and e.note == NO_FILE]
+        if lost:
+            log.warning(
+                f"{len(lost)} entries in {path.name} were marked completed without a Drive "
+                f"file and will be done again: {', '.join(lost[:10])}"
+                + (" ..." if len(lost) > 10 else "")
+            )
         return m
 
     def save(self) -> None:
@@ -250,7 +302,9 @@ class Manifest:
 
     def is_done(self, video_id: str) -> bool:
         e = self.entries.get(video_id)
-        return e is not None and e.status == COMPLETED
+        return e is not None and (
+            e.status == SKIPPED or (e.status == COMPLETED and bool(e.drive_file_id))
+        )
 
     def get(self, video_id: str) -> Entry | None:
         return self.entries.get(video_id)

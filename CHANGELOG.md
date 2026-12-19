@@ -3,6 +3,31 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.6] - 2026-12-20
+
+### Fixed
+- Captions with word timings that do not roll, such as a person's timed
+  captions, lost every line but the last of each cue. A line is now left
+  out only when the cue before showed it. Rolling captions come out as
+  before.
+- A manifest was read without checking it: one with a schema number from a
+  newer version was accepted, and a video marked `completed` without a
+  Drive file was never done again. Such a video is now done again, and a
+  manifest with an unknown schema number, an entry under another video's
+  ID, an unknown status or a value of the wrong type is refused, untouched.
+- Captions that were certainly cut short were still used when a second
+  download was cut in the same place. They are now never used; the video is
+  tried again on the next run. Captions that only stop early, or only lack
+  the blank line at the end, are still used when two downloads agree.
+- `refresh` could replace a transcript with its own first part when fewer
+  than 40 words were missing at the end.
+
+### Added
+- `refresh --short` finds and completes transcripts that were saved from
+  part of their captions before 1.4.5, without downloading the captions of
+  every video again.
+- The manifest status `skipped`, for a video you want left out for good.
+
 ## [1.4.5] - 2026-12-19
 
 ### Fixed
@@ -746,6 +771,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[1.4.6]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.2...v1.4.3

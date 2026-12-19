@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import errno
+import json
+import logging
 import os
 
 import pytest
@@ -13,7 +15,7 @@ from yt2drive.pipeline import manifest as mf
 def test_folder_mismatch_refuses_to_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
     m = mf.Manifest(tmp_path / "x.json", "FOLDER_A")
-    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED, drive_file_id="d1"))
     m.save()
     with pytest.raises(mf.ManifestError) as stop:
         mf.Manifest.load_or_new("FOLDER_B", "x.json")
@@ -25,10 +27,8 @@ def test_folder_mismatch_refuses_to_run(tmp_path, monkeypatch):
 
 
 def test_unknown_entry_keys_are_ignored(tmp_path, monkeypatch):
-    import json
-
     monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
-    row = {"video_id": "v", "status": mf.COMPLETED, "added_later": 1}
+    row = {"video_id": "v", "status": mf.COMPLETED, "drive_file_id": "d1", "added_later": 1}
     (tmp_path / "x.json").write_text(json.dumps({"folder_id": "F", "entries": {"v": row}}))
     m = mf.Manifest.load_or_new("F", "x.json")
     assert m.is_done("v")
@@ -98,7 +98,7 @@ def _read_only(fd: int) -> bool:
 def test_failed_save_keeps_the_old_file(tmp_path, monkeypatch):
     monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
     m = mf.Manifest(tmp_path / "x.json", "F")
-    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED, drive_file_id="d1"))
     m.save()
     before = (tmp_path / "x.json").read_bytes()
 
@@ -128,7 +128,7 @@ def test_save_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(mf, "REPLACE_PAUSE", 0)
     monkeypatch.setattr(mf.os, "replace", replace)
     m = mf.Manifest(tmp_path / "x.json", "F")
-    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED, drive_file_id="d1"))
     m.save()
     assert mf.Manifest.load_or_new("F", "x.json").is_done("v")
 
@@ -141,7 +141,7 @@ def test_save_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
 def test_interrupted_save_leaves_no_temporary_file(tmp_path, monkeypatch):
     monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
     m = mf.Manifest(tmp_path / "x.json", "F")
-    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED, drive_file_id="d1"))
     m.save()
     before = (tmp_path / "x.json").read_bytes()
 
@@ -184,3 +184,91 @@ def test_names_kept_beside_the_manifests_are_refused(name):
 def test_ordinary_manifest_names_are_accepted(name):
     assert mf.manifest_name_problem(name) == ""
     assert mf.manifest_name(name) == name
+
+
+DONE = {"video_id": "v", "status": "completed", "title": "Talk", "drive_file_id": "d1"}
+
+
+@pytest.fixture
+def load(tmp_path, monkeypatch):
+    """Load a manifest with these entries and top-level keys; the file itself must not change."""
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    path = tmp_path / "x.json"
+
+    def load(entries, **top):
+        path.write_text(json.dumps({"folder_id": "F", **top, "entries": entries}))
+        before = path.read_bytes()
+        try:
+            return mf.Manifest.load_or_new("F", "x.json")
+        finally:
+            assert path.read_bytes() == before
+
+    return load
+
+
+def test_a_completed_entry_without_a_file_is_not_done(load, caplog, monkeypatch):
+    # With the schema number also wrong, this was accepted and is_done() said True.
+    lost = {**DONE, "drive_file_id": ""}
+    with pytest.raises(mf.ManifestError, match="schema is 999"):
+        load({"v": lost}, schema=999)
+    monkeypatch.setattr(logging.getLogger("yt2drive"), "propagate", True)
+    m = load({"v": lost, "w": {**DONE, "video_id": "w"}}, schema=1)
+    assert (m.is_done("v"), m.is_done("w")) == (False, True)
+    assert (m.get("v").status, m.get("v").note) == (mf.FAILED, mf.NO_FILE)
+    assert "1 entries in x.json were marked completed without a Drive file" in caplog.text
+    assert mf.read_data(m.path)["entries"]["v"]["status"] == mf.FAILED  # for every other command
+
+
+def test_a_completed_entry_made_without_a_file_is_not_done(tmp_path):
+    m = mf.Manifest(tmp_path / "x.json", "F")
+    m.record(mf.Entry(video_id="v", status=mf.COMPLETED))
+    assert not m.is_done("v")
+
+
+@pytest.mark.parametrize("schema", [999, mf.SCHEMA + 1, 0, -1, "1", 1.0, True, None])
+def test_a_schema_this_version_does_not_know_is_refused(load, schema):
+    with pytest.raises(mf.ManifestError, match="x.json is unreadable: its schema is"):
+        load({"v": DONE}, schema=schema)
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"video_id": "w"}, "entry v is about another video, w"),
+        ({"status": "done"}, "entry v: unknown status 'done'"),
+        ({"status": True}, "entry v: status is True, expected str"),
+        ({"drive_file_id": 7}, "entry v: drive_file_id is 7, expected str"),
+        ({"drive_file_id": None}, "entry v: drive_file_id is None, expected str"),
+        ({"title": ["Talk"]}, "entry v: title is ['Talk'], expected str"),
+        ({"word_count": "12"}, "entry v: word_count is '12', expected int"),
+        ({"text_rules": True}, "entry v: text_rules is True, expected int"),
+    ],
+)
+def test_a_damaged_entry_is_refused_by_name(load, change, why):
+    with pytest.raises(mf.ManifestError) as stop:
+        load({"u": {**DONE, "video_id": "u"}, "v": {**DONE, **change}}, schema=1)
+    assert why in str(stop.value) and "Restore it from a backup" in str(stop.value)
+
+
+def test_a_folder_id_that_is_not_text_is_refused(load):
+    with pytest.raises(mf.ManifestError, match="folder_id is not text"):
+        load({"v": DONE}, folder_id=["F"])
+
+
+def test_manifests_of_earlier_versions_still_load(load):
+    # Before the schema number and text_rules were recorded, and an entry
+    # whose upload was interrupted before its formatting.
+    pending = {**DONE, "video_id": "w", "status": "format_pending", "note": "formatting pending"}
+    gone = {"video_id": "x", "status": "unavailable", "note": "private video"}
+    m = load({"v": DONE, "w": pending, "x": gone})
+    assert [m.is_done(v) for v in "vwx"] == [True, False, False]
+    assert (m.get("w").status, m.get("w").drive_file_id) == (mf.FORMAT_PENDING, "d1")
+    assert (m.get("v").text_rules, m.get("x").note) == (0, "private video")
+
+
+def test_a_video_left_out_by_hand_stays_out(load):
+    m = load({"v": {"video_id": "v", "status": "skipped", "note": "one word"}}, schema=1)
+    assert m.is_done("v")
+    m.save()
+    again = mf.Manifest.load_or_new("F", "x.json")
+    assert (again.is_done("v"), again.get("v").note) == (True, "one word")

@@ -99,11 +99,32 @@ minutes. The manifest records what is done, so a stopped run carries on.
 
 Files that are not exactly what the tool writes (a note added, a header
 changed), Google Docs, and texts that would come out worse (much shorter, a
-passage or the punctuation missing, all in capitals, stuck on one phrase) are left alone and
-listed. A word corrected by hand inside a transcript is not noticed and
+passage, the end or the punctuation missing, all in capitals, stuck on
+one phrase) are left alone and listed. A word corrected by hand inside a transcript is not noticed and
 is replaced; every old text is first saved in
 `refresh-backup/` beside the manifests, which you can delete once you are
 happy with the result.
+
+Before version 1.4.5, `sync` could record a transcript as finished when
+YouTube had sent only part of the captions. A plain `refresh` passes those
+by, because they were made with the current rules. `--short` looks for
+them instead, without downloading everything again:
+
+```bash
+yt2drive refresh --short              # how many have few words for the length of their video
+yt2drive refresh --short --fetch      # download the captions of those and compare
+yt2drive refresh --short --apply      # complete the ones that lack a part
+```
+
+It takes the length of each video from the playlist and picks the
+transcripts with fewer than 120 words a minute; people say about 150 to
+190. Among 3,028 whole transcripts of talks and interviews, 83 fall under
+that, and so would every one of the others if cut to half, 88% if cut to
+60% and 32% if cut to 75%. To look for smaller losses, give a higher
+number: `--short 150`, or `--short 1000` for all of them. Videos that are
+no longer in the playlist have no length there; they are counted, not
+checked. The rules above still hold: a text that is shorter, or only the
+first part of the one in Drive, is never written.
 
 ## Exit status
 

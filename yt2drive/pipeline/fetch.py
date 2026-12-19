@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from yt2drive.pipeline import log as plog
-from yt2drive.pipeline.clean import in_capitals, parse_cues, vtt_to_text
+from yt2drive.pipeline.clean import CUE_TIMING, in_capitals, parse_cues, vtt_to_text
 from yt2drive.pipeline.format import VIDEO_ID
 
 log = plog.get("fetch")
@@ -134,7 +134,24 @@ def _base_cmd(cookies_browser: str) -> list[str]:
 
 
 def playlist(url: str, cookies_browser: str = "") -> list[Video]:
-    """Enumerate the playlist. Raises if it cannot be read at all.
+    """Enumerate the playlist. Raises if it cannot be read at all."""
+    return [Video(vid, title) for vid, title in _listing(url, cookies_browser, "title")]
+
+
+def durations(url: str, cookies_browser: str = "") -> dict[str, float]:
+    """The length in seconds of each video of a playlist. One whose length
+    YouTube does not give (private, deleted, not out yet) is left out."""
+    out = {}
+    for vid, length in _listing(url, cookies_browser, "duration"):
+        try:
+            out[vid] = float(length)
+        except ValueError:  # "NA"
+            pass
+    return out
+
+
+def _listing(url: str, cookies_browser: str, field: str) -> list[tuple[str, str]]:
+    """(video ID, field) of each playlist entry, in order.
 
     An empty result is treated as an error rather than an empty playlist,
     because a failed fetch and a genuinely empty playlist look identical
@@ -143,7 +160,7 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     cmd = _base_cmd(cookies_browser) + [
         "--flat-playlist",
         "--print",
-        "%(id)s\t%(title)s",
+        f"%(id)s\t%({field})s",
         "--",
         url,
     ]
@@ -155,11 +172,11 @@ def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     videos, bad_ids = [], 0
     for line in proc.stdout.splitlines():
         if "\t" in line:
-            vid, title = line.split("\t", 1)
+            vid, value = line.split("\t", 1)
             if not VIDEO_ID.fullmatch(vid.strip()):
                 bad_ids += 1
                 continue
-            videos.append(Video(vid.strip(), title.strip()))
+            videos.append((vid.strip(), value.strip()))
     if bad_ids:
         log.warning(f"  skipped {bad_ids} playlist entries without a valid video ID")
 
@@ -266,6 +283,8 @@ DURATION_FILE = "duration.txt"  # the video's length in seconds
 # success. Whole tracks end with a blank line, at 95% of the video or later in
 # nearly every case; one that does not is downloaded again before it is used.
 REACHES = 0.9
+# A tag that stops before its ">": "<00:01:0", "<c", "</". Not "I <3".
+OPEN_TAG = re.compile(r"<(?:/?(?:c[\w.]*)?|\d\d[\d:.]*)$")
 DOWNLOADS = 3
 AGAIN_AFTER = 5  # seconds
 
@@ -363,33 +382,57 @@ def _human_rank(lang: str) -> tuple[int, str]:
     return len(HUMAN_ORDER), lang
 
 
-def _cut_short(vtt: str, duration: float) -> str:
-    """Why a track may be only the first part of itself, or ""."""
-    if not vtt.endswith("\n\n"):
-        return "break off in the middle of a line"
-    end = max((c.end for c in parse_cues(vtt)), default=0.0)
+def _stops_inside_a_cue(text: str) -> bool:
+    """Whether a track stops where no whole file does: in or right after a
+    timing line, or inside a tag. A line of words that stops proves nothing."""
+    block = text.rsplit("\n\n", 1)[-1].strip("\n").split("\n")
+    if not block[0] or block[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+        return False
+    if not any(CUE_TIMING.search(line) for line in block[:-1]):
+        return True
+    last = text[text.rfind("\n") + 1 :]
+    return bool(OPEN_TAG.search(last)) or len(re.findall(r"<c[.>]", last)) > last.count("</c>")
+
+
+def _cut_short(vtt: str, duration: float) -> tuple[str, bool]:
+    """Why a track may be only the first part of itself ("" if it looks
+    whole), and whether that is certain.
+
+    It is certain when the track stops inside a cue, or when it both lacks
+    the blank line at the end and stops well before the video does. Either
+    of those two alone is only a doubt: a file may be written without the
+    blank line, and captions may stop early (music at the end, say).
+    """
+    text = vtt.replace("\r\n", "\n").replace("\r", "\n")
+    if _stops_inside_a_cue(text):
+        return "stop in the middle of a caption", True
+    ended = text.endswith("\n\n")
+    end = max((c.end for c in parse_cues(text)), default=0.0)
     if end < REACHES * duration:
-        return f"end at {end:.0f}s of a video of {duration:.0f}s"
-    return ""
+        # A track with no cues at all has no text to save as if it were whole.
+        return f"end at {end:.0f}s of a video of {duration:.0f}s", not ended and end > 0
+    return ("" if ended else "have no blank line at the end"), False
 
 
 def captions(video_id: str, cookies_browser: str = "") -> str:
     """Return the raw English VTT for a video, whole.
 
-    A track that looks cut short is downloaded again. It is used when a
-    second download is the same, since some captions do stop early (music
-    at the end, say). Raises FetchFailed when no two downloads agree, so
-    the video is tried again on the next run, and whatever _download raises.
+    A track that looks cut short is downloaded again. If that is only a
+    doubt (see _cut_short), it is used when a second download is the same,
+    since some captions do stop early. One that is certainly cut is never
+    used, however often it comes back the same. Raises FetchFailed when no
+    download can be used, so the video is tried again on the next run, and
+    whatever _download raises.
     """
-    vtt, why = _download(video_id, cookies_browser)
+    vtt, why, certain = _download(video_id, cookies_browser)
     for _ in range(DOWNLOADS - 1):
         if not why:
             return vtt
         log.debug(f"{video_id}: the captions {why}; downloading them again")
         time.sleep(AGAIN_AFTER)
         before = vtt
-        vtt, why = _download(video_id, cookies_browser)
-        if why and vtt == before:
+        vtt, why, certain = _download(video_id, cookies_browser)
+        if why and not certain and vtt == before:
             log.info(f"        the captions {why}; a second download is the same, so they are used")
             return vtt
     if why:
@@ -397,8 +440,8 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
     return vtt
 
 
-def _download(video_id: str, cookies_browser: str) -> tuple[str, str]:
-    """One download of a video's English VTT, and why it may be cut short ("" if whole).
+def _download(video_id: str, cookies_browser: str) -> tuple[str, str, bool]:
+    """One download of a video's English VTT, and what _cut_short says of it.
 
     Requests the English tracks in SUB_LANGS and returns the one
     choose_track picks: a track written by a person when there is a good
@@ -469,4 +512,4 @@ def _download(video_id: str, cookies_browser: str) -> tuple[str, str]:
             raise FetchFailed(f"human captions not downloaded: {last[-1][:160]}")
         chosen = choose_track(files, video_id, human)
         vtt = chosen.read_text(encoding="utf-8", errors="replace")
-        return vtt, _cut_short(vtt, _duration(tmpdir))
+        return vtt, *_cut_short(vtt, _duration(tmpdir))

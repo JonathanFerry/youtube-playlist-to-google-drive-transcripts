@@ -150,7 +150,7 @@ class Refresh(Base):
                 fid = self.add(A, old)
                 before = self.drive.store[fid]["content"]
                 self.track((A, fid))
-                self.captions[A] = vtt(" ".join(f"w{n}" for n in range(new)))
+                self.captions[A] = vtt(" ".join(f"w{n}" for n in range(10 - new, 10)))
                 self.assertEqual(self.cli(refresh, "--apply"), 0 if written else 4)
                 self.assertEqual(self.drive.store[fid]["content"] != before, written)
 
@@ -398,6 +398,108 @@ class Refresh(Base):
         text = (self.root / "jobs.toml").read_text()
         (self.root / "jobs.toml").write_text(text + 'account = "other"\n')
         self.assertEqual(self.cli(refresh), 1)
+
+    # refresh --short: transcripts recorded as finished, with the current rules, from part
+    # of their captions (before 1.4.5).
+
+    def finished(self, *rows, name="manifest.json"):
+        """(video, file, words) entries that a plain refresh takes for up to date."""
+        m = mf.Manifest(self.root / name, "F")
+        for vid, fid, words, *source in rows:
+            entry = mf.Entry(vid, mf.COMPLETED, "Talk", fid, *(source or ["captions"]), words)
+            entry.text_rules = clean.TEXT_RULES
+            m.record(entry)
+        m.save()
+
+    def lengths(self, **seconds):
+        self.enterContext(patch.object(fetch, "durations", lambda *_: seconds))
+
+    def test_a_transcript_of_part_of_the_captions_is_found_and_completed(self):
+        whole = " ".join(f"w{n}" for n in range(1500))
+        half = " ".join(whole.split()[:700])
+        a, b = self.add(A, half), self.add(B, whole, title="Talk: two")
+        self.finished((A, a, 700), (B, b, 1500))
+        self.lengths(**{A: 600, B: 600})  # 70 and 150 words a minute
+        self.captions = {A: vtt(whole)}
+        self.assertEqual(self.cli(refresh, "--apply"), 0)
+        self.assertEqual(self.cli(refresh, "--short"), 0)
+        self.assertEqual(self.fetched, [])  # a plain refresh, and a count, download nothing
+        self.assertIn("1 under 120 words a minute (0 not judged", self.out.getvalue())
+        self.assertEqual(self.cli(refresh, "--short", "--fetch"), 0)
+        self.assertIn(half + "\n", self.drive.store[a]["content"])
+        self.assertEqual(self.cli(refresh, "--short", "--apply"), 0)
+        self.assertEqual(self.fetched, [A, A])  # never the whole one
+        self.assertIn("w1499", self.drive.store[a]["content"])
+        self.assertEqual(self.entries()[A]["word_count"], 1500)
+        saved = list((self.root / refresh.BACKUP_DIR).rglob("*.md"))
+        self.assertEqual(len(saved), 1)
+        self.assertIn(half + "\n", saved[0].read_text())
+        self.assertEqual(self.cli(refresh, "--short", "--apply"), 0)
+        self.assertEqual(self.fetched, [A, A])  # no longer short
+
+    def test_short_takes_a_number_and_the_shortest_first(self):
+        ids = {v: self.add(v, "one two", title=f"Talk {v}") for v in (A, B, C)}
+        self.finished((A, ids[A], 90), (B, ids[B], 30), (C, ids[C], 160))
+        self.lengths(**dict.fromkeys(ids, 60))
+        self.captions = dict.fromkeys(ids, vtt("one two"))
+        self.assertEqual(self.cli(refresh, "--short", "--fetch"), 0)
+        self.assertEqual(self.fetched, [B, A])
+        self.assertEqual(self.cli(refresh, "--short", "200", "--fetch"), 0)
+        self.assertEqual(self.fetched[2:], [B, A, C])
+
+    def test_short_leaves_out_transcripts_made_with_older_rules(self):
+        fid = self.add(A, "one two")
+        m = mf.Manifest(self.root / "manifest.json", "F")
+        m.record(mf.Entry(A, mf.COMPLETED, "Talk", fid, "captions", 150))
+        m.save()
+        self.lengths(**{A: 60})
+        self.assertEqual(self.cli(refresh, "--short", "--apply"), 0)
+        self.assertEqual(self.fetched, [])
+
+    def test_short_leaves_captions_that_really_end_early_and_text_from_audio(self):
+        a, b, c = (self.add(v, "one two", title=f"Talk {v}") for v in (A, B, C))
+        self.finished((A, a, 2), (B, b, 2, "asr"), (C, c, 2))
+        self.lengths(**{A: 600, B: 600})
+        self.captions = {A: vtt("one two")}
+        before = {k: dict(v) for k, v in self.drive.store.items()}
+        self.assertEqual(self.cli(refresh, "--short", "--apply"), 0)
+        self.assertEqual((self.fetched, self.drive.store), ([A], before))
+        self.assertIn("(1 not judged: no length in the playlist)", self.out.getvalue())
+
+    def test_a_cut_download_never_replaces_a_fuller_transcript(self):
+        # 30 words short of 1,000: too few for a lost passage, and over 80%.
+        whole = [f"w{n}" for n in range(1000)]
+        fid = self.add(A, " ".join(whole))
+        before = self.drive.store[fid]["content"]
+        for part in (whole[:970], [*whole[:970], "w9"], whole[:999]):
+            self.track((A, fid))  # with no rules recorded: a plain refresh takes it
+            self.captions = {A: vtt(" ".join(part))}
+            self.assertEqual(self.cli(refresh, "--apply"), 4)
+            self.assertEqual(self.drive.store[fid]["content"], before)
+            self.assertIn("only the first part of the old one", self.entries()[A]["note"])
+
+    def test_captions_that_never_come_whole_leave_the_transcript_alone(self):
+        fid = self.add(A, "one two")
+        self.finished((A, fid, 2))
+        self.lengths(**{A: 600})
+        self.captions = {A: fetch.FetchFailed("captions came back incomplete 3 times")}
+        before = self.drive.store[fid]["content"]
+        self.assertEqual(self.cli(refresh, "--short", "--apply"), 4)
+        self.assertEqual(self.drive.store[fid]["content"], before)
+        self.assertEqual(self.entries()[A]["status"], mf.COMPLETED)
+
+    def test_short_without_the_playlists_listing_changes_nothing(self):
+        fid = self.add(A, "one two")
+        self.finished((A, fid, 2))
+        for error, code in [
+            (fetch.Unavailable("private"), 4),
+            (fetch.PlaylistIncomplete("partial"), 4),
+            (fetch.RateLimited("429"), 2),
+            (fetch.FetchFailed("offline"), 2),
+        ]:
+            with patch.object(fetch, "durations", side_effect=error):
+                self.assertEqual(self.cli(refresh, "--short", "--apply"), code)
+        self.assertEqual(self.fetched, [])
 
     def test_sync_records_the_rules_it_used(self):
         self.captions[A] = vtt("one two three")

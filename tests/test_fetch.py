@@ -7,7 +7,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -18,7 +18,8 @@ from tests.support import (
     real_captions,
     real_playlist,
 )
-from yt2drive.pipeline import fetch
+from yt2drive import sync
+from yt2drive.pipeline import clean, config, fetch
 
 
 class Captions(unittest.TestCase):
@@ -484,25 +485,72 @@ def _track(*minutes: int, end: str = "\n\n") -> str:
 
 WHOLE = _track(*range(10))
 FIRST_PART = _track(*range(6))
-MID_LINE = _track(*range(10))[:-9]
+NO_BLANK_LINE = _track(*range(10), end="\n")
+MID_WORD = FIRST_PART[:-7]  # "... said in min"
+CUE = "00:05:00.000 --> 00:05:10.000\n"
 
 
 @pytest.mark.parametrize(
-    ("vtt", "duration", "cut"),
+    ("vtt", "duration", "cut", "certain"),
     [
-        (WHOLE, 600, False),
-        (WHOLE, 611, False),  # the last word at 550 s: 90%
-        (WHOLE, 612, True),
-        (FIRST_PART, 600, True),
-        (MID_LINE, 600, True),
-        (MID_LINE, 0, True),
-        (FIRST_PART, 0, False),  # a live stream: the length is not known
-        (_track(*range(9), 2), 540, False),  # cues out of order: the latest end counts
-        ("WEBVTT\n\n", 600, True),
+        (WHOLE, 600, False, False),
+        (WHOLE.replace("\n", "\r\n"), 600, False, False),
+        (WHOLE, 611, False, False),  # the last word at 550 s: 90%
+        (_track(*range(9), 2), 540, False, False),  # cues out of order: the latest end counts
+        (FIRST_PART, 0, False, False),  # a live stream: the length is not known
+        # One sign alone is a doubt.
+        (WHOLE, 612, True, False),
+        (FIRST_PART, 600, True, False),
+        (NO_BLANK_LINE, 600, True, False),
+        (WHOLE.rstrip("\n"), 600, True, False),
+        (MID_WORD, 0, True, False),
+        ("WEBVTT\n\n", 600, True, False),  # no captions at all: nothing to save
+        ("WEBVTT", 600, True, False),
+        ("", 600, True, False),
+        # Both together are not, and no whole file stops inside a cue.
+        (MID_WORD, 600, True, True),
+        (_track(*range(6), end="\n"), 600, True, True),
+        (WHOLE + "00:09:30.000 --> 00:0", 600, True, True),
+        (WHOLE + "00:09:30.000 --> 00:10:00.000", 600, True, True),
+        (WHOLE + "00:09:30.000 --> 00:10:00.000 align:st", 600, True, True),
+        (WHOLE + CUE + "so<00:05:0", 0, True, True),
+        (WHOLE + CUE + "so<00:05:01.000><c> we", 0, True, True),
+        (WHOLE + CUE + "so<00:05:01.000><c> we</", 0, True, True),
+        (WHOLE + CUE + "so<00:05:01.000><c> we</c>\n\n", 0, False, False),
+        (WHOLE + CUE + "we love you <3", 0, True, False),  # words, not a tag
     ],
 )
-def test_a_cut_track_is_recognised(vtt, duration, cut):
-    assert bool(fetch._cut_short(vtt, duration)) is cut
+def test_a_cut_track_is_recognised(vtt, duration, cut, certain):
+    why, sure = fetch._cut_short(vtt, duration)
+    assert (bool(why), sure) == (cut, certain)
+
+
+def test_every_place_a_rolling_track_can_be_cut_is_recognised():
+    """Half a track never passes as whole, wherever the download stopped."""
+    vtt = (Path(__file__).parent / "data" / "rolling_auto.vtt").read_text(encoding="utf-8")
+    whole = max(c.end for c in clean.parse_cues(vtt))
+    assert fetch._cut_short(vtt, whole) == ("", False)
+    doubtful = []
+    for n in range(len("WEBVTT\n\n"), len(vtt) // 2):
+        why, certain = fetch._cut_short(vtt[:n], whole)
+        assert why, vtt[:n][-40:]
+        if not certain:
+            doubtful.append(vtt[:n])
+    # Only a cut exactly between two cues can be taken for captions that stop early.
+    assert all(v.endswith("\n\n") or not clean.parse_cues(v) for v in doubtful)
+
+
+def _downloads(monkeypatch, sent, duration=600):
+    """Make YouTube send these tracks, one per download; returns what is left and the waits."""
+    left, waits = list(sent), []
+
+    def download(video_id, cookies_browser):
+        vtt = left.pop(0)
+        return vtt, *fetch._cut_short(vtt, duration)
+
+    monkeypatch.setattr(fetch, "_download", download)
+    monkeypatch.setattr(fetch.time, "sleep", waits.append)
+    return left, waits
 
 
 @pytest.mark.parametrize(
@@ -510,23 +558,18 @@ def test_a_cut_track_is_recognised(vtt, duration, cut):
     [
         ([WHOLE], WHOLE, 1),
         ([FIRST_PART, WHOLE], WHOLE, 2),
-        ([MID_LINE, WHOLE], WHOLE, 2),
+        ([MID_WORD, WHOLE], WHOLE, 2),
         ([FIRST_PART, FIRST_PART], FIRST_PART, 2),  # music to the end: nothing is missing
-        ([MID_LINE, FIRST_PART, WHOLE], WHOLE, 3),
-        ([MID_LINE, FIRST_PART, FIRST_PART], FIRST_PART, 3),
-        ([MID_LINE, FIRST_PART, _track(0, 1)], None, 3),
+        ([NO_BLANK_LINE, NO_BLANK_LINE], NO_BLANK_LINE, 2),  # only written differently
+        ([MID_WORD, FIRST_PART, WHOLE], WHOLE, 3),
+        ([MID_WORD, FIRST_PART, FIRST_PART], FIRST_PART, 3),
+        ([MID_WORD, MID_WORD, WHOLE], WHOLE, 3),
+        ([MID_WORD, FIRST_PART, _track(0, 1)], None, 3),
+        ([MID_WORD, MID_WORD, MID_WORD], None, 3),  # certainly cut: the same each time is no proof
     ],
 )
 def test_a_cut_track_is_downloaded_again(sent, want, downloads, monkeypatch):
-    waits = []
-    left = list(sent)
-
-    def download(video_id, cookies_browser):
-        vtt = left.pop(0)
-        return vtt, fetch._cut_short(vtt, 600)
-
-    monkeypatch.setattr(fetch, "_download", download)
-    monkeypatch.setattr(fetch.time, "sleep", waits.append)
+    left, waits = _downloads(monkeypatch, sent)
     if want is None:
         with pytest.raises(fetch.FetchFailed, match="incomplete"):
             real_captions("aaaaaaaaaaa")
@@ -534,6 +577,30 @@ def test_a_cut_track_is_downloaded_again(sent, want, downloads, monkeypatch):
         assert real_captions("aaaaaaaaaaa") == want
     assert len(sent) - len(left) == downloads
     assert waits == [fetch.AGAIN_AFTER] * (downloads - 1)
+
+
+def test_a_track_cut_the_same_way_each_time_is_never_recorded_as_done(monkeypatch):
+    monkeypatch.setattr(fetch, "captions", real_captions)
+    cfg = config.Config("p", "", "F", "md", "home", False, True, 60)
+    video = fetch.Video(A, "Talk")
+    _downloads(monkeypatch, [MID_WORD] * 3)
+    entry, _ = sync.process_one(video, cfg, None, None, dry_run=True)
+    assert entry.status == "failed" and "incomplete 3 times" in entry.note
+    _downloads(monkeypatch, [WHOLE])
+    entry, _ = sync.process_one(video, cfg, None, None, dry_run=True)
+    assert (entry.status, entry.word_count) == ("completed", 40)
+
+
+def test_the_lengths_of_a_playlists_videos(monkeypatch):
+    asked = []
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return NS(stdout=f"{A}\t61.0\nb1234567890\tNA\nbad\t5\n", returncode=0, stderr="")
+
+    monkeypatch.setattr(fetch.subprocess, "run", run)
+    assert fetch.durations("https://www.youtube.com/playlist?list=PLx") == {A: 61.0}
+    assert "%(id)s\t%(duration)s" in asked[0]
 
 
 @POSIX_STAND_IN
@@ -549,4 +616,4 @@ def test_the_videos_length_comes_from_ytdlp(tmp_path, monkeypatch):
     for duration, why in [("1", ""), ("60", "end at 1s of a video of 60s"), ("NA", "")]:
         video = {"manual": [], "auto": AUTO, "duration": duration}
         (tmp_path / "tracks.json").write_text(json.dumps(video))
-        assert fetch._download("aaaaaaaaaaa", "")[1] == why
+        assert fetch._download("aaaaaaaaaaa", "")[1:] == (why, False)
