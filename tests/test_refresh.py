@@ -164,6 +164,15 @@ class Refresh(Base):
         # Text that was in capitals already can still be brought up to date.
         self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
 
+    def test_captions_stuck_on_a_phrase_do_not_replace_good_ones(self):
+        phrase = "and then we send one more message "
+        old = "this is what we said at first " + phrase * 2 + "and that was it"
+        stuck = old.replace(phrase * 2, phrase * 9)
+        self.assertIn("over and over", refresh.looks_worse(old, stuck))
+        self.assertEqual(refresh.looks_worse(stuck, stuck + "so"), "")
+        # A chant or a chorus of few words is speech.
+        self.assertEqual(refresh.looks_worse(old, old + " let them through" * 8), "")
+
     def test_unpunctuated_captions_do_not_replace_punctuated_ones(self):
         fid = self.add(A, "We said: no, to it. And then, we left.")
         self.track((A, fid))

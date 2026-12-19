@@ -93,6 +93,7 @@ from yt2drive.tools.convert_to_markdown import load_jobs
 BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
 PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
+LOOPED = 5  # times running that a phrase of six words or more must repeat to count as stuck
 PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
 
@@ -200,6 +201,21 @@ def punctuation(text: str) -> float:
     return len(re.findall(r"[^\W_][.,?!]", text)) / max(len(text.split()), 1)
 
 
+def loops(text: str) -> str:
+    """The first phrase of six to twenty words said LOOPED times running, or "".
+
+    Captions made by speech recognition can get stuck on a sentence.
+    """
+    ws = _words(text)
+    for n in range(6, 21):
+        run = 0
+        for i in range(len(ws) - n):
+            run = run + 1 if ws[i] == ws[i + n] else 0
+            if run == n * (LOOPED - 1):
+                return " ".join(ws[i + 1 : i + 1 + n])
+    return ""
+
+
 def looks_worse(old: str, new: str) -> str:
     """Why new must not replace old, or ""."""
     before, words = len(old.split()), len(new.split())
@@ -209,6 +225,9 @@ def looks_worse(old: str, new: str) -> str:
         return "the new captions are all in capitals"
     if punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
         return "the new captions have lost the punctuation"
+    stuck = loops(new)
+    if stuck and not loops(old):
+        return f'the new captions repeat "{stuck}" over and over'
     lost = lost_passage(old, new)
     return f'the new text lacks the passage "{lost}..."' if lost else ""
 

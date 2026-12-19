@@ -170,3 +170,14 @@ def test_speaker_labels_go_but_bracketed_speech_stays():
     }
     for raw, want in cases.items():
         assert _clean_line(raw) == want, raw
+
+
+def test_formatting_typed_as_text_is_removed():
+    from yt2drive.pipeline.clean import vtt_to_text
+
+    vtt = (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n"
+        '&lt;i&gt;Still here&lt;/i&gt; &lt;font color="#fff"&gt;now&lt;/font&gt;\n'
+        "\n00:00:03.000 --> 00:00:05.000\nif a &lt; b and c &gt; d\n"
+    )
+    assert vtt_to_text(vtt)[0] == "Still here now if a < b and c > d"
