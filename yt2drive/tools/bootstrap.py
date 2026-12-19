@@ -90,7 +90,7 @@ def playlist_titles(playlist_url: str, cookies_browser: str = "") -> dict[str, s
     video ID. Titles that appear more than once are dropped, so an
     ambiguous match is never silently resolved.
     """
-    cmd = [fetch.YTDLP, *fetch.ENCODING_ARGS, "--flat-playlist", "--print", "%(id)s\t%(title)s"]
+    cmd = [fetch.YTDLP, *fetch.COMMON_ARGS, "--flat-playlist", "--print", "%(id)s\t%(title)s"]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     cmd += ["--", playlist_url]

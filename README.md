@@ -205,8 +205,8 @@ own, and the tests again from the source distribution.
   `en-US`, `en-GB`, then other `en-*`) over YouTube's automatic
   captions; see [Caption track choice](docs/architecture.md#caption-track-choice).
   A video without one is recorded as "no captions" and retried later.
-  For a video in another language the `en` track may be YouTube's
-  machine translation.
+  So is a video in another language, unless a person wrote English
+  captions for it: YouTube's machine translations are not used.
 - **Depends on yt-dlp**, which breaks when YouTube changes and must be
   kept up to date separately.
 - **Browser cookies** (for private playlists) hand yt-dlp the whole

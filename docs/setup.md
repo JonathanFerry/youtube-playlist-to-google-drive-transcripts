@@ -124,6 +124,10 @@ Optional: `[auth] account` and `email` (see below),
 sync_renames` and `rate_limit_per_minute`. `delete_removed = true` is
 refused: removal from the playlist is never mirrored.
 
+yt-dlp runs without your own yt-dlp configuration file, because options
+there can hide videos or captions. If you need a proxy, set the
+`HTTPS_PROXY` environment variable.
+
 Every command checks the file before it signs in or changes anything,
 and stops with one line naming the problem (exit 1):
 

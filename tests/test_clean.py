@@ -172,6 +172,16 @@ def test_speaker_labels_go_but_bracketed_speech_stays():
         assert _clean_line(raw) == want, raw
 
 
+def test_space_goes_before_punctuation_but_not_before_a_leading_dot():
+    vtt = (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nfrom Java to .NET , really ?\n"
+        "\n00:00:03.000 --> 00:00:05.000\nthe .env file , a .22\n"
+        "\n00:00:05.000 --> 00:00:07.000\n, yes . wait ...\n"
+    )
+    want = "from Java to .NET, really? the .env file, a .22, yes. wait..."
+    assert clean.vtt_to_text(vtt)[0] == want
+
+
 def test_formatting_typed_as_text_is_removed():
     from yt2drive.pipeline.clean import vtt_to_text
 

@@ -30,8 +30,10 @@ from dataclasses import dataclass, field
 # Raise this when a change here, or to which captions are used (fetch.py),
 # changes the text of a transcript: `yt2drive refresh` makes again those
 # recorded with a lower number. 1: from 1.3.0's rolling-caption cleaner on
-# (a transcript made before then has none recorded).
-TEXT_RULES = 1
+# (a transcript made before then has none recorded). 2: typed formatting
+# tags and English translated from a dub are gone (1.4.1), and a word that
+# starts with a dot keeps the space before it (1.4.2).
+TEXT_RULES = 2
 
 SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished line
 
@@ -50,7 +52,8 @@ SPEAKER_MARK = re.compile(
 NONSPEECH = re.compile(r"\[(music|applause|laughter|inaudible|clears throat)[^\]]*\]", re.I)
 TURN_MARK = re.compile(r">>\s*")
 WS = re.compile(r"\s+")
-PUNCT_SPACE = re.compile(r"\s+([,.!?;:])")
+# Not before a word that starts with a dot: ".NET", ".env", ".22".
+PUNCT_SPACE = re.compile(r"\s+([,!?;:]|\.(?!\w))")
 
 
 @dataclass
@@ -73,8 +76,7 @@ def _clean_line(raw: str) -> str:
     s = NONSPEECH.sub("", s)
     s = SPEAKER_MARK.sub("", s)
     s = TURN_MARK.sub("", s)
-    s = WS.sub(" ", s).strip()
-    return PUNCT_SPACE.sub(r"\1", s)
+    return WS.sub(" ", s).strip()
 
 
 def parse_cues(vtt: str) -> list[Cue]:

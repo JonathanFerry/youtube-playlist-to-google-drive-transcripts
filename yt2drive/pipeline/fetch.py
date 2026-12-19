@@ -30,7 +30,9 @@ YTDLP_MISSING = (
 # yt-dlp prints with the locale's encoding unless told otherwise, and on
 # Windows that is a legacy code page that cannot hold most titles. Ask for
 # UTF-8 and read it back as UTF-8, whatever the locale.
-ENCODING_ARGS = ["--encoding", "utf-8"]
+# The user's own yt-dlp configuration is left out: an option there, such as
+# --download-archive or --convert-subs, could hide videos or captions.
+COMMON_ARGS = ["--ignore-config", "--encoding", "utf-8"]
 
 
 @dataclass
@@ -123,7 +125,7 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def _base_cmd(cookies_browser: str) -> list[str]:
-    cmd = [YTDLP, *ENCODING_ARGS]
+    cmd = [YTDLP, *COMMON_ARGS]
     if cookies_browser:
         cmd += ["--cookies-from-browser", cookies_browser]
     return cmd

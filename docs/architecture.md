@@ -280,8 +280,9 @@ chosen in this order:
    `en-*` from A to Z.
 2. Otherwise the automatic captions: `en-orig`, the speech as
    recognised, then `en`, then the first file by name. On a video with
-   dubbed audio, `en` can be another language's captions translated back
-   into English.
+   dubbed audio, or in another language, `en` can be captions
+   translated into English. Such a track is never used; if it is the
+   only one, the video is recorded as `no_captions`.
 
 If a person's English track exists but its download fails, the video is
 retried later instead of using the automatic captions.

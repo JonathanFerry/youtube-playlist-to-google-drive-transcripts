@@ -3,6 +3,21 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-19
+
+### Fixed
+- `refresh` now finds the transcripts made by 1.4.0 and earlier that the
+  caption fixes in 1.4.1 and below apply to. 1.4.1 took them for up to
+  date. It fetches the captions of every finished video once more.
+- Your own yt-dlp configuration file no longer affects a run. Options
+  there, such as `--download-archive` or `--convert-subs`, could make
+  videos look as if they had no captions. For a proxy, set
+  `HTTPS_PROXY`.
+- A word that starts with a dot keeps the space before it: "Java to
+  .NET", "the .env file".
+- The README said that a video in another language may get YouTube's
+  machine translation. It is recorded as having no captions.
+
 ## [1.4.1] - 2026-12-19
 
 ### Fixed

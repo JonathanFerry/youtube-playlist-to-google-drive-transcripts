@@ -282,6 +282,15 @@ class Refresh(Base):
         )
         self.assertIn("refused its captions", self.entries()[A]["note"])
 
+    def test_refused_videos_with_a_served_one_between_do_not_stop_the_run(self):
+        ids = {v: self.add(v, "one two") for v in (A, B, C)}
+        self.track(*ids.items())
+        self.captions = dict.fromkeys(ids, fetch.RateLimited("429"))
+        self.captions[B] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertEqual(list(dict.fromkeys(self.fetched)), [A, B, C])
+        self.assertEqual(self.entries()[B]["text_rules"], clean.TEXT_RULES)
+
     def test_failures_in_a_row_stop_the_run(self):
         rows = [(f"v{n:010d}", self.add(f"v{n:010d}", "one two")) for n in range(8)]
         self.track(*rows)
@@ -383,5 +392,6 @@ def test_changed_caption_rules_need_a_new_number():
         for p in sorted((Path(__file__).parent / "data").glob("*.vtt"))
     ]
     texts.append(clean.vtt_to_text(vtt("&gt;&gt; no, no", "no, not yet", "[Music]"))[0])
+    texts.append(clean.vtt_to_text(vtt("&lt;i&gt;so&lt;/i&gt; , the .env file"))[0])
     digest = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()[:16]
-    assert (clean.TEXT_RULES, digest) == (1, "5695ab301fabb31b")
+    assert (clean.TEXT_RULES, digest) == (2, "be84d23ede96bdc0")
