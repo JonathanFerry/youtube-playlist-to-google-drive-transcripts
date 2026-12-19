@@ -76,6 +76,10 @@ header, URL, video ID and body agree; anything else is listed for you.
 | `refresh --fetch` (dry run) | none | captions, tracked files | none |
 | `refresh --apply` | manifest, lock, old texts in `refresh-backup/` | captions, tracked files | rewrites changed transcripts (same file ID; Drive keeps the old revision) |
 
+Keep the transcripts in the folder the tool writes to. One that you move
+elsewhere or put in Trash counts as missing, and the next `sync --apply`
+makes it again.
+
 ## Bringing old transcripts up to date
 
 `sync` never goes back to a finished video, so a release that improves how
