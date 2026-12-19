@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import unittest
@@ -227,6 +228,28 @@ def test_real_commands_against_a_stand_in_ytdlp(tmp_path, monkeypatch):
     videos = real_playlist("https://www.youtube.com/playlist?list=PLx")
     assert videos == [fetch.Video("aaaaaaaaaaa", "First"), fetch.Video("bbbbbbbbbbb", "Second")]
     assert "orig" in real_captions("aaaaaaaaaaa")  # the speech as recognised
+
+
+def test_the_users_ytdlp_configuration_is_never_used(monkeypatch):
+    from yt2drive.tools import bootstrap
+
+    commands = []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        return fetch.subprocess.CompletedProcess(cmd, 1, "", "ERROR: no")
+
+    monkeypatch.setattr(fetch.subprocess, "run", run)
+    for call in (
+        lambda: real_playlist("https://www.youtube.com/playlist?list=PLx"),
+        lambda: real_captions("aaaaaaaaaaa"),
+        lambda: bootstrap.playlist_titles("p"),
+    ):
+        before = len(commands)
+        with contextlib.suppress(Exception):
+            call()
+        assert len(commands) > before
+    assert all("--ignore-config" in cmd for cmd in commands)
 
 
 # Stand-in for yt-dlp's caption download. It reads the video's tracks
