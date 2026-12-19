@@ -258,7 +258,8 @@ for pattern in args[args.index("--sub-lang") + 1].split(","):
     wanted += [x for x in available if re.fullmatch(pattern, x, re.I) and x not in wanted]
 for lang in wanted:
     if lang == video.get("fail"):
-        sys.exit("ERROR: Unable to download video subtitles for 'en': HTTP Error 429")
+        error = video.get("error", "HTTP Error 429")
+        sys.exit(f"ERROR: Unable to download video subtitles for 'en': {error}")
     kind = "manual" if lang in manual else "auto"
     Path(f"{out}.{lang}.vtt").write_text(
         f"WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n{kind} {lang}\\n"
@@ -306,7 +307,11 @@ def test_track_choice(video, want, tmp_path, monkeypatch):
 
 
 @POSIX_STAND_IN
-def test_a_refused_human_track_is_retried_later(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [("HTTP Error 429", fetch.RateLimited), ("HTTP Error 503", fetch.FetchFailed)],
+)
+def test_a_human_track_that_did_not_arrive_is_retried_later(error, kind, tmp_path, monkeypatch):
     import json
     import os
     import sys
@@ -315,10 +320,10 @@ def test_a_refused_human_track_is_retried_later(tmp_path, monkeypatch):
     script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP)
     script.chmod(0o755)
     (tmp_path / "tracks.json").write_text(
-        json.dumps({"manual": ["en"], "auto": ["en-orig"], "fail": "en"})
+        json.dumps({"manual": ["en"], "auto": ["en-orig"], "fail": "en", "error": error})
     )
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
-    with pytest.raises(fetch.RateLimited):
+    with pytest.raises(kind):
         real_captions("aaaaaaaaaaa")
 
 

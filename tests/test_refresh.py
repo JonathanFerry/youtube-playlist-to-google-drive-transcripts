@@ -164,6 +164,36 @@ class Refresh(Base):
         # Text that was in capitals already can still be brought up to date.
         self.assertEqual(refresh.looks_worse("ONE TWO THREE", "ONE TWO THREE FOUR"), "")
 
+    def test_unpunctuated_captions_do_not_replace_punctuated_ones(self):
+        fid = self.add(A, "We said: no, to it. And then, we left.")
+        self.track((A, fid))
+        self.captions[A] = vtt("we said no to it and then we left")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("lost the punctuation", self.out.getvalue())
+        self.assertIn("We said: no,", self.drive.store[fid]["content"])
+
+    def test_an_edit_made_during_the_download_is_kept(self):
+        fid = self.add(A, "one two three")
+        self.track((A, fid))
+
+        def slow(vid, cookies=""):
+            self.drive.store[fid]["content"] += "\nMy note.\n"
+            return vtt("one two three four")
+
+        with patch.object(fetch, "captions", side_effect=slow):
+            self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("My note.", self.drive.store[fid]["content"])
+        self.assertIn("while its captions", self.entries()[A]["note"])
+
+    def test_files_deleted_from_drive_are_listed_and_do_not_stop_the_run(self):
+        rows = [(f"v{n:010d}", f"missing{n}") for n in range(6)]
+        fid = self.add(A, "one two")
+        self.track(*rows, (A, fid))
+        self.captions[A] = vtt("one two three")
+        self.assertEqual(self.cli(refresh, "--apply"), 4)
+        self.assertIn("no longer in Drive", self.out.getvalue())
+        self.assertEqual(self.entries()[A]["text_rules"], clean.TEXT_RULES)
+
     def test_a_lost_passage_keeps_the_old_text(self):
         old = [f"w{n}" for n in range(1000)]
         n = refresh.PASSAGE

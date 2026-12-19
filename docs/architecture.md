@@ -283,8 +283,8 @@ chosen in this order:
    dubbed audio, `en` can be another language's captions translated back
    into English.
 
-If a person's English track exists but YouTube refuses it with 429, the
-video is retried later instead of using the automatic captions.
+If a person's English track exists but its download fails, the video is
+retried later instead of using the automatic captions.
 
 If yt-dlp wrote no track list, every file is ranked as in step 2.
 

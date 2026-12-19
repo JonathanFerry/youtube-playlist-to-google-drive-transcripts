@@ -35,12 +35,11 @@ Without a jobs.toml, the folder in config.toml and manifest.json are used.
 Exit status:
   0    done: every transcript is up to date, or its video is gone
   1    could not start: a bad command line or config, no job by that name,
-       a job for another account, the token belongs to another account,
-       or a job's folder was not found or this account has no permission
-       for it
+       a job for another account, or the token belongs to another account
   2    stopped early: YouTube is throttling, the network, a Drive outage, a
-       rate limit or quota that outlasted the retries, or a full Drive;
-       run it again later and it carries on
+       rate limit or quota that outlasted the retries, a full Drive, or
+       five downloads in a row that failed; run it again later and it
+       carries on
   3    another run holds a job's folder
   4    finished, but some files or jobs need attention (listed at the end)
   5    the manifest could not be saved, so the run stopped
@@ -82,8 +81,10 @@ from yt2drive.pipeline.manifest import (
 )
 from yt2drive.pipeline.paths import STATE_DIR, ensure_dir
 from yt2drive.pipeline.resilience import (
+    API_ERRORS,
     CircuitBreaker,
     QuotaExhausted,
+    is_not_found,
     stops_on_outage,
     with_retry,
 )
@@ -92,6 +93,7 @@ from yt2drive.tools.convert_to_markdown import load_jobs
 BACKUP_DIR = "refresh-backup"
 SHORTEST = 0.8  # a new text below this share of the old one's words is not written
 PASSAGE = 40  # old words in a row, none of them found in the new text, that count as lost
+PUNCTUATED = 0.04  # sentence marks per word above which a text counts as punctuated
 NOTE = "not refreshed: "  # how the manifest note of a file left as it was begins
 
 CHANGED, SAME, GONE, LOOK = "changed", "same", "gone", "look"
@@ -119,18 +121,23 @@ def rebuild(fields: dict, body: str, title: str, markdown: bool) -> str:
 
 def current_text(drive, entry: Entry) -> tuple[dict, dict, str, str]:
     """(file, header, body, "") of a transcript, or a reason it must be left."""
-    f = with_retry(
-        lambda: (
-            drive.files()
-            .get(
-                fileId=entry.drive_file_id,
-                fields="id,name,mimeType,trashed",
-                supportsAllDrives=True,
-            )
-            .execute()
-        ),
-        label="meta",
-    )
+    try:
+        f = with_retry(
+            lambda: (
+                drive.files()
+                .get(
+                    fileId=entry.drive_file_id,
+                    fields="id,name,mimeType,trashed",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            ),
+            label="meta",
+        )
+    except API_ERRORS as exc:
+        if is_not_found(exc):
+            return {}, {}, "", "the file is no longer in Drive, or not visible to this account"
+        raise
     if f.get("trashed"):
         return f, {}, "", "the file is in the Trash"
     if f["mimeType"] == DOC_MIME:
@@ -188,6 +195,11 @@ def in_capitals(text: str) -> bool:
     return sum(c.isupper() for c in letters) > len(letters) / 2
 
 
+def punctuation(text: str) -> float:
+    """Sentence marks per word."""
+    return len(re.findall(r"[^\W_][.,?!]", text)) / max(len(text.split()), 1)
+
+
 def looks_worse(old: str, new: str) -> str:
     """Why new must not replace old, or ""."""
     before, words = len(old.split()), len(new.split())
@@ -195,6 +207,8 @@ def looks_worse(old: str, new: str) -> str:
         return f"the new text is much shorter: {before} -> {words} words"
     if in_capitals(new) and not in_capitals(old):
         return "the new captions are all in capitals"
+    if punctuation(old) > PUNCTUATED and punctuation(new) < punctuation(old) / 3:
+        return "the new captions have lost the punctuation"
     lost = lost_passage(old, new)
     return f'the new text lacks the passage "{lost}..."' if lost else ""
 
@@ -222,6 +236,9 @@ def refresh_one(
     if new == body:
         return SAME, f"{words} words", words
     if apply:
+        # The download can take minutes; someone may have edited the file.
+        if current_text(drive, entry)[1:] != (fields, body, ""):
+            return LOOK, "changed in Drive while its captions were being downloaded", 0
         markdown = f["mimeType"] in MD_MIMES
         back_up(job, entry, rebuild(fields, body, fields["Title"], markdown), markdown)
         text = rebuild(fields, new, fields["Title"], markdown)

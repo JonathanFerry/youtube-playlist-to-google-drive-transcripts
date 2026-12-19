@@ -356,9 +356,12 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
         human = _human_langs(tmpdir)
         wanted = {x for x in human or () if x == "en" or x.startswith("en-")}
         got = {_lang(f, video_id) for f in files}
-        if wanted and not wanted & got and _is_rate_limited(proc.stderr):
-            # A person's English track exists but was refused. Try again
+        if wanted and not wanted & got and proc.returncode != 0:
+            # A person's English track exists but did not arrive. Try again
             # later rather than settle for the automatic captions.
-            raise RateLimited("YouTube is throttling caption requests")
+            if _is_rate_limited(proc.stderr):
+                raise RateLimited("YouTube is throttling caption requests")
+            last = proc.stderr.strip().splitlines() or ["no reason given"]
+            raise FetchFailed(f"human captions not downloaded: {last[-1][:160]}")
         chosen = choose_track(files, video_id, human)
         return chosen.read_text(encoding="utf-8", errors="replace")

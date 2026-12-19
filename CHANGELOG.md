@@ -16,7 +16,8 @@ Transcripts made by an earlier version can be brought up to date.
   set in `config.toml`, carries on where a stopped run left off, and
   saves each old text in `refresh-backup/` first. It leaves alone, and
   lists, files a person has added to or whose new text would be worse:
-  much shorter, a passage missing, or all in capitals. See [usage](docs/usage.md#bringing-old-transcripts-up-to-date).
+  much shorter, a passage or the punctuation missing, or all in
+  capitals. See [usage](docs/usage.md#bringing-old-transcripts-up-to-date).
 - The manifest records which caption rules made each transcript
   (`text_rules`). Manifests from earlier versions need no change.
 
@@ -28,8 +29,8 @@ Transcripts made by an earlier version can be brought up to date.
   and a video with human captions in other languages, whose English
   translations were requested and, when refused, kept the real English
   track from being fetched (they are no longer requested).
-- When YouTube refuses a person's English captions with 429, the video
-  is retried later instead of using the automatic ones.
+- When a person's English captions exist but their download fails, the
+  video is retried later instead of using the automatic ones.
 
 ## [1.3.2] - 2026-12-18
 
