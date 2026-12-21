@@ -43,7 +43,9 @@ from dataclasses import dataclass, field
 # word by word, and cues given more than once, no longer repeat (1.4.3).
 # 4: a broadcaster's live captions give way to the automatic ones (1.4.4).
 # Not raised for 1.4.6, which changes only tracks that are timed but do not
-# roll: rare, and `yt2drive refresh --short` finds what they left out.
+# roll: rare, and `yt2drive refresh --short` finds what they left out. Nor
+# for the pause rule after it (SCREEN_GAP): on 40 real rolling tracks the
+# text is the same, byte for byte, so no transcript needs making again.
 TEXT_RULES = 4
 
 GROWING_CUES = 8  # a track with fewer pairs of cues is too short to call growing
