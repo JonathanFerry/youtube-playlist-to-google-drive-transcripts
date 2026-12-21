@@ -19,6 +19,7 @@ its own paragraph on import to Google Docs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -193,6 +194,18 @@ def split_document(text: str) -> tuple[dict, str]:
     if not fields.get("Title") and not fields.get("Video ID"):
         return {}, ""
     return fields, WS.sub(" ", "\n".join(rest)).strip()
+
+
+def body_checksum(body: str) -> str:
+    """SHA-256 of a transcript's words, single-spaced: the same for the text
+    that is uploaded and for the body split_document reads back, in either
+    file format."""
+    return hashlib.sha256(WS.sub(" ", body).strip().encode("utf-8")).hexdigest()
+
+
+def raw_checksum(text: str) -> str:
+    """SHA-256 of a caption file exactly as it was downloaded."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def transcript_header(text: str) -> dict:

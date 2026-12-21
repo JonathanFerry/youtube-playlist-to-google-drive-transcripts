@@ -18,10 +18,10 @@ Jonathan Ferry designed, directed and verified this project. [Claude Code](https
 ![Terminal output of the offline demo: three runs of the real sync pipeline against an in-memory Google Drive](docs/demo.svg)
 
 The demo above runs the real pipeline three times against an in-memory
-Drive and generated captions: two videos with the same title get two
-files, a renamed video keeps its file, a video removed from the playlist
-keeps its transcript, and a Google Doc whose styling fails after upload
-is finished on the next run without a second upload.
+Drive and generated captions, saving Markdown files: two videos with the
+same title get two files, a renamed video keeps its file, a video removed
+from the playlist keeps its transcript, and a Google Doc whose styling
+fails after upload is finished on the next run without a second upload.
 
 <details>
 <summary>Demo output as text</summary>
@@ -29,11 +29,23 @@ is finished on the next run without a second upload.
 ```text
 1. First run: playlist lists A, A, B; A and B are both titled 'Interview'
    exit 0; files in Drive: 2; uploads: 2
-   Interview.txt   Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
-   Interview.txt   Video ID bbbbbbbbbbb  "a second interview that happens to share the"
+   Interview.md    Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
+   Interview.md    Video ID bbbbbbbbbbb  "a second interview that happens to share the"
+   The first file, as saved:
+   | ---
+   | Title: "Interview"
+   | Video ID: "aaaaaaaaaaa"
+   | URL: "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+   | Words: 7
+   | Source: "YouTube captions via yt-dlp"
+   | ---
+   |
+   | # Interview
+   |
+   | rivers carve canyons over millions of years
 
 2. Second run: A renamed on YouTube, B removed from the playlist
-   exit 0; new uploads: 0; A's file ID unchanged: True; A's file now named: 'Interview (2019).txt'
+   exit 0; new uploads: 0; A's file ID unchanged: True; A's file now named: 'Interview (2019).md'
    B still in Drive: True; cleanup preview (exit 0): verified copies        : 0
 
 3. Recovery: C uploads as a Google Doc; styling fails once
@@ -73,9 +85,16 @@ yt2drive sync --apply     # fetch, clean and upload
 
 ## Features
 
-- **One file per video**, as plain text, Markdown or a Google Doc, with a
-  header (title, video ID, URL, word count) and the captions as one
-  readable paragraph.
+- **One file per video**, as Markdown (front matter with the title, video
+  ID, URL, word count and source, then a heading and the captions as one
+  readable paragraph), plain text with the same header, or a Google Doc.
+- **Checked against Drive on request.** `yt2drive audit --verify` reads
+  each transcript and reports any that is missing, emptied, edited, or
+  disagrees with its manifest entry, and changes nothing.
+- **Provenance in the manifest.** Each new transcript records which
+  caption track it came from (language, written by a person or automatic),
+  when it was downloaded, and checksums of the captions and of the text.
+  The file itself is unchanged.
 - **Rolling auto-captions de-duplicated**, so the text reads like a
   transcript rather than subtitles.
 - **Incremental and resumable.** Re-running adds only new videos; an
@@ -176,7 +195,7 @@ playlist_url = "https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID"
 
 [destination]
 folder_id = "YOUR_FOLDER_ID"
-file_format = "txt"   # or "md", "gdoc"
+file_format = "md"    # Markdown; or "txt" (the default when not set), "gdoc"
 ```
 
 - [docs/setup.md](docs/setup.md): Google Cloud credentials, file

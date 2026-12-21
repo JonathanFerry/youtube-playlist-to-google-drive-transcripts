@@ -272,3 +272,25 @@ def test_a_video_left_out_by_hand_stays_out(load):
     m.save()
     again = mf.Manifest.load_or_new("F", "x.json")
     assert (again.is_done("v"), again.get("v").note) == (True, "one word")
+
+
+def test_entries_from_before_provenance_load_and_keep_working(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    old = {"video_id": "v", "status": mf.COMPLETED, "drive_file_id": "d1", "word_count": 5}
+    (tmp_path / "x.json").write_text(json.dumps({"folder_id": "F", "entries": {"v": old}}))
+    m = mf.Manifest.load_or_new("F", "x.json")
+    e = m.get("v")
+    assert m.is_done("v") and (e.caption_kind, e.text_sha256, e.captions_fetched_at) == ("", "", "")
+    e.caption_lang, e.caption_kind, e.text_sha256 = "en", "human", "ab" * 32
+    m.save()
+    again = mf.Manifest.load_or_new("F", "x.json").get("v")
+    assert (again.caption_lang, again.caption_kind, again.text_sha256) == ("en", "human", "ab" * 32)
+    assert json.loads((tmp_path / "x.json").read_text())["schema"] == 1
+
+
+def test_a_provenance_field_of_the_wrong_type_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "BASE_DIR", tmp_path)
+    row = {"video_id": "v", "status": mf.COMPLETED, "drive_file_id": "d1", "text_sha256": 5}
+    (tmp_path / "x.json").write_text(json.dumps({"folder_id": "F", "entries": {"v": row}}))
+    with pytest.raises(mf.ManifestError, match="text_sha256"):
+        mf.Manifest.load_or_new("F", "x.json")

@@ -3,6 +3,31 @@
 All notable changes to this project. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- In rolling captions, a line said again after a pause could be dropped as
+  if it were still on the screen. A line is now carried over only from a cue
+  that had not ended more than a second before. YouTube's rolling captions
+  come out as before (checked on 40 real tracks: the same text, byte for
+  byte), so transcripts already made need not be made again.
+
+### Added
+- `audit --verify` checks each transcript in Drive against its manifest
+  entry and lists every discrepancy, changing nothing: a file missing,
+  trashed, moved, emptied or replaced; a header that names another video or
+  URL; a word count that differs from the header or the manifest; a text
+  changed since it was made; and files in the folder that no entry names.
+- New transcripts record their provenance in the manifest: the caption
+  track's language, whether a person wrote it or it is automatic, when it
+  was downloaded, and SHA-256 checksums of the captions and of the text.
+  The transcript files are unchanged, older manifests still load, and the
+  schema number stays 1.
+
+### Changed
+- The README, setup guide and offline demo show Markdown first. The default
+  format when `file_format` is not set is still `txt`.
+
 ## [1.4.6] - 2026-12-20
 
 ### Fixed
@@ -771,6 +796,7 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
+[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.6...HEAD
 [1.4.6]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.3...v1.4.4

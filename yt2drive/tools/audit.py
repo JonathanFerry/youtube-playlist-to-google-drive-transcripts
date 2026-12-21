@@ -19,6 +19,19 @@ be throttling. Reporting both as "failed" would be useless.
     yt2drive audit                          # print
     yt2drive audit -o report.md             # write markdown
     yt2drive audit --manifest one.json      # just one manifest
+    yt2drive audit --verify                 # also check the files in Drive
+
+--verify reads every transcript the manifests say is in Drive and checks it
+against its entry, without changing anything: the file is there, in its
+folder and not in the Trash; its header is this tool's and names the same
+video and URL; its words are as many as its header and the manifest say;
+it is not empty; and, for a transcript made by 1.4.7 or later, its words
+are the ones it was made with (text_sha256; Google Docs are left out of
+this one, since styling them may change quotation marks). It also lists
+the transcripts in the folder that no entry names. Every discrepancy is
+reported, none repaired. It reads one file per transcript, so a folder of
+thousands takes minutes; --manifest picks one. It runs as the account in
+config.toml, or --account.
 
 Exit status:
   0    the report was printed or written
@@ -35,10 +48,19 @@ from datetime import datetime
 from pathlib import Path
 
 from yt2drive.pipeline import args as args_mod
-from yt2drive.pipeline import fetch
+from yt2drive.pipeline import auth, fetch
+from yt2drive.pipeline import drive as drive_mod
+from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.exits import EXIT_OK
-from yt2drive.pipeline.manifest import NOT_A_MANIFEST, ManifestError, manifest_name, read_data
+from yt2drive.pipeline.manifest import (
+    COMPLETED,
+    FORMAT_PENDING,
+    NOT_A_MANIFEST,
+    ManifestError,
+    manifest_name,
+    read_data,
+)
 from yt2drive.pipeline.paths import CONFIG_DIR, STATE_DIR
 
 DEFAULT_MANIFEST = "manifest.json"
@@ -247,6 +269,127 @@ def render(selected: list[str] | None = None):
     return out, per_playlist
 
 
+def _http_status(exc: Exception) -> int:
+    return int(getattr(getattr(exc, "resp", None), "status", 0) or 0)
+
+
+def check_file(drive, vid: str, entry: dict, listed: dict | None, folder_id: str) -> list[str]:
+    """What is wrong with the Drive file of one completed entry ([] when nothing).
+
+    listed is the file as the folder listing gave it, or None when the
+    listing did not have it. Reads only.
+    """
+    fid = entry.get("drive_file_id", "")
+    if listed is None:
+        try:
+            meta = drive_mod.with_retry(
+                lambda: (
+                    drive.files()
+                    .get(fileId=fid, fields="id,mimeType,trashed,parents", supportsAllDrives=True)
+                    .execute()
+                ),
+                label="meta",
+            )
+        except Exception as exc:
+            if _http_status(exc) == 404:
+                return ["missing from Drive (or not visible to this account)"]
+            return [f"could not be read: {str(exc)[:80]}"]
+        if meta.get("trashed"):
+            return ["in Drive's Trash"]
+        if folder_id not in meta.get("parents", []):
+            return ["moved out of the folder"]
+        mime = meta.get("mimeType", "")
+        if mime != drive_mod.DOC_MIME and mime not in ("text/plain", *drive_mod.MD_MIMES):
+            return [f"not a transcript file ({mime})"]
+        listed = meta
+    mime = listed.get("mimeType", "")
+    try:
+        text = drive_mod.read_text(drive, fid, mime)
+    except Exception as exc:
+        return [f"could not be read: {str(exc)[:80]}"]
+    header, body = fmt.split_document(text)
+    if not header:
+        if not text.strip():
+            return ["empty file"]
+        return ["no header of this tool's: changed or replaced"]
+    out = []
+    named = header.get("Video ID", "").strip()
+    if named != vid:
+        out.append(f"its header names another video ({named or 'none'})")
+    url = header.get("URL", "").strip()
+    if url and not url.endswith(f"v={vid}"):
+        out.append(f"its URL is for another video ({url[-11:]})")
+    words = len(body.split())
+    if not words:
+        out.append("no transcript text under the header")
+    declared = header.get("Words", "").strip()
+    if declared.isdigit() and int(declared) != words:
+        out.append(f"its header says {int(declared):,} words, it has {words:,}")
+    recorded = entry.get("word_count") or 0
+    if recorded and recorded != words:
+        out.append(f"the manifest says {recorded:,} words, it has {words:,}")
+    made = entry.get("text_sha256", "")
+    if made and mime != drive_mod.DOC_MIME and fmt.body_checksum(body) != made:
+        out.append("its words are not the ones it was made with (changed since)")
+    return out
+
+
+def verify(drive, data: dict, progress=None) -> tuple[int, list[tuple[str, str, str]]]:
+    """Check a manifest's transcripts against its Drive folder, reading only.
+
+    Returns (files checked, [(video ID or file ID, title or name, problem)]).
+    """
+    folder_id = data.get("folder_id", "")
+    if not folder_id:
+        return 0, [("", "", "the manifest names no Drive folder")]
+    listing = {f["id"]: f for f in drive_mod.list_docs(drive, folder_id)}
+    done = {
+        vid: e
+        for vid, e in data.get("entries", {}).items()
+        if e.get("status") in (COMPLETED, FORMAT_PENDING) and e.get("drive_file_id")
+    }
+    problems = []
+    by_file: dict[str, list[str]] = {}
+    for vid, e in done.items():
+        by_file.setdefault(e["drive_file_id"], []).append(vid)
+    for fid, vids in by_file.items():
+        if len(vids) > 1:
+            problems.append((fid, "", f"named by {len(vids)} entries: {', '.join(sorted(vids))}"))
+    for i, (vid, e) in enumerate(sorted(done.items()), 1):
+        if progress:
+            progress(i, len(done))
+        for why in check_file(drive, vid, e, listing.get(e["drive_file_id"]), folder_id):
+            problems.append((vid, e.get("title", ""), why))
+    for fid, f in sorted(listing.items()):
+        if fid not in by_file:
+            vid = (f.get("appProperties") or {}).get(drive_mod.APP_VIDEO_KEY, "")
+            problems.append((vid or fid, f.get("name", ""), "in the folder, but no entry names it"))
+    return len(done), problems
+
+
+def render_verify(drive, names: list[str]) -> list[str]:
+    out = ["## Drive check", "", "Read only: nothing in Drive was changed.", ""]
+    for name in dict.fromkeys(names):
+        path = STATE_DIR / name
+        if not path.exists():
+            continue
+        try:
+            data = read_data(path)
+        except ManifestError:
+            continue  # already reported as not included
+
+        def progress(i, n, name=name):
+            if i == 1 or i % 100 == 0 or i == n:
+                print(f"  checking {name}: {i}/{n}", file=sys.stderr, flush=True)
+
+        checked, problems = verify(drive, data, progress)
+        out += [f"### {path.stem}: {checked:,} transcripts checked, {len(problems)} problems", ""]
+        for key, title, why in problems:
+            out.append(f"- `{key}` {title[:60]} — {why}")
+        out.append("")
+    return out
+
+
 @plog.handles_ctrl_c("yt2drive audit")
 def main() -> int:
     ap = args_mod.command_parser("Report what was captured, and why the rest was not.", __doc__)
@@ -262,7 +405,20 @@ def main() -> int:
     ap.add_argument(
         "--full", action="store_true", help="list every uncaptured video, not just a sample"
     )
+    ap.add_argument(
+        "--verify",
+        action="store_true",
+        help="also check each transcript in Drive against its entry (reads only)",
+    )
+    ap.add_argument("--account", help="account profile to read Drive as (with --verify)")
     args = ap.parse_args()
+    drive = None
+    if args.verify:
+        if args.account:
+            auth.set_profile(args.account)
+        from yt2drive.pipeline.auth import drive_service
+
+        drive = drive_service()
 
     out, per_playlist = render(args.manifest)
 
@@ -279,6 +435,9 @@ def main() -> int:
         if len(misses) > len(shown):
             out.append(f"- _...and {len(misses) - len(shown)} more (use --full to list all)_")
         out.append("")
+
+    if drive is not None:
+        out += render_verify(drive, args.manifest or default_manifests())
 
     text = "\n".join(out)
     if args.output:

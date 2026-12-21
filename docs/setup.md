@@ -117,7 +117,7 @@ ones you must set:
 |---|---|
 | `[source] playlist_url` | A public or unlisted playlist. A private one returns HTTP 403 without cookies. |
 | `[destination] folder_id` | The string after `/folders/` in the Drive folder's URL. |
-| `[destination] file_format` | `txt` (default), `md`, or `gdoc` (converted to a Google Doc). |
+| `[destination] file_format` | `md` (Markdown with front matter; recommended), `txt` (the default when the key is not set), or `gdoc` (converted to a Google Doc). |
 
 Optional: `[auth] account` and `email` (see below),
 `[source] cookies_from_browser` for private playlists, `[behaviour]

@@ -56,6 +56,38 @@ class Cleaner(unittest.TestCase):
         )
         self.assertEqual(self.text(vtt), "I agree. I agree.")
 
+    def test_rolling_line_said_again_after_a_pause_is_kept(self):
+        # A rolling track: each cue shows the line on the screen, then the new one. After a
+        # 30-second pause the screen is empty, so a cue that opens with the last line said
+        # before the pause opens with speech, not with a line carried over.
+        vtt = (
+            "WEBVTT\n\n"
+            "00:00:00.000 --> 00:00:02.000\n \nwe<00:00:00.600><c> walked</c><00:00:01.200><c> home</c>\n\n"
+            "00:00:02.000 --> 00:00:02.010\nwe walked home\n \n\n"
+            "00:00:02.010 --> 00:00:04.000\nwe walked home\nand<00:00:02.500><c> then</c><00:00:03.000><c> it</c>"
+            "<00:00:03.500><c> rained</c>\n\n"
+            "00:00:04.000 --> 00:00:04.010\nand then it rained\n \n\n"
+            "00:00:34.000 --> 00:00:37.000\nand then it rained\nall<00:00:35.500><c> night</c>\n\n"
+            "00:00:37.000 --> 00:00:37.010\nall night\n \n"
+        )
+        self.assertEqual(
+            self.text(vtt), "we walked home and then it rained and then it rained all night"
+        )
+
+    def test_rolling_line_still_on_the_screen_is_not_repeated(self):
+        # The same track with no pause: the line above the new one is the one already shown.
+        vtt = (
+            "WEBVTT\n\n"
+            "00:00:00.000 --> 00:00:02.000\n \nwe<00:00:00.600><c> walked</c><00:00:01.200><c> home</c>\n\n"
+            "00:00:02.000 --> 00:00:02.010\nwe walked home\n \n\n"
+            "00:00:02.010 --> 00:00:04.000\nwe walked home\nand<00:00:02.500><c> then</c><00:00:03.000><c> it</c>"
+            "<00:00:03.500><c> rained</c>\n\n"
+            "00:00:04.000 --> 00:00:04.010\nand then it rained\n \n\n"
+            "00:00:04.010 --> 00:00:07.000\nand then it rained\nall<00:00:05.500><c> night</c>\n\n"
+            "00:00:07.000 --> 00:00:07.010\nall night\n \n"
+        )
+        self.assertEqual(self.text(vtt), "we walked home and then it rained all night")
+
     def test_one_word_overlap_is_not_merged(self):
         vtt = (
             "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nwhat<00:00:00.500><c> I</c> said was that\n\n"

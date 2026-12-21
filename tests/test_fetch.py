@@ -617,3 +617,45 @@ def test_the_videos_length_comes_from_ytdlp(tmp_path, monkeypatch):
         video = {"manual": [], "auto": AUTO, "duration": duration}
         (tmp_path / "tracks.json").write_text(json.dumps(video))
         assert fetch._download("aaaaaaaaaaa", "")[1:] == (why, False)
+
+
+@POSIX_STAND_IN
+@pytest.mark.parametrize(
+    ("video", "lang", "kind"),
+    [
+        ({"manual": ["en-GB"], "auto": AUTO}, "en-GB", "human"),
+        ({"manual": [], "auto": AUTO}, "en-orig", "automatic"),
+        ({"manual": ["es"], "auto": AUTO}, "en-orig", "automatic"),
+    ],
+)
+def test_the_captions_say_which_track_they_are(video, lang, kind, tmp_path, monkeypatch):
+    import json
+    import stat
+    import sys
+
+    script = tmp_path / "yt-dlp"
+    script.write_text(f"#!{sys.executable}\n" + TRACK_YTDLP)
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    (tmp_path / "tracks.json").write_text(json.dumps(video))
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    got = real_captions("aaaaaaaaaaa")
+    assert isinstance(got, str) and (got.lang, got.kind) == (lang, kind)
+    assert got.fetched_at.endswith("+00:00")
+
+
+def test_a_transcript_records_the_captions_it_was_made_from(monkeypatch):
+    from yt2drive.pipeline import format as fmt
+
+    monkeypatch.setattr(fetch, "captions", real_captions)
+    cfg = config.Config("p", "", "F", "md", "home", False, True, 60)
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        fetch, "_download", lambda v, c: (fetch.Captions(WHOLE, "en-orig", "automatic"), "", False)
+    )
+    entry, _ = sync.process_one(fetch.Video(A, "Talk"), cfg, None, None, dry_run=True)
+    assert (entry.caption_lang, entry.caption_kind) == ("en-orig", "automatic")
+    assert entry.captions_fetched_at and entry.captions_sha256 == fmt.raw_checksum(WHOLE)
+    body = clean.vtt_to_text(WHOLE)[0]
+    assert entry.text_sha256 == fmt.body_checksum(body)
+    doc = fmt.build_markdown("Talk", A, body, fmt.SOURCE_CAPTIONS)
+    assert fmt.body_checksum(fmt.split_document(doc)[1]) == entry.text_sha256
