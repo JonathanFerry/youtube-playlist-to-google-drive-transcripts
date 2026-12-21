@@ -23,9 +23,11 @@ be throttling. Reporting both as "failed" would be useless.
 
 --verify reads every transcript the manifests say is in Drive and checks it
 against its entry, without changing anything: the file is there, in its
-folder and not in the Trash; its header is this tool's and names the same
-video and URL; its words are as many as its header and the manifest say;
-it is not empty; and, for a transcript made by 1.4.7 or later, its words
+folder and not in the Trash; its header is this tool's, has all five
+fields (Title, Video ID, URL, Words, Source) and names the same video; its
+URL is a YouTube link to that video; its word count is a whole number and
+its words are as many as its header and the manifest say; it is not
+empty; and, for a transcript made by 1.4.7 or later, its words
 are the ones it was made with (text_sha256; Google Docs are left out of
 this one, since styling them may change quotation marks). It also lists
 the transcripts in the folder that no entry names. Every discrepancy is
@@ -46,6 +48,7 @@ import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from yt2drive.pipeline import args as args_mod
 from yt2drive.pipeline import auth, fetch
@@ -273,6 +276,43 @@ def _http_status(exc: Exception) -> int:
     return int(getattr(getattr(exc, "resp", None), "status", 0) or 0)
 
 
+# The fields of every header this tool writes (format.build_document and
+# format.build_markdown), in their order there.
+HEADER_FIELDS = ("Title", "Video ID", "URL", "Words", "Source")
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com"}
+WHOLE_NUMBER = re.compile(r"[0-9]+")
+
+
+def youtube_id(url: str) -> str | None:
+    """The video ID a YouTube video link points to; None when url is not one.
+
+    Takes the forms YouTube itself links to, over http or https:
+    youtube.com/watch?v=ID (also with www. or m.), youtube.com/shorts/ID,
+    /embed/ID, /live/ID and youtu.be/ID. A link with a user name, a
+    password or a port is not taken.
+    """
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname or ""
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or parts.netloc.lower() != host:
+        return None
+    segments = parts.path.split("/")
+    if host == "youtu.be" and len(segments) == 2:
+        vid = segments[1]
+    elif host in YOUTUBE_HOSTS and parts.path == "/watch":
+        ids = parse_qs(parts.query).get("v", [])
+        vid = ids[0] if len(ids) == 1 else ""
+    elif (
+        host in YOUTUBE_HOSTS and len(segments) == 3 and segments[1] in ("shorts", "embed", "live")
+    ):
+        vid = segments[2]
+    else:
+        return None
+    return vid if fmt.VIDEO_ID.fullmatch(vid) else None
+
+
 def check_file(drive, vid: str, entry: dict, listed: dict | None, folder_id: str) -> list[str]:
     """What is wrong with the Drive file of one completed entry ([] when nothing).
 
@@ -313,17 +353,26 @@ def check_file(drive, vid: str, entry: dict, listed: dict | None, folder_id: str
             return ["empty file"]
         return ["no header of this tool's: changed or replaced"]
     out = []
+    lacking = [name for name in HEADER_FIELDS if not header.get(name, "").strip()]
+    if lacking:
+        out.append(f"its header has no {', '.join(lacking)}")
     named = header.get("Video ID", "").strip()
-    if named != vid:
-        out.append(f"its header names another video ({named or 'none'})")
+    if named and named != vid:
+        out.append(f"its header names another video ({named})")
     url = header.get("URL", "").strip()
-    if url and not url.endswith(f"v={vid}"):
-        out.append(f"its URL is for another video ({url[-11:]})")
+    if url:
+        linked = youtube_id(url)
+        if linked is None:
+            out.append(f"its URL is not a YouTube video link ({url[:60]})")
+        elif linked != vid:
+            out.append(f"its URL is for another video ({linked})")
     words = len(body.split())
     if not words:
         out.append("no transcript text under the header")
     declared = header.get("Words", "").strip()
-    if declared.isdigit() and int(declared) != words:
+    if declared and not WHOLE_NUMBER.fullmatch(declared):
+        out.append(f"its header word count is not a whole number ({declared[:20]})")
+    elif declared and int(declared) != words:
         out.append(f"its header says {int(declared):,} words, it has {words:,}")
     recorded = entry.get("word_count") or 0
     if recorded and recorded != words:

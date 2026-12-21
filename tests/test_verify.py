@@ -110,3 +110,97 @@ def test_a_manifest_without_a_folder_says_so():
         0,
         [("", "", "the manifest names no Drive folder")],
     )
+
+
+def txt(vid, body=BODY):
+    return fmt.build_document("Talk", vid, body, fmt.SOURCE_CAPTIONS)
+
+
+def problems_of(*texts):
+    """Each text checked as the file of video A, alone in its folder: [sorted problems, per text]."""
+    out = []
+    for text in texts:
+        d, (fid,) = folder(("Talk.md", text, MD, {}))
+        _, problems = check(d, {A: entry(fid)})
+        out.append(sorted(why for _, _, why in problems))
+    return out
+
+
+def test_header_fields_match_what_the_tool_writes():
+    for text in (doc(A), txt(A)):
+        assert tuple(fmt.split_document(text)[0]) == audit.HEADER_FIELDS
+
+
+def test_a_header_missing_a_field_is_reported():
+    md, plain = doc(A), txt(A)
+    got = problems_of(
+        md.replace("Words: 15\n", ""),
+        md.replace('Source: "YouTube captions via yt-dlp"\n', ""),
+        md.replace('URL: "https://www.youtube.com/watch?v=aaaaaaaaaaa"\n', ""),
+        md.replace('Title: "Talk"\n', 'Title: ""\n'),
+        plain.replace("Words: 15\n", "").replace("Source: YouTube captions via yt-dlp\n", ""),
+        md,
+    )
+    assert got == [
+        ["its header has no Words"],
+        ["its header has no Source"],
+        ["its header has no URL"],
+        ["its header has no Title"],
+        ["its header has no Words, Source"],
+        [],
+    ]
+
+
+def test_a_header_without_a_video_id_says_so_once():
+    d, (f1,) = folder(("1.md", doc(A).replace('Video ID: "aaaaaaaaaaa"\n', ""), MD, {}))
+    _, problems = check(d, {A: entry(f1)})
+    assert [why for _, _, why in problems] == ["its header has no Video ID"]
+
+
+def test_a_word_count_that_is_not_a_whole_number_is_reported():
+    # "²" counts as a digit to str.isdigit but not to int(): it used to stop the whole check.
+    counts = ["abc", "-15", "1,5", "15.0", "²", "15 words"]
+    got = problems_of(*(doc(A).replace("Words: 15", f"Words: {c}") for c in counts))
+    assert got == [[f"its header word count is not a whole number ({c})"] for c in counts]
+    assert (problems_of(doc(A).replace("Words: 15", "Words: 015"))) == [[]]
+
+
+def test_a_url_that_is_not_a_youtube_link_to_the_video_is_reported():
+    canonical = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    wrong = [
+        "https://evil.example/watch?v=aaaaaaaaaaa",  # ended in v=<id>: passed before
+        "https://www.youtube.com.evil.example/watch?v=aaaaaaaaaaa",
+        "https://www.youtube.com@evil.example/watch?v=aaaaaaaaaaa",
+        "ftp://www.youtube.com/watch?v=aaaaaaaaaaa",
+        "https://www.youtube.com/watch?v=aaaaaaaaaaa&v=bbbbbbbbbbb",
+        "https://www.youtube.com/watch?v=aaaaaaaaaa",  # ten characters
+        "see v=aaaaaaaaaaa",
+    ]
+    got = problems_of(*(doc(A).replace(canonical, u) for u in wrong))
+    assert got == [[f"its URL is not a YouTube video link ({u[:60]})"] for u in wrong]
+    other = problems_of(doc(A).replace(canonical, f"https://youtu.be/{B}"))
+    assert other == [[f"its URL is for another video ({B})"]]
+
+
+def test_youtube_id_takes_the_links_youtube_makes():
+    for url in (
+        f"https://www.youtube.com/watch?v={A}",
+        f"https://youtube.com/watch?v={A}&t=30s",
+        f"http://m.youtube.com/watch?list=PL1&v={A}",
+        f"https://youtu.be/{A}",
+        f"https://www.youtube.com/shorts/{A}",
+        f"https://www.youtube.com/embed/{A}",
+        f"https://www.youtube.com/live/{A}",
+        f"  https://WWW.YOUTUBE.COM/watch?v={A}  ",
+    ):
+        assert audit.youtube_id(url) == A, url
+    for url in (
+        "",
+        f"https://youtu.be/{A}/extra",
+        f"https://www.youtube.com/watch/{A}",
+        f"https://www.youtube.com:8443/watch?v={A}",
+        f"https://user@www.youtube.com/watch?v={A}",
+        f"https://www.youtube.com/channel/{A}",
+        "https://[::1/watch?v=x",
+    ):
+        assert audit.youtube_id(url) is None, url
