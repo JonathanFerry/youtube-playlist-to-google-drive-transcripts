@@ -167,6 +167,15 @@ def finish_upload(entry: Entry, is_doc: bool, docs_api, checkpoint=None) -> Entr
     return entry
 
 
+def record_provenance(entry: Entry, vtt: str, body: str) -> None:
+    """Note in the entry which captions its text was made from (see Entry)."""
+    entry.caption_lang = getattr(vtt, "lang", "")
+    entry.caption_kind = getattr(vtt, "kind", "")
+    entry.captions_fetched_at = getattr(vtt, "fetched_at", "")
+    entry.captions_sha256 = fmt.raw_checksum(vtt)
+    entry.text_sha256 = fmt.body_checksum(body)
+
+
 def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoint=None):
     """Fetch, clean and upload one video. Returns (Entry, stats)."""
     base = Entry(video_id=video.video_id, status=FAILED, title=video.title)
@@ -202,6 +211,7 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
     base.title = title
     base.source, base.word_count = "captions", stats["words"]
     base.text_rules = TEXT_RULES
+    record_provenance(base, vtt, body)
     if dry_run:
         base.status = COMPLETED
         return base, stats

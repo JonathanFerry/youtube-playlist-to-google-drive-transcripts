@@ -82,7 +82,7 @@ def main() -> int:
     for p in patches:
         p.start()
 
-    def sync(file_format="txt"):
+    def sync(file_format="md"):
         cfg = config.Config("demo-playlist", "", "F", file_format, "demo", False, True, 600)
         with redirect_stdout(io.StringIO()):
             return run._run(NS(manifest="demo.json", limit=0, apply=True), cfg, False)
@@ -103,6 +103,9 @@ def main() -> int:
     for f in files:
         head, body = fmt.split_document(f["content"])
         print(f'   {f["name"]:15s} Video ID {head["Video ID"]}  "{body[:44]}"')
+    print("   The first file, as saved:")
+    for line in files[0]["content"].splitlines()[:11]:
+        print(f"   | {line[:68]}".rstrip())
 
     # 2 ---------------------------------------------------------------
     a_file = entries()[A]["drive_file_id"]

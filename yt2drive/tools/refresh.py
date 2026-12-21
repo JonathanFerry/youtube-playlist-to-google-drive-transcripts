@@ -309,6 +309,8 @@ def refresh_one(
         return LOOK, why, 0
     words, before = len(new.split()), len(body.split())
     if new == body:
+        if apply:
+            sync.record_provenance(entry, vtt, new)
         return SAME, f"{words} words", words
     if apply:
         # The download can take minutes; someone may have edited the file.
@@ -320,6 +322,7 @@ def refresh_one(
         replace_content(
             drive, f["id"], text, f["name"], FORMATS["md"][1] if markdown else f["mimeType"]
         )
+        sync.record_provenance(entry, vtt, new)
     return CHANGED, f"{before} -> {words} words", words
 
 

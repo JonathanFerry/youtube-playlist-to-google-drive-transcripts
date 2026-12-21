@@ -10,7 +10,9 @@ times.
 The cleaner reads that layout: the last line of a rolling cue is new,
 whatever it says, so speech the speaker really repeats ("no no", "in
 Paris, in Paris") is kept. The lines above it are dropped only when the
-cue before did show them.
+cue before did show them, and only while it was still on the screen: a
+cue ends, and one that starts after a pause opens on an empty screen, so
+a line said again after the pause is said again, not carried over.
 
 Inline word timings (<00:00:01.234>) alone do not make a track rolling:
 a person can time captions too, and then each cue's lines are all new. A
@@ -46,6 +48,11 @@ TEXT_RULES = 4
 
 GROWING_CUES = 8  # a track with fewer pairs of cues is too short to call growing
 SNAPSHOT = 0.05  # seconds: a rolling cue this short only repeats a finished line
+# seconds: a cue that starts this long after the last one ended opens on an
+# empty screen. YouTube's rolling cues follow one another with no gap (in 40
+# tracks checked: 65,714 of 66,117 changes, the rest within 0.05 s); after a
+# real pause the next cue holds only the new line.
+SCREEN_GAP = 1.0
 
 TIMING_TAG = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>|<\d{2}:\d{2}\.\d{3}>")
 ANY_TAG = re.compile(r"<[^>]+>")
@@ -133,12 +140,16 @@ def _rolling(cues: list[Cue]) -> list[str] | None:
     A rolling cue is the line or lines already shown, then a new one. Its
     last line is new even when it repeats the one above. A snapshot cue
     (~10 ms, or ending in a blank line) has no new line. A line is dropped
-    only when the cue before showed it, so nothing else can be lost.
+    only when the cue before showed it and had not ended more than
+    SCREEN_GAP before this one began, so nothing else can be lost.
     """
     shown: list[str] = []
+    shown_until = 0.0  # when the cue that showed them ended
     out: list[str] = []
     carried = fresh = 0  # cues with lines above the new one: shown before, or not
     for c in cues:
+        if c.start - shown_until > SCREEN_GAP:
+            shown = []  # the screen emptied during the pause: nothing is carried over
         new = bool(c.newest) and c.end - c.start > SNAPSHOT
         could = len(c.lines) - new
         n = min(could, len(shown))
@@ -147,7 +158,8 @@ def _rolling(cues: list[Cue]) -> list[str] | None:
         if could:
             carried, fresh = carried + (n > 0), fresh + (n == 0)
         out += c.lines[n:]
-        shown = c.lines or shown
+        if c.lines:
+            shown, shown_until = c.lines, c.end
     return out if carried > fresh else None
 
 

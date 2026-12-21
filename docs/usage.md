@@ -70,6 +70,7 @@ header, URL, video ID and body agree; anything else is listed for you.
 | `dedupe --apply` | none | folder files | moves verified copies to Trash |
 | `export --apply` | files in `--out` | tracked files | none |
 | `audit -o FILE` | that report | none | none |
+| `audit --verify` | the report, if `-o` | tracked files, folder listing | none |
 | `rename-to-titles --apply` | none | folder files | renames files |
 | `normalize-typography --apply` | none | Docs | restyles Docs |
 | `convert-to-markdown --apply` | none | tracked .txt files | rewrites them as .md (same file ID; Drive keeps the old revision) |
@@ -238,6 +239,7 @@ yt2drive queue --apply                          # several playlists in series (j
 yt2drive status                                 # progress across runs
 yt2drive watchdog                               # alert when a run breaks
 yt2drive audit -o report.md --full              # what was captured, and why not
+yt2drive audit --verify --manifest talks.json    # and is each transcript in Drive still sound?
 yt2drive dedupe --manifest X.json --folder-id Y
 yt2drive export --manifest X.json --out ./export
 yt2drive normalize-typography                   # Google Docs only

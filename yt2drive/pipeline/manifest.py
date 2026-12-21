@@ -171,6 +171,14 @@ class Entry:
     last_seen_in_playlist: str = ""
     note: str = ""
     text_rules: int = 0  # clean.TEXT_RULES when the text was made; 0: before it was recorded
+    # Where the text came from (from 1.4.7; "" in entries made before, or by
+    # bootstrap, which adopts files it did not make). Nothing private, and no
+    # caption file is kept: only its checksum.
+    caption_lang: str = ""  # the track used: "en", "en-orig", "en-GB", ...
+    caption_kind: str = ""  # "human" (a person wrote it), "automatic", or "" if not known
+    captions_fetched_at: str = ""  # when the captions were downloaded (UTC)
+    captions_sha256: str = ""  # of the caption file as downloaded
+    text_sha256: str = ""  # of the transcript's words, single-spaced (format.body_checksum)
 
     def to_dict(self) -> dict:
         return asdict(self)

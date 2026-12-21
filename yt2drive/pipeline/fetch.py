@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from yt2drive.pipeline import log as plog
@@ -414,8 +415,32 @@ def _cut_short(vtt: str, duration: float) -> tuple[str, bool]:
     return ("" if ended else "have no blank line at the end"), False
 
 
+class Captions(str):
+    """A caption track's WebVTT text, and where it came from.
+
+    A str, so every caller that wants the text has it. lang is the track's
+    language code ("en", "en-orig", "en-GB"); kind is "human" for a track a
+    person wrote, "automatic" for YouTube's speech recognition, "" when
+    yt-dlp did not list which tracks a person wrote; fetched_at is when it
+    was downloaded (UTC, ISO 8601). Recorded in the manifest, not the file.
+    """
+
+    lang = kind = fetched_at = ""
+
+    def __new__(cls, text: str, lang: str = "", kind: str = "", fetched_at: str = ""):
+        track = super().__new__(cls, text)
+        track.lang, track.kind, track.fetched_at = lang, kind, fetched_at
+        return track
+
+
+def _received(vtt: str) -> str:
+    if isinstance(vtt, Captions):
+        vtt.fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return vtt
+
+
 def captions(video_id: str, cookies_browser: str = "") -> str:
-    """Return the raw English VTT for a video, whole.
+    """Return the raw English VTT for a video, whole, as a Captions.
 
     A track that looks cut short is downloaded again. If that is only a
     doubt (see _cut_short), it is used when a second download is the same,
@@ -427,17 +452,17 @@ def captions(video_id: str, cookies_browser: str = "") -> str:
     vtt, why, certain = _download(video_id, cookies_browser)
     for _ in range(DOWNLOADS - 1):
         if not why:
-            return vtt
+            return _received(vtt)
         log.debug(f"{video_id}: the captions {why}; downloading them again")
         time.sleep(AGAIN_AFTER)
         before = vtt
         vtt, why, certain = _download(video_id, cookies_browser)
         if why and not certain and vtt == before:
             log.info(f"        the captions {why}; a second download is the same, so they are used")
-            return vtt
+            return _received(vtt)
     if why:
         raise FetchFailed(f"captions came back incomplete {DOWNLOADS} times")
-    return vtt
+    return _received(vtt)
 
 
 def _download(video_id: str, cookies_browser: str) -> tuple[str, str, bool]:
@@ -511,5 +536,7 @@ def _download(video_id: str, cookies_browser: str) -> tuple[str, str, bool]:
             last = proc.stderr.strip().splitlines() or ["no reason given"]
             raise FetchFailed(f"human captions not downloaded: {last[-1][:160]}")
         chosen = choose_track(files, video_id, human)
-        vtt = chosen.read_text(encoding="utf-8", errors="replace")
+        lang = _lang(chosen, video_id)
+        kind = "" if human is None else ("human" if lang in human else "automatic")
+        vtt = Captions(chosen.read_text(encoding="utf-8", errors="replace"), lang, kind)
         return vtt, *_cut_short(vtt, _duration(tmpdir))
