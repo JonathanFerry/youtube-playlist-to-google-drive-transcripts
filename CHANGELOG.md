@@ -5,6 +5,8 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-21
+
 ### Fixed
 - In rolling captions, a line said again after a pause could be dropped as
   if it were still on the screen. A line is now carried over only from a cue
@@ -15,9 +17,12 @@ All notable changes to this project. Versions follow
 ### Added
 - `audit --verify` checks each transcript in Drive against its manifest
   entry and lists every discrepancy, changing nothing: a file missing,
-  trashed, moved, emptied or replaced; a header that names another video or
-  URL; a word count that differs from the header or the manifest; a text
-  changed since it was made; and files in the folder that no entry names.
+  trashed, moved, emptied or replaced; a header that lacks any of its five
+  fields (Title, Video ID, URL, Words, Source) or names another video; a URL
+  that is not a YouTube link to the entry's video; a header word count that
+  is not a whole number, or a word count in the header or the manifest that
+  differs from the text; a text changed since it was made; and files in the
+  folder that no entry names.
 - New transcripts record their provenance in the manifest: the caption
   track's language, whether a person wrote it or it is automatic, when it
   was downloaded, and SHA-256 checksums of the captions and of the text.
@@ -796,7 +801,8 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
-[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.6...HEAD
+[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.7...HEAD
+[1.4.7]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.6...v1.4.7
 [1.4.6]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.3...v1.4.4

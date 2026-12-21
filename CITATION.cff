@@ -10,8 +10,8 @@ authors:
     given-names: Jonathan
 repository-code: "https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts"
 license: Apache-2.0
-version: 1.4.6
-date-released: "2026-12-20"
+version: 1.4.7
+date-released: "2026-12-21"
 keywords:
   - youtube
   - google-drive
