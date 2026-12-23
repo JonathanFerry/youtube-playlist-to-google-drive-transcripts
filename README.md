@@ -99,8 +99,12 @@ yt2drive sync --apply     # fetch, clean and upload
   transcript rather than subtitles.
 - **Incremental and resumable.** Re-running adds only new videos; an
   interrupted run picks up where it stopped.
-- **Never deletes.** Videos that leave the playlist keep their
+- **The sync never deletes.** Videos that leave the playlist keep their
   transcripts; renamed videos keep their file.
+- **Optional duplicate cleanup, a separate command.** `yt2drive dedupe`
+  lists extra copies of a transcript; only `dedupe --apply` moves them to
+  Trash, and only copies with the same video ID and the same transcript,
+  word for word. The sync never runs it.
 - **Dry run by default.** Nothing changes until `--apply`.
 - **Unattended-safe.** Distinct exit codes for scripts and cron, the
   same for every command (2 means try again later, 1 means fix the

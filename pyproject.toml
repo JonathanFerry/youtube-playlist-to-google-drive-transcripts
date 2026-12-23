@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "youtube-playlist-to-google-drive-transcripts"
-version = "1.4.7"
-description = "Save the English captions of a YouTube playlist to Google Drive, one transcript per video."
+version = "1.5.0"
+description = "Save English captions from YouTube playlists to Google Drive as searchable transcripts, one per video. Incremental, resumable, and non-destructive sync."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

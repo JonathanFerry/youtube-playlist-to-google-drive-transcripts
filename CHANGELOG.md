@@ -5,6 +5,8 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
 ### Changed
 - Markdown transcripts are named `Markdown: TITLE` in Drive, no longer
   `TITLE.md`; Drive stores the file type itself. Files named with `.md`
@@ -16,6 +18,10 @@ All notable changes to this project. Versions follow
 - `bootstrap` marked a transcript as made from the video's sound only when
   its Source line named Whisper. It now does so for any speech-to-text
   model. Transcripts and their format are unchanged.
+
+### Documentation
+- The README says plainly that only the sync never deletes, and that removing
+  duplicate copies is a separate, optional command.
 
 ## [1.4.7] - 2026-12-21
 
@@ -813,7 +819,8 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
-[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.7...HEAD
+[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.7...v1.5.0
 [1.4.7]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.6...v1.4.7
 [1.4.6]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.5...v1.4.6
 [1.4.5]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.4...v1.4.5
