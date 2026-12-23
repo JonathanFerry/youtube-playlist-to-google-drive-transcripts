@@ -214,7 +214,8 @@ mypy
 ```
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs on
-Python 3.11 to 3.14 on Ubuntu, 3.13 on macOS and 3.12 on Windows: lint,
+Python 3.11 to 3.14 on Ubuntu, 3.12 on Windows and, on pull requests,
+3.13 on macOS: lint,
 type check, the test suite with an 89% branch-coverage
 floor, `--help` for every command, the offline demo, a check that the
 wheel ships only the `yt2drive` package and works when installed on its
