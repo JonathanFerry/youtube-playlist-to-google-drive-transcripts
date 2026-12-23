@@ -25,11 +25,14 @@ jobs:
         os: [ubuntu-latest]
         # 3.11 is the floor: the config loader uses tomllib.
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        include:
-          - os: macos-latest
-            python-version: "3.13"
-          - os: windows-latest
-            python-version: "3.12"
+        # The Mac job runs on pull requests and manual runs, not again on the
+        # push to main after a merge. GitHub is often short of Mac runners,
+        # and a job that never gets one fails the run after 15 minutes.
+        include: >-
+          ${{ fromJSON(github.event_name == 'push'
+          && '[{"os": "windows-latest", "python-version": "3.12"}]'
+          || '[{"os": "windows-latest", "python-version": "3.12"},
+          {"os": "macos-latest", "python-version": "3.13"}]') }}
 
     # The steps are bash scripts; on Windows that is Git Bash.
     defaults:
