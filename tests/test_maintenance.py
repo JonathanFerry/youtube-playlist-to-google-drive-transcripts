@@ -381,7 +381,8 @@ class Maintenance(Base):
             rc = self.cli(convert_to_markdown, "--apply")
         self.assertEqual(rc, 4)  # two files need a person
         self.assertEqual(
-            sorted(f["name"] for f in self.drive.live(FID)), ["Extra.txt", "Markdown: One", "Stray.txt"]
+            sorted(f["name"] for f in self.drive.live(FID)),
+            ["Extra.txt", "Markdown: One", "Stray.txt"],
         )
         self.assertIn("not tracked", self.out.getvalue())
         self.assertIn("did not write", self.out.getvalue())

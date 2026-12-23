@@ -245,9 +245,7 @@ def _bootstrap(args, cfg, folder_id) -> int:
 
         # The header title, not the filename: the filename carries an
         # extension or a prefix, and the next run would see that as a rename.
-        title = fields.get("Title", "").strip() or re.sub(
-            r"^Markdown: |\.(txt|md)$", "", f["name"]
-        )
+        title = fields.get("Title", "").strip() or re.sub(r"^Markdown: |\.(txt|md)$", "", f["name"])
         manifest.record(
             Entry(
                 video_id=vid,

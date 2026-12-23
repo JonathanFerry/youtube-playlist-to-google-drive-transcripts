@@ -360,7 +360,10 @@ class Sync(SyncFixture):
     def test_rename_updates_the_header_and_rename_to_titles_agrees(self):
         from yt2drive.tools import rename_to_titles
 
-        for file_format, name in (("txt", "Interview (2019).txt"), ("md", "Markdown: Interview (2019)")):
+        for file_format, name in (
+            ("txt", "Interview (2019).txt"),
+            ("md", "Markdown: Interview (2019)"),
+        ):
             with self.subTest(file_format):
                 self.drive.store.clear()
                 (self.root / "m.json").unlink(missing_ok=True)
