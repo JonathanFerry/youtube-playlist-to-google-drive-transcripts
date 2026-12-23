@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-convert_to_markdown.py - turn existing .txt transcripts into .md, in place.
+convert_to_markdown.py - turn existing .txt transcripts into Markdown, in place.
 
 Each plain-text transcript is downloaded, its header and body are read
 with the same parser the pipeline uses, and the file is overwritten with
-the Markdown form and renamed from .txt to .md. The file ID does not
+the Markdown form and renamed from TITLE.txt to
+"Markdown: TITLE". The file ID does not
 change, so links, the manifest and Drive's revision history all carry
 over; Drive keeps the old text as a prior revision. Nothing is deleted
 and nothing is duplicated.
@@ -51,7 +52,7 @@ from yt2drive.pipeline import config as config_mod
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
-from yt2drive.pipeline.drive import FORMATS, download_text, q_literal, replace_content
+from yt2drive.pipeline.drive import FORMATS, download_text, file_name, q_literal, replace_content
 from yt2drive.pipeline.exits import EXIT_LOCKED, EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import AlreadyRunning, FolderLock
 from yt2drive.pipeline.manifest import ManifestError, read_data
@@ -119,7 +120,7 @@ def convert_one(drive, f: dict, by_file: dict, apply: bool) -> tuple[str, str]:
     if fmt.split_document(md)[1] != body:
         return "skip", "the converted body would differ from the original"
 
-    name = f["name"][:-4] + ".md" if f["name"].endswith(".txt") else f["name"] + ".md"
+    name = file_name(f["name"].removesuffix(".txt"), "md")
     if not apply:
         return "would-convert", name
     replace_content(drive, f["id"], md, name, MD_MIME)

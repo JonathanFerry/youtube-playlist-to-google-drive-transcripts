@@ -29,8 +29,8 @@ fails after upload is finished on the next run without a second upload.
 ```text
 1. First run: playlist lists A, A, B; A and B are both titled 'Interview'
    exit 0; files in Drive: 2; uploads: 2
-   Interview.md    Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
-   Interview.md    Video ID bbbbbbbbbbb  "a second interview that happens to share the"
+   Markdown: Interview Video ID aaaaaaaaaaa  "rivers carve canyons over millions of years"
+   Markdown: Interview Video ID bbbbbbbbbbb  "a second interview that happens to share the"
    The first file, as saved:
    | ---
    | Title: "Interview"
@@ -45,7 +45,7 @@ fails after upload is finished on the next run without a second upload.
    | rivers carve canyons over millions of years
 
 2. Second run: A renamed on YouTube, B removed from the playlist
-   exit 0; new uploads: 0; A's file ID unchanged: True; A's file now named: 'Interview (2019).md'
+   exit 0; new uploads: 0; A's file ID unchanged: True; A's file now named: 'Markdown: Interview (2019)'
    B still in Drive: True; cleanup preview (exit 0): verified copies        : 0
 
 3. Recovery: C uploads as a Google Doc; styling fails once
