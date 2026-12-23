@@ -102,7 +102,7 @@ def main() -> int:
     print(f"   exit {rc}; files in Drive: {len(files)}; uploads: {drive.creates}")
     for f in files:
         head, body = fmt.split_document(f["content"])
-        print(f'   {f["name"]:15s} Video ID {head["Video ID"]}  "{body[:44]}"')
+        print(f'   {f["name"]:19s} Video ID {head["Video ID"]}  "{body[:44]}"')
     print("   The first file, as saved:")
     for line in files[0]["content"].splitlines()[:11]:
         print(f"   | {line[:68]}".rstrip())

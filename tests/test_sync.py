@@ -276,6 +276,11 @@ class Sync(SyncFixture):
     def test_title_from_name(self):
         self.assertEqual(run.title_from_name("A.txt", "text/plain"), "A")
         self.assertEqual(run.title_from_name("A.md", "text/markdown"), "A")
+        self.assertEqual(run.title_from_name("Vol. 2", "text/markdown"), "Vol. 2")
+        # A title that starts with the prefix itself survives the round trip.
+        for title in ("A", "Markdown: a guide", "Notes.md"):
+            name = drive_mod.file_name(title, "md")
+            self.assertEqual(run.title_from_name(name, "text/markdown"), title)
         self.assertEqual(run.title_from_name("A.txt", DOC_MIME), "A.txt")
         self.assertEqual(run.title_from_name("A", "text/plain"), "A")
         self.assertEqual(run.title_from_name("", "text/plain"), "")
@@ -355,7 +360,10 @@ class Sync(SyncFixture):
     def test_rename_updates_the_header_and_rename_to_titles_agrees(self):
         from yt2drive.tools import rename_to_titles
 
-        for file_format, name in (("txt", "Interview (2019).txt"), ("md", "Interview (2019).md")):
+        for file_format, name in (
+            ("txt", "Interview (2019).txt"),
+            ("md", "Markdown: Interview (2019)"),
+        ):
             with self.subTest(file_format):
                 self.drive.store.clear()
                 (self.root / "m.json").unlink(missing_ok=True)

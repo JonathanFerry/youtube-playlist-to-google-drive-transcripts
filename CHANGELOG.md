@@ -5,6 +5,13 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+### Changed
+- Markdown transcripts are named `Markdown: TITLE` in Drive, no longer
+  `TITLE.md`; Drive stores the file type itself. Files named with `.md`
+  keep working and keep their name until the video is renamed on YouTube or
+  `rename-to-titles --apply` is run on the folder. Plain-text files keep
+  `.txt`, and `export` still writes `.md` files to disk.
+
 ### Fixed
 - `bootstrap` marked a transcript as made from the video's sound only when
   its Source line named Whisper. It now does so for any speech-to-text

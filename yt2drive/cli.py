@@ -32,7 +32,7 @@ COMMANDS = {
     "normalize-typography": ("yt2drive.tools.normalize_typography", "restyle Google Docs"),
     "convert-to-markdown": (
         "yt2drive.tools.convert_to_markdown",
-        "turn tracked .txt files into .md",
+        "turn tracked .txt files into Markdown",
     ),
     "refresh": ("yt2drive.tools.refresh", "make finished transcripts again, in place"),
 }

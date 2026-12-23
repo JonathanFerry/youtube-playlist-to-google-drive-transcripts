@@ -1,7 +1,7 @@
 """
 drive.py - Google Drive upload and maintenance.
 
-Transcripts are uploaded as plain text (.txt), Markdown (.md), or with a
+Transcripts are uploaded as plain text (.txt), Markdown, or with a
 Google Docs target mime type, which makes Drive convert the text to an
 editable document. The text is built
 by format.build_document, so the header format lives in exactly one place.
@@ -62,18 +62,22 @@ class AmbiguousUpload(Exception):
 DOC_MIME = "application/vnd.google-apps.document"
 
 
-# file_format -> (extension, upload mime type). A Google Doc has no
-# extension: Drive converts the upload and names it by title alone.
+# file_format -> (extension, upload mime type). A Google Doc and a Markdown
+# file have no extension: Drive stores the type itself. A Markdown file is
+# named "Markdown: TITLE" instead (MD_PREFIX).
 FORMATS = {
     "txt": (".txt", "text/plain"),
-    "md": (".md", "text/markdown"),
+    "md": ("", "text/markdown"),
     "gdoc": ("", "text/plain"),
 }
 MD_MIMES = ("text/markdown", "text/x-markdown")
+MD_PREFIX = "Markdown: "
 
 
 def file_name(title: str, file_format: str = "txt") -> str:
     """The Drive filename for a transcript title in a given format."""
+    if file_format == "md":
+        return f"{MD_PREFIX}{title}"
     ext = FORMATS[file_format][0]
     return title if not ext or title.endswith(ext) else f"{title}{ext}"
 
@@ -321,7 +325,7 @@ def update_title_line(docs_api, file_id: str, old_title: str, new_title: str) ->
 
 
 def list_docs(drive, folder_id: str, with_created: bool = False) -> list[dict]:
-    """Every transcript file in a folder (Google Docs, .txt and .md), paginated."""
+    """Every transcript file in a folder (Google Docs, plain text and Markdown), paginated."""
     fields = (
         "nextPageToken, files(id,name,mimeType,modifiedTime,appProperties"
         + (",createdTime" if with_created else "")

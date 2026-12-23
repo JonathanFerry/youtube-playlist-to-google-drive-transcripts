@@ -25,7 +25,7 @@ yt2drive dedupe-all            dedupe every job in jobs.toml
 yt2drive export                copy transcripts to a local folder
 yt2drive rename-to-titles      name files from their header title
 yt2drive normalize-typography  restyle Google Docs
-yt2drive convert-to-markdown   turn tracked .txt files into .md
+yt2drive convert-to-markdown   turn tracked .txt files into Markdown
 yt2drive refresh               make finished transcripts again, in place
 ```
 
@@ -73,7 +73,7 @@ header, URL, video ID and body agree; anything else is listed for you.
 | `audit --verify` | the report, if `-o` | tracked files, folder listing | none |
 | `rename-to-titles --apply` | none | folder files | renames files |
 | `normalize-typography --apply` | none | Docs | restyles Docs |
-| `convert-to-markdown --apply` | none | tracked .txt files | rewrites them as .md (same file ID; Drive keeps the old revision) |
+| `convert-to-markdown --apply` | none | tracked .txt files | rewrites them as Markdown, named "Markdown: TITLE" (same file ID; Drive keeps the old revision) |
 | `refresh --fetch` (dry run) | none | captions, tracked files | none |
 | `refresh --apply` | manifest, lock, old texts in `refresh-backup/` | captions, tracked files | rewrites changed transcripts (same file ID; Drive keeps the old revision) |
 

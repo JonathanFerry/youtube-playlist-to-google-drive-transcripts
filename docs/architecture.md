@@ -43,7 +43,7 @@ yt2drive/               the package (the only thing pip installs)
     export                copy transcripts to a local folder
     rename_to_titles      names from each file's header title
     normalize_typography  restyle Google Docs
-    convert_to_markdown   turn tracked .txt files into .md in place
+    convert_to_markdown   turn tracked .txt files into Markdown in place
     refresh               bring older transcripts up to date
 
 examples/demo.py        the offline demonstration
@@ -58,7 +58,7 @@ flowchart LR
     M[(manifest.json<br/>per folder)] <-->|skip completed,<br/>save after each video| S
     S -->|yt-dlp: English captions| C[clean: WebVTT to prose]
     C --> F[format: header + body]
-    F -->|create, tagged with video ID| D[Drive folder<br/>.txt / .md / Google Doc]
+    F -->|create, tagged with video ID| D[Drive folder<br/>.txt / Markdown / Google Doc]
     S -->|renamed on YouTube| D
 ```
 

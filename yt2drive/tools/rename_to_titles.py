@@ -39,7 +39,14 @@ from yt2drive.pipeline import auth
 from yt2drive.pipeline import format as fmt
 from yt2drive.pipeline import log as plog
 from yt2drive.pipeline.auth import drive_service
-from yt2drive.pipeline.drive import DOC_MIME, MD_MIMES, file_name, list_docs, read_header
+from yt2drive.pipeline.drive import (
+    DOC_MIME,
+    MD_MIMES,
+    MD_PREFIX,
+    file_name,
+    list_docs,
+    read_header,
+)
 from yt2drive.pipeline.exits import EXIT_OK, EXIT_PARTIAL, EXIT_START
 from yt2drive.pipeline.lock import run_locked
 from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_retry
@@ -48,8 +55,8 @@ from yt2drive.pipeline.resilience import QuotaExhausted, stops_on_outage, with_r
 def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     """The filename this file should have, or None if it cannot be told.
 
-    The extension follows the file's stored type: a Google Doc has none,
-    Markdown keeps .md, plain text keeps .txt.
+    The name follows the file's stored type: a Google Doc is named by its
+    title, a Markdown file "Markdown: TITLE", plain text TITLE.txt.
     """
     title = fmt.transcript_header(header).get("Title", "").strip()
     if not title:
@@ -58,15 +65,16 @@ def wanted_name(header: str, current: str, mime: str = "") -> str | None:
     # hold any character, a slash included, so the title is kept as it is.
     if mime == DOC_MIME:
         return file_name(title, "gdoc")
-    md = mime in MD_MIMES or (not mime and current.endswith(".md"))
+    md = mime in MD_MIMES or (
+        not mime and (current.endswith(".md") or current.startswith(MD_PREFIX))
+    )
     return file_name(title, "md" if md else "txt")
 
 
 def with_video_id(want: str, video_id: str, mime: str) -> str:
-    """want with " [videoId]" before its extension (a Google Doc has none)."""
-    stem, dot, ext = want.rpartition(".")
-    if dot and mime != DOC_MIME:
-        return f"{stem} [{video_id}].{ext}"
+    """want with " [videoId]" before its extension (only plain text has one)."""
+    if mime != DOC_MIME and mime not in MD_MIMES and want.endswith(".txt"):
+        return f"{want[:-4]} [{video_id}].txt"
     return f"{want} [{video_id}]"
 
 

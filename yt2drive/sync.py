@@ -250,8 +250,17 @@ def adopt_created_file(video, found: dict, drive, docs_api, checkpoint) -> Entry
 
 
 def title_from_name(name: str, mime: str) -> str:
-    """The title a transcript file's name stands for: its name without the extension."""
-    ext = drive_mod.FORMATS[file_format_of(mime)][0]
+    """The title a transcript file's name stands for: its name without
+    the extension, or without "Markdown: " for a Markdown file.
+
+    Markdown files used to be named TITLE.md, so that form is still read.
+    """
+    file_format = file_format_of(mime)
+    if file_format == "md":
+        if name.startswith(drive_mod.MD_PREFIX):
+            return name.removeprefix(drive_mod.MD_PREFIX)
+        return name.removesuffix(".md")
+    ext = drive_mod.FORMATS[file_format][0]
     return name[: -len(ext)] if ext and name.endswith(ext) else name
 
 

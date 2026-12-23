@@ -227,7 +227,8 @@ class Maintenance(Base):
         with patch.object(rename_to_titles.time, "sleep"):
             self.assertEqual(self.cli(rename_to_titles, "--folder-id", "F", "--apply"), 0)
         self.assertEqual(
-            sorted(f["name"] for f in self.drive.live()), ["New One.txt", "New Three.md", "New Two"]
+            sorted(f["name"] for f in self.drive.live()),
+            ["Markdown: New Three", "New One.txt", "New Two"],
         )
 
     def test_rename_leaves_files_without_a_transcript_header_alone(self):
@@ -380,7 +381,8 @@ class Maintenance(Base):
             rc = self.cli(convert_to_markdown, "--apply")
         self.assertEqual(rc, 4)  # two files need a person
         self.assertEqual(
-            sorted(f["name"] for f in self.drive.live(FID)), ["Extra.txt", "One.md", "Stray.txt"]
+            sorted(f["name"] for f in self.drive.live(FID)),
+            ["Extra.txt", "Markdown: One", "Stray.txt"],
         )
         self.assertIn("not tracked", self.out.getvalue())
         self.assertIn("did not write", self.out.getvalue())
@@ -397,7 +399,7 @@ class Maintenance(Base):
         ):
             rc = self.cli(convert_to_markdown, "--apply")
         self.assertEqual(rc, 0)
-        self.assertEqual([f["name"] for f in self.drive.live(FID)], ["One.md"])
+        self.assertEqual([f["name"] for f in self.drive.live(FID)], ["Markdown: One"])
 
     def test_convert_stops_at_the_first_write_a_full_drive_refuses(self):
         m = mf.Manifest(self.root / "manifest.json", FID)
@@ -596,11 +598,19 @@ def test_rename_to_titles_names_files_as_sync_does():
             ), (title, file_format)
     # A Markdown transcript's header is its front matter.
     md = txt("AC/DC", A, builder=fmt.build_markdown)
-    assert rename_to_titles.wanted_name(md, "x", "text/markdown") == "AC/DC.md"
+    assert rename_to_titles.wanted_name(md, "x", "text/markdown") == "Markdown: AC/DC"
     assert rename_to_titles.wanted_name("Title: AC/DC\nnotes\n", "x.txt") is None
     # With no type known, the current name's extension decides.
-    assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "AC/DC.md"
+    assert rename_to_titles.wanted_name(txt("AC/DC", A), "old.md") == "Markdown: AC/DC"
+    assert rename_to_titles.wanted_name(txt("AC/DC", A), "Markdown: old") == "Markdown: AC/DC"
     assert rename_to_titles.wanted_name(txt("AC/DC", A), "old") == "AC/DC.txt"
+
+
+def test_shared_title_id_goes_before_a_real_extension_only():
+    mark = rename_to_titles.with_video_id
+    assert mark("Markdown: Vol. 2", A, "text/markdown") == f"Markdown: Vol. 2 [{A}]"
+    assert mark("Vol. 2", A, DOC_MIME) == f"Vol. 2 [{A}]"
+    assert mark("Vol. 2.txt", A, "text/plain") == f"Vol. 2 [{A}].txt"
 
 
 def test_export_titles_one_filesystem_treats_as_the_same_name_get_ids():
