@@ -238,7 +238,10 @@ def _bootstrap(args, cfg, folder_id) -> int:
             continue
 
         source_text = fields.get("Source", "")
-        kind = "asr" if "whisper" in source_text.lower() else "captions"
+        # Any other source is a transcript made from the sound, whichever
+        # model made it; a header without one is taken as captions.
+        from_captions = not source_text or source_text.startswith("YouTube captions")
+        kind = "captions" if from_captions else "asr"
 
         # The header title, not the filename: the filename carries the
         # extension, and the next run would see that as a rename.
