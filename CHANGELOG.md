@@ -5,6 +5,11 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+### Fixed
+- `bootstrap` marked a transcript as made from the video's sound only when
+  its Source line named Whisper. It now does so for any speech-to-text
+  model. Transcripts and their format are unchanged.
+
 ## [1.4.7] - 2026-12-21
 
 ### Fixed

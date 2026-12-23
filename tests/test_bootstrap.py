@@ -54,6 +54,16 @@ class Bootstrap(Base):
         self.cli(bootstrap, "--apply")
         self.assertEqual(self.entries(), {})
 
+    def test_transcripts_made_from_sound_are_marked_whatever_the_model(self):
+        made = {A: "Whisper large-v3", B: "Cohere Transcribe 2"}
+        for vid, model in made.items():
+            label = f"{model} (no YouTube captions available)"
+            self.drive.add(f"{vid}.txt", txt(vid, vid).replace(fmt.SOURCE_CAPTIONS, label))
+        self.drive.add("Three.txt", txt("Three", C))
+        self.cli(bootstrap, "--apply")
+        got = {vid: e["source"] for vid, e in self.entries().items()}
+        self.assertEqual(got, {A: "asr", B: "asr", C: "captions"})
+
     def test_url_must_match_id(self):
         self.drive.add("One.txt", txt("One", A).replace(f"v={A}", f"v={B}"))
         self.cli(bootstrap, "--apply")
