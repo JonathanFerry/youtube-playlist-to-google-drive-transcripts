@@ -238,8 +238,8 @@ own, and the tests again from the source distribution.
 - **Depends on yt-dlp**, which breaks when YouTube changes and must be
   kept up to date separately.
 - **Browser cookies** (for private playlists) hand yt-dlp the whole
-  cookie jar, and bulk fetching while signed in can get an account
-  flagged. Use a separate browser profile.
+  cookie jar, so use a separate browser profile. Bulk fetching while
+  signed in can get an account flagged.
 - **One computer at a time.** The folder lock is local.
 - **Google Docs output** recovery paths are covered offline and were
   checked by hand against real Google services; that check is not
@@ -251,7 +251,9 @@ own, and the tests again from the source distribution.
 
 Transcripts belong to the people who made the videos. Use this on
 playlists you have a right to archive, and keep the output for your own
-reference.
+reference. yt-dlp is not an official YouTube tool, and
+[YouTube's terms](https://www.youtube.com/t/terms) restrict downloading
+and automated access, so check that they allow what you plan to do.
 
 ## Contributing
 
