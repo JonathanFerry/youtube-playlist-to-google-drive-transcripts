@@ -22,35 +22,51 @@ htmlcov/
 *.swp
 .DS_Store
 
-# Local configuration and secrets (the *.example.* files are committed)
-config.toml
-jobs.toml
+# Private: sign-ins, browser cookies, job settings, transcripts. Whole file
+# types are ignored and the few files that belong here are named, so a copy
+# under another name or in another folder is ignored too.
+# scripts/leak_guard.py refuses the same files if they are added by force.
+*.toml
+!pyproject.toml
+!*.example.toml
 *.toml.bak
+*.json
 .env
 .env.*
 !.env.example
-cookies*.txt
-**/credentials*.json
-**/client_secret*.json
-**/token*.json
+.netrc
+*.pem
+*.p12
+*.key
+[Cc]ookies
+*[Cc]ookies*.sqlite*
+*.txt
+!/requirements.txt
+*.md
+!/README.md
+!/CHANGELOG.md
+!/docs/*.md
+Markdown[:_]*
+# Caption downloads (the synthetic test fixture is committed)
+*.vtt
+!/tests/data/rolling_auto.vtt
+*.srt
+*.srv[123]
+*.ttml
 
 # Local state written by the tool when it keeps state in the checkout.
-# Manifests are <job>.json at the root, so every root JSON file is ignored.
-/*.json
-/*.json.tmp
-/*.json.bak
+# Manifests, tokens and the exports are covered by the types above.
+*.json.tmp
+*.json.bak
 /.*.tmp
+.*.part
 /.locks/
 /logs/
 *.log
-ALERT.txt
+nohup.out
 /export/
 /refresh-backup/
-/report.md
-
-# Caption downloads (the synthetic test fixtures are committed)
-*.vtt
-!tests/data/*.vtt
+*~
 
 # Claude Code local files
 .claude/

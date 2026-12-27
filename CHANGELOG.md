@@ -5,6 +5,26 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+The commands behave as before; only the checks around them change.
+
+### Added
+- 73 offline tests, most of them of runs that are interrupted or fail part
+  way: Ctrl-C between an upload and its record, a last save that fails, a
+  lock file that changes hands, and one failing file in each maintenance
+  tool, with the next run finishing the work. Coverage, branches included,
+  goes from 93% to 97%, and the floor in CI from 89% to 95%.
+- `scripts/leak_guard.py` refuses sign-ins, browser cookies, job settings,
+  transcripts and personal data in the repository. CI runs it over every
+  version of every file; `git config core.hooksPath .githooks` runs it
+  before each commit.
+- CI checks the dependencies for known vulnerabilities with `pip-audit`.
+
+### Changed
+- `.gitignore` covers whole file types. Before, cookies exported as
+  `www.youtube.com_cookies.txt`, a second settings file such as
+  `jobs.work.toml`, and transcripts saved outside `export/` could be added
+  by accident.
+
 ## [1.5.0] - 2026-12-23
 
 ### Changed

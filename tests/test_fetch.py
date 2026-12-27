@@ -591,6 +591,28 @@ def test_a_track_cut_the_same_way_each_time_is_never_recorded_as_done(monkeypatc
     assert (entry.status, entry.word_count) == ("completed", 40)
 
 
+def test_browser_cookies_go_to_every_request_and_only_when_set(monkeypatch):
+    # A private playlist needs them for the listing and for each video.
+    asked = []
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return NS(stdout=f"WARNING: not an entry\n{A}\tOne\n", returncode=0, stderr="")
+
+    monkeypatch.setattr(fetch.subprocess, "run", run)
+    for browser in ("firefox", ""):
+        asked.clear()
+        assert real_playlist("PL", browser) == [fetch.Video(A, "One")]
+        with pytest.raises(fetch.NoCaptions):
+            real_captions(A, browser)
+        assert len(asked) == 2
+        for cmd in asked:
+            options = cmd[: cmd.index("--")]
+            assert ("--cookies-from-browser" in options) == bool(browser)
+            if browser:
+                assert options[options.index("--cookies-from-browser") + 1] == browser
+
+
 def test_the_lengths_of_a_playlists_videos(monkeypatch):
     asked = []
 

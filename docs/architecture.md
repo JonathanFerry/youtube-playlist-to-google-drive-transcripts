@@ -378,7 +378,12 @@ Docs (`tests/fakes.py`), one module per area (`test_sync.py`,
 matter (Docs are read by export, trashed files leave listings) and can be
 told to fail the next call, including "the create committed but the
 reply was lost", which is how the retry and recovery paths are
-exercised. `examples/demo.py` runs the real
+exercised. `test_interrupted.py` stops runs part way and runs them
+again; `test_tool_failures.py` does the same for one failing file in each
+maintenance tool. Line and branch coverage together is 97% (measured on
+27 December 2026), and CI fails under 95%. No code is left out of the
+figure but the Windows-only lock functions, marked in `lock.py`; the
+Windows job runs those. `examples/demo.py` runs the real
 `sync` against the same fakes, and a test checks that its output still
 matches the README.
 

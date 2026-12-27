@@ -88,3 +88,22 @@ def test_text_header_titles_round_trip(title):
     assert fmt.parse_header(doc)["Title"] == title
     md = fmt.build_markdown(title, "abc12345678", "body", fmt.SOURCE_CAPTIONS)
     assert fmt.parse_header(md)["Title"] == title
+
+
+CUT_SHORT = {
+    "front matter never closed": "---\nTitle: T\nVideo ID: abc12345678\nHello.",
+    "front matter without a title": "---\nVideo ID: abc12345678\n---\nHello.",
+    "text header without a title": f"Video ID: abc12345678\n{fmt.DELIMITER}\nHello.",
+}
+
+
+@pytest.mark.parametrize("text", CUT_SHORT.values(), ids=CUT_SHORT)
+def test_a_damaged_header_is_never_rewritten(text):
+    # None: the caller renames the file and leaves its content alone.
+    assert fmt.retitle(text, "New") is None
+
+
+def test_a_quoted_title_damaged_by_hand_is_read_as_it_stands():
+    md = '---\nTitle: "a \\q b"\nVideo ID: "abc12345678"\n---\n\nHello.\n'
+    fields, body = fmt.split_document(md)
+    assert (fields["Title"], fields["Video ID"], body) == ('"a \\q b"', "abc12345678", "Hello.")

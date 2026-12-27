@@ -491,3 +491,43 @@ def test_a_log_line_is_written_even_to_a_stream_that_cannot_hold_it():
         plog.get("test").warning("[2/9] 日本語")
     strict.flush()
     assert strict.buffer.getvalue() == b"[2/9] ???\n"
+
+
+def test_watchdog_warns_once_per_stall_and_again_after_a_recovery(state):
+    # Minutes since the last save, at each check; the threshold is 10.
+    ages = iter([1, 11, 12, 1, 11])
+    with (
+        patch.object(watchdog, "can_list_processes", return_value=True),
+        patch.object(watchdog, "alive", side_effect=lambda kind: kind == status.WORKER),
+        patch.object(watchdog, "newest_manifest_age", side_effect=lambda: next(ages)),
+        patch.object(watchdog.time, "sleep", side_effect=[None] * 4 + [KeyboardInterrupt]),
+        patch.object(status, "running", return_value="4321"),
+        patch.object(watchdog, "alert") as alert,
+        patch("sys.argv", ["watchdog", "--stall", "10"]),
+        redirect_stdout(io.StringIO()),
+    ):
+        assert watchdog.main() == 130
+    said = [c.args[1] for c in alert.call_args_list if "hung" in c.args[1]]
+    assert said == ["No manifest write for 11 minutes — possibly hung"] * 2
+
+
+def test_an_alert_still_reaches_the_command_when_its_file_cannot_be_written(state, capsys):
+    (state / "ALERT.txt").mkdir()  # cannot be opened as a file
+    with patch.object(watchdog.subprocess, "run") as command:
+        watchdog.alert("yt2drive", "Supervisor died", ["notify-send"])
+    assert command.call_args.args[0] == ["notify-send", "Supervisor died"]
+    assert "Supervisor died" in capsys.readouterr().out
+
+
+def test_ctrl_c_with_the_error_output_closed_still_exits_130(monkeypatch):
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr("sys.stderr", closed)
+    assert plog.interrupted("yt2drive sync") == 130
+
+
+def test_a_log_that_cannot_be_read_has_no_position(tmp_path):
+    assert status.log_position(tmp_path / "absent.log") == ""
+    assert status.log_position(tmp_path) == ""  # a folder: reading it fails
+    (tmp_path / "new.log").write_text("starting\n", encoding="utf-8")
+    assert status.log_position(tmp_path / "new.log") == ""

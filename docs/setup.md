@@ -160,7 +160,31 @@ config change and switching back does not prompt again.
 
 These normally live outside the checkout (see
 [Where files are kept](#where-files-are-kept)). For setups that keep them
-in the repository folder, `credentials.json`, every `token*.json`,
-`config.toml`, `jobs.toml`, the manifests, logs, `./export` and
-`report.md` are gitignored: secrets, your playlist and folder IDs, and
-machine-local state.
+in the repository folder, whole file types are gitignored, and only the
+files that belong to the project are let through:
+
+| Ignored | Because it can hold |
+|---|---|
+| `*.json`, `.env`, `*.pem`, `*.key`, `*.p12`, `.netrc` | credentials, tokens, manifests |
+| `*cookies*.txt`, `*cookies*.sqlite`, `Cookies` | a signed-in browser session |
+| `*.toml` except `pyproject.toml` and `*.example.toml` | your playlist and folder IDs, accounts |
+| `*.txt`, `*.md`, `Markdown: *`, `*.vtt`, `*.srt` except the project's own | transcripts and captions |
+| `./export`, `./refresh-backup`, `logs/`, `*.log`, `.locks/`, `ALERT.txt` | output and state of this computer |
+
+A new `.md` or `.txt` file of the project's own needs `git add -f` or a
+line in `.gitignore`.
+
+`scripts/leak_guard.py` checks what is tracked, for files added with
+`git add -f` and for private data inside other files: tokens, cookies,
+playlist and folder IDs, email addresses, home folders, and transcripts
+under any name. It prints where a problem is, never the text itself. CI
+runs it over every version of every file, which is after a push, so on a
+public repository turn on the hook that runs it before each commit too:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It finds known patterns, not every secret. Words of your own to look
+for, such as a name or an account, can go in a file outside the
+repository, one per line, named by `YT2DRIVE_PRIVATE_WORDS`.

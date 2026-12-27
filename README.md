@@ -215,15 +215,19 @@ file_format = "md"    # Markdown; or "txt" (the default when not set), "gdoc"
 pytest --cov                              # offline; no credentials needed
 ruff check . && ruff format --check .
 mypy
+python scripts/leak_guard.py              # no private data in the files git tracks
 ```
 
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs on
 Python 3.11 to 3.14 on Ubuntu, 3.12 on Windows and, on pull requests,
 3.13 on macOS: lint,
-type check, the test suite with an 89% branch-coverage
-floor, `--help` for every command, the offline demo, a check that the
+type check, the test suite with a 95% coverage floor, branches included
+(97% measured), `--help` for every command, the offline demo, a check that the
 wheel ships only the `yt2drive` package and works when installed on its
-own, and the tests again from the source distribution.
+own, and the tests again from the source distribution. A separate job
+checks the dependencies for known vulnerabilities and every version of
+every file for private data (see
+[Files kept out of git](docs/setup.md#files-kept-out-of-git)).
 
 ## Limitations
 
