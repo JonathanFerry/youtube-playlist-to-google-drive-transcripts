@@ -187,18 +187,19 @@ def repo(tmp_path):
     return tmp_path
 
 
-def run_guard(repo, *args):
+def run_guard(repo, *args, **env):
+    who = {
+        f"GIT_{role}_{part}": value
+        for role in ("AUTHOR", "COMMITTER")
+        for part, value in (("NAME", "x"), ("EMAIL", "x@example.com"))
+    }
     return subprocess.run(
         [sys.executable, "-I", str(repo / "scripts" / "leak_guard.py"), *args],
         cwd=repo,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env={
-            **os.environ,
-            "GIT_AUTHOR_EMAIL": "x@example.com",
-            "GIT_COMMITTER_EMAIL": "x@example.com",
-        },
+        env={**os.environ, **who, **env},
     )
 
 
@@ -223,6 +224,20 @@ def test_a_forced_private_file_is_refused_without_showing_it(repo):
     assert "jobs.toml: a kind of file that must stay private" in done.stdout
     assert "jobs.toml, line 1: email address" in done.stdout
     assert address not in done.stdout
+
+
+@needs_checkout
+def test_the_authors_address_is_checked_and_a_missing_one_hides_nothing(repo):
+    (repo / "token.json").write_text("{}", encoding="utf-8")
+    git("add", "-f", "token.json", cwd=repo)
+    address = "someone" + "@" + "gmail.com"
+    done = run_guard(repo, "--staged", GIT_AUTHOR_EMAIL=address)
+    assert "your git identity (GIT_AUTHOR_IDENT" in done.stdout
+    assert address not in done.stdout
+    # No name set, as on a new computer: git refuses the commit itself.
+    done = run_guard(repo, "--staged", GIT_AUTHOR_NAME="", GIT_COMMITTER_NAME="")
+    assert (done.returncode, done.stderr) == (1, "")
+    assert "token.json: a kind of file" in done.stdout
 
 
 @needs_checkout

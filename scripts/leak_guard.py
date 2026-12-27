@@ -102,7 +102,11 @@ def staged() -> list[tuple[str, str, bytes]]:
     names = listed("diff", "--cached", "--name-only", "--diff-filter=d")
     out = [(n, n, git("cat-file", "blob", f":{n}")) for n in names]
     for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
-        out.append(("", f"your git identity ({who}; see git config user.email)", git("var", who)))
+        try:
+            said = git("var", who)
+        except subprocess.CalledProcessError:
+            continue  # no name or address is set: git refuses the commit itself
+        out.append(("", f"your git identity ({who}; see git config user.email)", said))
     return out
 
 
