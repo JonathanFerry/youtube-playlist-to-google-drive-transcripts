@@ -447,3 +447,27 @@ def test_target_id_reads_the_request_then_the_message():
     assert target_id(error(f"{base}?q=%27FOLDER0001%27+in+parents")) == "FOLDER0001"
     assert target_id(error(message="File not found: 1XyZ-abc_987.")) == "1XyZ-abc_987"
     assert target_id(error(f"{base}?pageSize=10")) == ""
+
+
+@pytest.mark.parametrize(
+    "body", [b"<html>Forbidden</html>", b"\xff\xfe", b"[]", b'{"error": "forbidden"}', b""]
+)
+def test_an_error_page_without_a_reason_is_judged_by_its_status(body, monkeypatch):
+    # A proxy or an outage page is not Drive's JSON. Reading it must not
+    # raise an error of its own, nor turn a plain 403 into a rate limit.
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    monkeypatch.setattr(resilience.time, "sleep", lambda _: None)
+    for status, attempts in ((403, 1), (503, resilience.MAX_ATTEMPTS)):
+        error = HttpError(httplib2.Response({"status": status}), body)
+        calls = []
+
+        def fail(calls=calls, error=error):
+            calls.append(1)
+            raise error
+
+        with pytest.raises(HttpError) as raised:
+            resilience.with_retry(fail)
+        assert raised.value is error
+        assert len(calls) == attempts

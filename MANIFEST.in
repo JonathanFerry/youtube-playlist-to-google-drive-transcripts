@@ -2,6 +2,7 @@
 graft tests
 graft examples
 graft docs
+graft scripts
 include config.example.toml jobs.example.toml
 include requirements.txt CHANGELOG.md CITATION.cff
 global-exclude *.py[cod] __pycache__

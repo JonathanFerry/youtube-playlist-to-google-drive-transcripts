@@ -213,6 +213,8 @@ class _Files:
                 self.d.trashed.append(fileId)
             if "name" in body_:
                 f["name"] = body_["name"]
+            if "mimeType" in body_:
+                f["mimeType"] = body_["mimeType"]
             if media_body is not None:
                 f["content"] = _media_bytes(media_body).decode("utf-8")
             if "appProperties" in body_:

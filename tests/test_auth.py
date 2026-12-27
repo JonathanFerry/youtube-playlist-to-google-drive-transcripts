@@ -159,6 +159,14 @@ class AuthCheck(Base):
             "FAIL     Docs API read              OSError: connection refused", self.out.getvalue()
         )
 
+    def test_every_check_passes_when_the_folder_holds_a_readable_doc(self):
+        self.drive.add("Talk", txt("Talk", A), "application/vnd.google-apps.document")
+        self.assertEqual(self.run_check("tester@example.com"), 0)
+        out = self.out.getvalue()
+        self.assertIn("ok       signed-in account          tester@example.com\n", out)
+        self.assertIn("ok       Docs API read              'Talk', 1 paragraphs", out)
+        self.assertIn("8 of 8 checks passed; 1 skipped.", out)  # only the write test
+
     def test_without_credentials_the_earlier_checks_are_still_shown(self):
         missing = SystemExit("Missing /cfg/credentials.json\nDownload the Desktop app OAuth client")
         self.assertEqual(self.run_check(sign_in=missing), 1)
@@ -281,6 +289,32 @@ class RefreshFailures(unittest.TestCase):
         with self.tty(False), self.assertRaises(SystemExit) as stop:
             auth.get_credentials()
         self.assertEqual(stop.exception.code, exits.EXIT_START)
+        self.flow.run_local_server.assert_not_called()
+
+    def test_a_refreshed_token_that_cannot_be_saved_is_still_used(self):
+        # A full disk must not stop a run whose sign-in is good.
+        self.creds.refresh.return_value = None
+        out = io.StringIO()
+        full = OSError(28, "No space left on device")
+        with redirect_stdout(out), patch.object(auth, "_write_token", side_effect=full):
+            self.assertIs(auth.get_credentials(), self.creds)
+        self.assertIn("Could not save the refreshed token", out.getvalue())
+        self.flow.run_local_server.assert_not_called()
+
+    def test_a_token_without_a_refresh_token_needs_a_new_sign_in(self):
+        self.creds.refresh_token = None
+        out = io.StringIO()
+        with self.tty(False), redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            auth.get_credentials()
+        self.assertEqual(stop.exception.code, exits.EXIT_START)
+        self.assertIn("the saved token cannot be refreshed", out.getvalue())
+        self.creds.refresh.assert_not_called()
+
+    def test_a_missing_client_file_says_where_to_put_it(self):
+        self.token.unlink()
+        auth.CREDENTIALS_PATH.unlink()
+        with self.tty(True), self.assertRaisesRegex(SystemExit, "Missing .*credentials.json"):
+            auth.get_credentials()
         self.flow.run_local_server.assert_not_called()
 
     def test_can_prompt_needs_a_terminal_and_no_opt_out(self):

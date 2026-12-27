@@ -350,6 +350,30 @@ class Queue(Base):
         self.assertEqual(stuck.signals, ["terminate"])
         self.assertTrue(stuck.killed)
 
+    def test_jobs_of_the_wrong_shape_are_refused_before_any_run(self):
+        for label, text, why in (
+            ("not a table", "job = [1]\n", "job 1: not a table"),
+            ("an account that is a number", GOOD_JOB + "account = 5\n", "account must be a string"),
+        ):
+            with self.subTest(label):
+                rc, seen = self.run_children(text)
+                self.assertIn(why, str(rc))
+                self.assertEqual(seen, [])
+
+    def test_without_jobs_nothing_runs(self):
+        with patch.object(queue_mod.subprocess, "Popen") as start:
+            self.assertIn("missing", str(self.cli(queue_mod, "--apply")))
+            self.jobs.write_text("", encoding="utf-8")
+            self.assertEqual(self.cli(queue_mod, "--apply"), 1)
+        start.assert_not_called()
+
+    def test_a_dry_run_lists_the_jobs_and_starts_none(self):
+        self.jobs.write_text(GOOD_JOB.replace("{P}", PLAYLIST), encoding="utf-8")
+        with patch.object(queue_mod.subprocess, "Popen") as start:
+            self.assertEqual(self.cli(queue_mod), 0)
+        start.assert_not_called()
+        self.assertIn("1 jobs queued", self.out.getvalue())
+
     def test_the_queue_knows_syncs_exit_codes(self):
         for name in ("OK", "START", "STOPPED", "LOCKED", "PARTIAL", "UNSAVED", "UNUSABLE"):
             self.assertEqual(getattr(queue_mod, "EXIT_" + name), getattr(run, "EXIT_" + name))

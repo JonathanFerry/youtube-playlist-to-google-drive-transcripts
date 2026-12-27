@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 from tests.fakes import FakeDrive
 from yt2drive.pipeline import format as fmt
@@ -204,3 +205,56 @@ def test_youtube_id_takes_the_links_youtube_makes():
         "https://[::1/watch?v=x",
     ):
         assert audit.youtube_id(url) is None, url
+
+
+def test_a_file_missing_from_the_listing_is_looked_up_on_its_own(monkeypatch):
+    # In the folder, but the listing (taken a moment before) did not have it.
+    d, (f1, f2) = folder(("1.md", doc(A), MD, {}), ("photo.png", "x", "image/png", {}))
+    monkeypatch.setattr(audit.drive_mod, "list_docs", lambda *a: [])
+    _, problems = check(d, {A: entry(f1), B: entry(f2)})
+    assert problems == [(B, "Talk", "not a transcript file (image/png)")]
+
+
+def test_a_file_whose_download_fails_is_reported_and_the_rest_are_checked(monkeypatch):
+    d, (f1, f2) = folder(("1.md", doc(A), MD, {}), ("2.md", doc(C), MD, {}))
+    real = audit.drive_mod.read_text
+
+    def read(drive, fid, mime=""):
+        if fid == f1:
+            raise RuntimeError("connection lost")
+        return real(drive, fid, mime)
+
+    monkeypatch.setattr(audit.drive_mod, "read_text", read)
+    _, problems = check(d, {A: entry(f1), B: entry(f2)})
+    assert (A, "Talk", "could not be read: connection lost") in problems
+    assert (B, "Talk", f"its header names another video ({C})") in problems
+
+
+def test_the_command_reports_the_drive_check_and_changes_nothing(tmp_path, monkeypatch, capsys):
+    from yt2drive.pipeline import auth
+
+    d, (f1,) = folder(("1.md", doc(A), MD, {}))
+    before = copy.deepcopy(d.store)
+    monkeypatch.setattr(auth, "drive_service", lambda: d)
+    monkeypatch.setattr(auth, "_profile", None)
+    monkeypatch.setattr(audit, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(audit, "CONFIG_DIR", tmp_path)
+    entries = {
+        A: {**entry(f1), "video_id": A},
+        B: {**entry("gone"), "video_id": B},
+    }
+    data = {"folder_id": "F", "entries": entries}
+    (tmp_path / "good.json").write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "bad.json").write_text("{cut off", encoding="utf-8")
+    argv = ["audit", "--verify", "--account", "work"]
+    for name in ("good.json", "bad.json", "absent.json"):
+        argv += ["--manifest", name]
+    monkeypatch.setattr("sys.argv", argv)
+    assert audit.main() == 0
+    out, err = capsys.readouterr()
+    assert auth.active_profile() == "work"
+    assert "### good: 2 transcripts checked, 1 problems" in out
+    assert f"- `{B}` Talk — missing from Drive" in out
+    assert "### bad" not in out and "### absent" not in out
+    assert "checking good.json: 2/2" in err
+    assert d.store == before
