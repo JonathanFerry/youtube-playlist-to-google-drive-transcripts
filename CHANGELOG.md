@@ -5,7 +5,10 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
 The commands behave as before; only the checks around them change.
+Transcripts already made need not be made again.
 
 ### Added
 - 73 offline tests, most of them of runs that are interrupted or fail part
@@ -839,7 +842,8 @@ First versioned release.
 - Every command is a dry run until `--apply`.
 - Licensed under Apache-2.0.
 
-[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.7...v1.5.0
 [1.4.7]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.6...v1.4.7
 [1.4.6]: https://github.com/JonathanFerry/youtube-playlist-to-google-drive-transcripts/compare/v1.4.5...v1.4.6
