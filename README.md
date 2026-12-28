@@ -11,6 +11,22 @@ transcripts, one file per video, and keeps the folder in step as the
 playlist grows. For anyone who wants a playlist's spoken content as text
 to search, quote or feed to other tools.
 
+## At a glance
+
+- **Safe to repeat.** A second run adds only what is new. An upload that
+  was interrupted, or whose reply was lost, is found again and finished,
+  not duplicated.
+- **Never deletes on its own.** The sync has no delete step, and nothing
+  changes until you pass `--apply`.
+- **Traceable.** Each new transcript has a record of its caption track,
+  its download time and checksums, and `audit --verify` checks the files
+  in Drive against it.
+- **Tested by making things fail.** 904 automated tests cover 97% of the
+  code on Linux and 95% on Windows, branches included; CI fails under 95%.
+  They inject lost replies, network errors and stops part way through a run.
+- **CI on Linux, macOS and Windows.** The tests run offline, against
+  stand-ins for YouTube and Google. [What that leaves out](#limitations)
+
 Jonathan Ferry designed, directed and verified this project. [Claude Code](https://claude.com/claude-code)
 (Anthropic's Claude) wrote most of the code as his co-author. Commits from
 18 December 2026 on credit it by name; it worked on earlier ones too.
@@ -221,8 +237,9 @@ python scripts/leak_guard.py              # no private data in the files git tra
 GitHub Actions ([tests.yml](.github/workflows/tests.yml)) runs on
 Python 3.11 to 3.14 on Ubuntu, 3.12 on Windows and, on pull requests,
 3.13 on macOS: lint,
-type check, the test suite with a 95% coverage floor, branches included
-(97% measured), `--help` for every command, the offline demo, a check that the
+type check, the test suite (904 tests, a few of them skipped on Windows)
+with a 95% coverage floor, branches included (measured: 97% on Linux, 95%
+on Windows), `--help` for every command, the offline demo, a check that the
 wheel ships only the `yt2drive` package and works when installed on its
 own, and the tests again from the source distribution. A separate job
 checks the dependencies for known vulnerabilities and every version of
