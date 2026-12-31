@@ -613,6 +613,22 @@ def test_browser_cookies_go_to_every_request_and_only_when_set(monkeypatch):
                 assert options[options.index("--cookies-from-browser") + 1] == browser
 
 
+def test_the_playlist_asks_for_a_placeholder_title(monkeypatch):
+    asked = []
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return NS(stdout=f"{A}\t[Unavailable video]\n", returncode=0, stderr="")
+
+    monkeypatch.setattr(fetch.subprocess, "run", run)
+    assert (
+        real_playlist("https://www.youtube.com/playlist?list=PLx")[0].title == "[Unavailable video]"
+    )
+    assert "%(id)s\t%(title|[Unavailable video])s" in asked[0]
+    # The rename guard has to know the placeholder, or files would be renamed to it.
+    assert sync.PLACEHOLDER_TITLE.match(fetch.TITLE_FIELD.split("|")[1])
+
+
 def test_the_lengths_of_a_playlists_videos(monkeypatch):
     asked = []
 

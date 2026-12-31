@@ -758,7 +758,18 @@ class FailurePaths(SyncFixture):
 
     def test_a_placeholder_title_never_renames_a_file(self):
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
-        self.videos[0] = fetch.Video(A, "[Private video]")
+        for title in ("[Private video]", "[Deleted video]", "[Unavailable video]"):
+            self.videos[0] = fetch.Video(A, title)
+            self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
+            self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
+
+    def test_a_video_without_a_title_waits_for_one(self):
+        self.videos[0] = fetch.Video(A, "[Unavailable video]")
+        self.assertEqual(run._run(self.args, self.cfg("txt"), False), run.EXIT_PARTIAL)
+        self.assertEqual(self.drive.store, {})
+        self.assertEqual(self.row()["status"], mf.FAILED)
+        self.assertEqual(run.failure_category(self.row()["note"]), run.VIDEO_ERROR)
+        self.videos[0] = fetch.Video(A, "Interview")
         self.assertEqual(run._run(self.args, self.cfg("txt"), False), 0)
         self.assertEqual(self.drive.store[self.row()["drive_file_id"]]["name"], "Interview.txt")
 
