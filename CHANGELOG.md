@@ -5,6 +5,12 @@ All notable changes to this project. Versions follow
 
 ## [Unreleased]
 
+### Fixed
+- A private or deleted video that YouTube lists without a title no longer
+  has its transcript renamed to "NA". The title already on the file stays.
+  A video that plays but has no title in the list is tried again on the
+  next run instead of being saved under a wrong name.
+
 ## [1.5.1] - 2026-12-27
 
 The commands behave as before; only the checks around them change.

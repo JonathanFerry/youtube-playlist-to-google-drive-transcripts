@@ -134,9 +134,16 @@ def _base_cmd(cookies_browser: str) -> list[str]:
     return cmd
 
 
+# The title of a playlist entry. YouTube may list a private or deleted video
+# with no title at all, which yt-dlp prints as "NA". Asking yt-dlp for this
+# default instead gives such an entry a placeholder title, like the ones
+# YouTube uses, and leaves a video really called "NA" alone.
+TITLE_FIELD = "title|[Unavailable video]"
+
+
 def playlist(url: str, cookies_browser: str = "") -> list[Video]:
     """Enumerate the playlist. Raises if it cannot be read at all."""
-    return [Video(vid, title) for vid, title in _listing(url, cookies_browser, "title")]
+    return [Video(vid, title) for vid, title in _listing(url, cookies_browser, TITLE_FIELD)]
 
 
 def durations(url: str, cookies_browser: str = "") -> dict[str, float]:

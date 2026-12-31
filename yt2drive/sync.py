@@ -204,6 +204,12 @@ def process_one(video, cfg, drive, docs_api, dry_run, on_throttle=None, checkpoi
         base.status, base.note = NO_CAPTIONS, "caption track produced no text"
         return base, None
 
+    if PLACEHOLDER_TITLE.match(video.title):
+        # The video plays, but the listing gave no title for it. A file
+        # named "[Unavailable video]" would be wrong; the next run tries again.
+        base.status, base.note = FAILED, f"{FETCH_FAILED}: YouTube gave no title for this video"
+        return base, None
+
     title = fmt.normalize_title(video.title)
     build = fmt.build_markdown if cfg.file_format == "md" else fmt.build_document
     text = build(title, video.video_id, body, fmt.SOURCE_CAPTIONS)
@@ -800,9 +806,10 @@ def sync_titles(videos, manifest, state, drive, docs_api, result: RunResult, dry
         e = manifest.get(video.video_id)
         if not e or e.status != COMPLETED or not e.drive_file_id:
             continue
-        # A deleted or private video keeps its slot in the playlist
-        # under a placeholder title. Syncing to it would erase the one
-        # name left on what may be the last copy of the transcript.
+        # A deleted or private video keeps its slot in the playlist under a
+        # placeholder title (fetch.TITLE_FIELD, if it has none). Syncing to
+        # it would erase the one name left on what may be the last copy of
+        # the transcript.
         if PLACEHOLDER_TITLE.match(video.title):
             continue
         wanted = fmt.normalize_title(video.title)

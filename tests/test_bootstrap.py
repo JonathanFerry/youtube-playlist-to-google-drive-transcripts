@@ -160,6 +160,7 @@ def test_title_lookup_reads_utf8():
         assert bootstrap.playlist_titles("p") == {bootstrap.norm_title("Café – 日本"): A}
     cmd, kwargs = run.call_args[0][0], run.call_args[1]
     assert cmd[cmd.index("--encoding") + 1] == "utf-8"
+    assert cmd[cmd.index("--print") + 1] == "%(id)s\t%(title|[Unavailable video])s"
     assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace"
 
 
